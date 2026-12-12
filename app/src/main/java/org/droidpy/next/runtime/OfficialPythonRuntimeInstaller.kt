@@ -19,10 +19,27 @@ import java.util.concurrent.CancellationException
  */
 class OfficialPythonRuntimeInstaller(
     private val filesRoot: File,
-    private val downloader: OfficialPythonRuntimeArchiveDownloader = OfficialPythonRuntimeArchiveDownloader(),
-    private val extractor: OfficialPythonRuntimeArchiveExtractor = OfficialPythonRuntimeArchiveExtractor(),
-    private val probe: OfficialPythonRuntimeProbe = OfficialPythonRuntimeProbe(),
-    private val registry: PythonRuntimeSlotRegistry = PythonRuntimeSlotRegistry(filesRoot)
+    private val registry: PythonRuntimeSlotRegistry = PythonRuntimeSlotRegistry(filesRoot),
+    private val downloadArchive: (
+        OfficialPythonRuntimeCatalog.Release,
+        File,
+        File,
+        () -> Boolean,
+        (OfficialPythonRuntimeArchiveDownloader.Progress) -> Unit
+    ) -> OfficialPythonRuntimeArchiveDownloader.DownloadedArchive = { release, root, destination, cancelled, progress ->
+        OfficialPythonRuntimeArchiveDownloader().download(release, root, destination, cancelled, progress)
+    },
+    private val extractArchive: (
+        OfficialPythonRuntimeCatalog.Release,
+        File,
+        File,
+        (OfficialPythonRuntimeArchiveExtractor.Progress) -> Unit
+    ) -> OfficialPythonRuntimeArchiveExtractor.ExtractedRuntime = { release, archive, root, progress ->
+        OfficialPythonRuntimeArchiveExtractor().extract(release, archive, root, progress)
+    },
+    private val probeRuntime: (File, String) -> OfficialPythonRuntimeProbe.Result = { prefix, version ->
+        OfficialPythonRuntimeProbe().probe(prefix, version)
+    }
 ) {
     enum class Stage {
         DOWNLOADING,
@@ -83,11 +100,11 @@ class OfficialPythonRuntimeInstaller(
         var promoted = false
         try {
             checkCancelled(isCancelled)
-            val downloaded = downloader.download(
-                release = release,
-                filesRoot = root,
-                destination = archive,
-                isCancelled = isCancelled
+            val downloaded = downloadArchive(
+                release,
+                root,
+                archive,
+                isCancelled
             ) { value ->
                 onProgress(
                     Progress(
@@ -99,7 +116,7 @@ class OfficialPythonRuntimeInstaller(
             }
 
             checkCancelled(isCancelled)
-            val extracted = extractor.extract(release, downloaded.file, root) { value ->
+            val extracted = extractArchive(release, downloaded.file, root) { value ->
                 onProgress(
                     Progress(
                         stage = Stage.EXTRACTING,
@@ -112,7 +129,7 @@ class OfficialPythonRuntimeInstaller(
 
             checkCancelled(isCancelled)
             onProgress(Progress(Stage.PROBING))
-            val probed = probe.probe(extracted.runtimePrefix, release.version)
+            val probed = probeRuntime(extracted.runtimePrefix, release.version)
             require(probed.machine == "aarch64") {
                 "Official CPython runtime is not Android ARM64"
             }
