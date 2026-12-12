@@ -2043,6 +2043,14 @@ def clipboard_set(text):
             env["CPPFLAGS"] = "-I$prefixPath/include"
             env["LDFLAGS"] = "-L$prefixPath/lib -Wl,-rpath,$prefixPath/lib"
             env["PKG_CONFIG_PATH"] = "$prefixPath/lib/pkgconfig"
+            AndroidRustToolchain.configure(
+                env = env,
+                wrapperDir = File(wrapperBin),
+                clang = clangBin,
+                clangxx = cxxBin,
+                ar = arBin,
+                ranlib = ranlibBin
+            )
         }
         if (certFile != null) {
             val certPath = certFile.absolutePath
