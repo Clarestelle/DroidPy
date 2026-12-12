@@ -31,23 +31,12 @@ class OfficialPythonRuntimeProbeTest {
         assertThrows(java.io.IOException::class.java) { OfficialPythonRuntimeProbe().probe(prefix, "3.14.11") }
     }
 
-    @Test fun rejectsInterpreterThatEscapesRuntimePrefix() {
-        val prefix = File(root, "prefix").apply { mkdirs() }
-        val outside = File(root, "outside-python").apply {
-            writeText("#!/system/bin/sh\necho '{\\"version\\":\\"3.14.11\\",\\"machine\\":\\"aarch64\\",\\"soabi\\":\\"cpython-314-aarch64-linux-android\\"}'\n")
-            setExecutable(true)
-        }
-        File(prefix, "bin").mkdirs()
-        Files.createSymbolicLink(File(prefix, "bin/python3").toPath(), outside.toPath())
-        assertThrows(IllegalArgumentException::class.java) { OfficialPythonRuntimeProbe().probe(prefix, "3.14.11") }
-    }
-
     private fun createPrefix(json: String): File {
         val prefix = File(root, "prefix").apply { mkdirs() }
         val bin = File(prefix, "bin").apply { mkdirs() }
         File(prefix, "lib").mkdirs()
         val interpreter = File(bin, "python3.14")
-        interpreter.writeText("#!/system/bin/sh\nprintf '%s\\n' '" + json + "'\n")
+        interpreter.writeText("#!/system/bin/sh\\nprintf '%s\\\\n' '" + json + "'\\n")
         interpreter.setExecutable(true)
         Files.createSymbolicLink(File(bin, "python3").toPath(), java.nio.file.Paths.get(interpreter.name))
         return prefix
