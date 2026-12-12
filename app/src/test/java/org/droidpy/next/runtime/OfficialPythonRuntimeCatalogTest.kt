@@ -47,6 +47,26 @@ class OfficialPythonRuntimeCatalogTest {
         }
     }
 
+
+    @Test
+    fun retainsOlderPythonVersionsFromFrostworkSourceBuildMatrix() {
+        val targets = OfficialPythonRuntimeCatalog.sourceBuildTargets()
+
+        assertEquals(listOf("3.10.22", "3.11.18", "3.12.16", "3.13.18"), targets.map { it.version })
+        assertEquals("end-of-life", targets.first().lifecycle)
+        assertEquals("cpython-official-android-build-script", targets.last().builder)
+        targets.forEach { target ->
+            assertEquals("Python-${target.version}.tgz", target.sourceArchive)
+            assertEquals(
+                "https://www.python.org/ftp/python/${target.version}/${target.sourceArchive}",
+                target.sourceUrl
+            )
+            assertTrue(target.sourceSha256.matches(Regex("^[0-9a-f]{64}$")))
+        }
+        // Source-pinned versions must not be mistaken for downloadable binary releases.
+        targets.forEach { assertNull(OfficialPythonRuntimeCatalog.find(it.version)) }
+    }
+
     @Test
     fun exposesFrostworkWheelAndRustBuildTargetSeparatelyFromRuntimeApi() {
         val target = OfficialPythonRuntimeCatalog.buildTarget()
