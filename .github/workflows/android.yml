@@ -87,10 +87,11 @@ jobs:
             gradle --no-daemon :app:assembleBetaDebug :app:assembleBetaDebugAndroidTest
             adb install -r app/build/outputs/apk/beta/debug/app-beta-debug.apk
             adb install -r app/build/outputs/apk/androidTest/beta/debug/app-beta-debug-androidTest.apk
-            adb push "${PREFIX}" /data/local/tmp/droidpy-cpython-prefix
-            adb shell chmod -R a+rX /data/local/tmp/droidpy-cpython-prefix
+            adb shell mkdir -p /sdcard/Download
+            adb push "${PREFIX}" /sdcard/Download/droidpy-cpython-prefix
+            adb shell pm grant org.droidpy.next.beta android.permission.READ_EXTERNAL_STORAGE
             adb shell am instrument -w -r \
-              -e droidpy.cpython.source /data/local/tmp/droidpy-cpython-prefix \
+              -e droidpy.cpython.source /sdcard/Download/droidpy-cpython-prefix \
               org.droidpy.next.beta.test/androidx.test.runner.AndroidJUnitRunner
 
       - name: Run Stable and Beta regression tests
