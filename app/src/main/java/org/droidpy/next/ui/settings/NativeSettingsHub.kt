@@ -256,7 +256,7 @@ private fun SettingsContent(
                 Hint("建議使用官方 Python 3.14；3.15 保留為可選版本。原生套件建置由 Frostwork 在幕後處理。")
             }
             "暫存清理" -> {
-                Action("立即清理", "回收 pip／PyPI、APT、建置暫存及應用程式快取；保留已安裝套件、程式碼與備份", onCleanupStorage, enabled = !storageCleanupBusy)
+                Action("安全清理", "清理 Android 應用程式快取與舊更新安裝包；保留 pip／PyPI、APT、編譯快取及安裝復原材料，之後可分項清理", onCleanupStorage, enabled = !storageCleanupBusy)
                 if (storageCleanupBusy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Hint("正在掃描並清理可安全回收的檔案…")

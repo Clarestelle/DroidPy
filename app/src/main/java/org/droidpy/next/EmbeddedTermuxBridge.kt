@@ -2292,11 +2292,10 @@ def clipboard_set(text):
             .put("reclaimableBytes", reclaimableBytes)
     }
 
-    private fun pruneStaleCacheAndTemp(clearAptLists: Boolean = false): Long {
+    private fun pruneStaleCacheAndTemp(manualSafeCleanup: Boolean = false): Long {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val homeDir = workspaceDir.parentFile!!
         val homeTmp = File(homeDir, "tmp")
-        val homeCache = File(homeDir, ".cache")
         var freedBytes = 0L
         var removedEntries = 0
 
@@ -2328,34 +2327,21 @@ def clipboard_set(text):
             }
         }
 
-        // Broad cache purge is opt-in through the Storage cleanup action.
-        if (clearAptLists) {
-            File(usrDir, "var/cache/apt/archives").listFiles()?.forEach { f ->
-                if ((f.isFile && f.extension.equals("deb", true)) || (f.isDirectory && f.name == "partial")) {
-                    removeTree(f)
-                }
-            }
-            removeTree(File(usrDir, "var/cache/pip"))
-            listOf(
-                "pip", "uv", "poetry", "pip-tools", "wheels", "pip-wheel-cache",
-                "matplotlib", "numba", "pytest", "mypy", "ruff",
-                "ccache", "meson", "ninja", "cmake", "clangd"
-            ).forEach { removeTree(File(homeCache, it)) }
+        // Manual safe cleanup removes only Android-managed disposable caches and
+        // superseded update APKs. Reusable pip/wheel/compiler caches, APT archives and
+        // indexes are intentionally retained until each gets its own explicit option.
+        if (manualSafeCleanup) {
             removeTree(appContext.cacheDir)
             appContext.externalCacheDir?.let { removeTree(it) }
             val updatesDir = File(appContext.filesDir, "updates")
             val updateApks = updatesDir.listFiles()?.filter { it.isFile && it.extension.equals("apk", true) }
                 ?.sortedByDescending { it.lastModified() } ?: emptyList()
             updateApks.drop(1).forEach { removeTree(it) }
-            File(usrDir, "var/lib/apt/lists").listFiles()?.forEach { f ->
-                if (f.isDirectory && f.name == "partial") removeTree(f)
-                else if (f.name != "lock") removeTree(f)
-            }
         }
 
         appendNativeLog(
             "PackagePerf",
-            "cachePruneMs=${android.os.SystemClock.elapsedRealtime() - startedAt} freedBytes=$freedBytes removedEntries=$removedEntries mode=${if (clearAptLists) "manual" else "automatic"}"
+            "cachePruneMs=${android.os.SystemClock.elapsedRealtime() - startedAt} freedBytes=$freedBytes removedEntries=$removedEntries mode=${if (manualSafeCleanup) "manual-safe" else "automatic"}"
         )
         return freedBytes
     }
@@ -3641,7 +3627,7 @@ def clipboard_set(text):
                         writeJson(out, 409, JSONObject().put("ok", false).put("error", "套件或 Python 程序正在執行，請結束後再清理"))
                     } else {
                         try {
-                            val freed = pruneStaleCacheAndTemp(clearAptLists = true)
+                            val freed = pruneStaleCacheAndTemp(manualSafeCleanup = true)
                             appendNativeLog("Storage", "Cleaned stale temp/cache, freed=${freed}B")
                             writeJson(
                                 out,
@@ -4403,7 +4389,7 @@ def clipboard_set(text):
             try { proc?.destroyForcibly() } catch (_: Exception) {}
             try { logFile?.delete() } catch (_: Exception) {}
             if (isPkgOrPip) {
-                pruneStaleCacheAndTemp(clearAptLists = false)
+                pruneStaleCacheAndTemp(manualSafeCleanup = false)
             }
         }
         if (code == 0 && isPkgOrPip) {
@@ -4922,7 +4908,7 @@ def clipboard_set(text):
                 activeProcessStartedAt.set(0L)
                 try { activeProcessPidFile.delete() } catch (_: Exception) {}
                 if (isPkgOrPip) {
-                    pruneStaleCacheAndTemp(clearAptLists = false)
+                    pruneStaleCacheAndTemp(manualSafeCleanup = false)
                 }
             }
         }
