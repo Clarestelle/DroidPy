@@ -108,7 +108,7 @@ class OfficialPythonRuntimeInstallerTest {
     }
 
     private class Fixture(
-        root: File,
+        private val root: File,
         private val soabi: String = "cpython-314-aarch64-linux-android",
         probe: ((File, String) -> OfficialPythonRuntimeProbe.Result)? = null
     ) {
