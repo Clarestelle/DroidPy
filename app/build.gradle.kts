@@ -12,6 +12,7 @@ val betaVersionCode = maxOf(
 android {
     namespace = "org.droidpy.next"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "org.droidpy.next"
@@ -26,6 +27,11 @@ android {
         // unused emulator ABIs into the APK.
         ndk {
             abiFilters += setOf("arm64-v8a")
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags += "-std=c++17"
+            }
         }
     }
 
@@ -72,6 +78,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 
