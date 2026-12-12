@@ -41,6 +41,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The action's default "tools" package is obsolete and no longer exists.
+          packages: "platform-tools"
 
       - name: Install Android NDK and CMake
         run: |
