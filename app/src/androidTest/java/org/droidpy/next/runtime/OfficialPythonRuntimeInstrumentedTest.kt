@@ -1,0 +1,73 @@
+package org.droidpy.next.runtime
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class OfficialPythonRuntimeInstrumentedTest {
+    @Test
+    fun initializesOfficialPythonImportsStdlibAndExecutesAcrossThreads() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val arguments = InstrumentationRegistry.getArguments()
+        val stagedPrefixPath = requireNotNull(arguments.getString("droidpy.cpython.source")) {
+            "CI must provide the staged official CPython prefix"
+        }
+        val stagedPrefix = File(stagedPrefixPath)
+        require(stagedPrefix.isDirectory) { "Staged CPython prefix is missing: $stagedPrefixPath" }
+
+        val targetContext = instrumentation.targetContext
+        val privatePrefix = File(targetContext.filesDir, "cpython-runtimes/3.14.11/prefix")
+        privatePrefix.deleteRecursively()
+        stagedPrefix.copyRecursively(privatePrefix, overwrite = true)
+        check(privatePrefix.isDirectory) { "Could not stage CPython into app-private storage" }
+
+        val runtime = OfficialPythonRuntimeJni(targetContext.filesDir)
+        val initialized = runtime.initializeVerifiedRuntime(privatePrefix, "3.14")
+        assertTrue(initialized.pythonVersion.startsWith("3.14.11"))
+
+        val resultFile = File(targetContext.filesDir, "cpython-smoke-result.txt")
+        val bootstrap = """
+            import asyncio
+            import json
+            import pathlib
+            import ssl
+            import sqlite3
+            import sys
+            assert sys.version_info[:3] == (3, 14, 11), sys.version
+            payload = {"version": sys.version, "ssl": ssl.OPENSSL_VERSION, "sqlite": sqlite3.sqlite_version}
+            pathlib.Path(${pythonString(resultFile.absolutePath)}).write_text(json.dumps(payload), encoding="utf-8")
+        """.trimIndent()
+        assertEquals("Python stdlib smoke execution failed", 0, runtime.executeSimpleString(bootstrap))
+        assertTrue("Python did not write its execution result", resultFile.isFile)
+        val result = resultFile.readText()
+        assertTrue(result.contains("\"version\": \"3.14.11"))
+
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val futures = (0 until 4).map { index ->
+                pool.submit<Int> {
+                    val marker = File(targetContext.filesDir, "cpython-thread-$index.txt")
+                    val source = "from pathlib import Path; Path(${pythonString(marker.absolutePath)}).write_text('thread-$index', encoding='utf-8')"
+                    runtime.executeSimpleString(source)
+                }
+            }
+            futures.forEach { assertEquals("Concurrent Python execution failed", 0, it.get(30, TimeUnit.SECONDS)) }
+            (0 until 4).forEach { index ->
+                val marker = File(targetContext.filesDir, "cpython-thread-$index.txt")
+                assertEquals("thread-$index", marker.readText())
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun pythonString(value: String): String =
+        "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+}
