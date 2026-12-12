@@ -73,6 +73,7 @@ class EmbeddedTermuxBridge(
     @Volatile private var activeTerminalStarting: Boolean = false
     @Volatile private var activeProcessStarting: Boolean = false
     private val activeProcessLock = Any()
+    @Volatile private var storageCleanupInProgress: Boolean = false
     private val atomicFileWriteLock = Any()
     private val activeProcessInputLock = Any()
     @Volatile private var activeProcessUsesPty: Boolean = false
@@ -3625,16 +3626,35 @@ def clipboard_set(text):
                 }
 
                 method == "POST" && path == "/storage/cleanup" -> {
-                    val freed = pruneStaleCacheAndTemp(clearAptLists = true)
-                    appendNativeLog("Storage", "Cleaned stale temp/cache, freed=${freed}B")
-                    writeJson(
-                        out,
-                        200,
-                        JSONObject()
-                            .put("ok", true)
-                            .put("freedBytes", freed)
-                            .put("usageAfter", collectAppStorageUsage())
-                    )
+                    // Reserve the package-operation lock for the entire cleanup pass.
+                    // This prevents installs/uninstalls from starting while their caches
+                    // and staging files are being inspected or removed.
+                    val cleanupReserved = synchronized(activeProcessLock) {
+                        if (activeProcess != null || activeProcessStarting || storageCleanupInProgress) {
+                            false
+                        } else {
+                            storageCleanupInProgress = true
+                            true
+                        }
+                    }
+                    if (!cleanupReserved) {
+                        writeJson(out, 409, JSONObject().put("ok", false).put("error", "套件或 Python 程序正在執行，請結束後再清理"))
+                    } else {
+                        try {
+                            val freed = pruneStaleCacheAndTemp(clearAptLists = true)
+                            appendNativeLog("Storage", "Cleaned stale temp/cache, freed=${freed}B")
+                            writeJson(
+                                out,
+                                200,
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("freedBytes", freed)
+                                    .put("usageAfter", collectAppStorageUsage())
+                            )
+                        } finally {
+                            synchronized(activeProcessLock) { storageCleanupInProgress = false }
+                        }
+                    }
                 }
 
                 method == "POST" && path == "/maintenance/cleanup-processes" -> {
@@ -4404,7 +4424,7 @@ def clipboard_set(text):
         val port = bridgeEndpoint?.port ?: error("Bridge endpoint is unavailable")
         val crawlerToken = UUID.randomUUID().toString()
         val reserved = synchronized(activeProcessLock) {
-            if (activeProcess != null || activeProcessStarting) {
+            if (activeProcess != null || activeProcessStarting || storageCleanupInProgress) {
                 false
             } else {
                 activeProcessStopRequested = false
@@ -4731,7 +4751,7 @@ def clipboard_set(text):
         appendNativeLog("Exec", "Stream operation started type=${if (isPkgOrPip) "package-manager" else "shell"}")
 
         val reserved = synchronized(activeProcessLock) {
-            if (activeProcess != null || activeProcessStarting) {
+            if (activeProcess != null || activeProcessStarting || storageCleanupInProgress) {
                 false
             } else {
                 activeProcessStopRequested = false
