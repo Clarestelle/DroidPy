@@ -203,7 +203,7 @@ private fun SettingsContent(
     onPython: () -> Unit,
     onOfficialPythonRuntime: () -> Unit,
     storageCleanupBusy: Boolean, storageCleanupMessage: String,
-    onCleanupStorage: () -> Unit,
+    onCleanupStorage: (String) -> Unit,
     onCrawlerSessions: () -> Unit, modifier: Modifier = Modifier
 ) {
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
