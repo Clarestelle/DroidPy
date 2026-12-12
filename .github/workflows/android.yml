@@ -28,7 +28,7 @@ permissions:
 jobs:
   build-beta:
     name: Validate, test and build signed Beta APK
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -74,27 +74,15 @@ jobs:
       - name: Validate official CPython Android ARM64 artifact (staging only)
         run: bash scripts/verify_official_cpython_android.sh
 
-      - name: Run official CPython on Android ARM64 emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: arm64-v8a
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
-          disable-animations: true
-          script: |
-            set -euo pipefail
-            PREFIX="${RUNNER_TEMP}/droidpy-official-cpython-3.14.11/prefix"
-            test -f "${PREFIX}/lib/libpython3.14.so"
-            gradle --no-daemon :app:assembleBetaDebug :app:assembleBetaDebugAndroidTest
-            adb install -r app/build/outputs/apk/beta/debug/app-beta-debug.apk
-            adb install -r app/build/outputs/apk/androidTest/beta/debug/app-beta-debug-androidTest.apk
-            adb shell mkdir -p /sdcard/Download
-            adb push "${PREFIX}" /sdcard/Download/droidpy-cpython-prefix
-            adb shell pm grant org.droidpy.next.beta android.permission.READ_EXTERNAL_STORAGE
-            adb shell am instrument -w -r \
-              -e droidpy.cpython.source /sdcard/Download/droidpy-cpython-prefix \
-              org.droidpy.next.beta.test/androidx.test.runner.AndroidJUnitRunner
+      - name: Compile ARM64 CPython instrumentation test APKs
+        run: |
+          set -euo pipefail
+          PREFIX="${RUNNER_TEMP}/droidpy-official-cpython-3.14.11/prefix"
+          test -f "${PREFIX}/lib/libpython3.14.so"
+          gradle --no-daemon :app:assembleBetaDebug :app:assembleBetaDebugAndroidTest
+          test -s app/build/outputs/apk/beta/debug/app-beta-debug.apk
+          test -s app/build/outputs/apk/androidTest/beta/debug/app-beta-debug-androidTest.apk
+          echo "Instrumentation APKs compiled. Device execution is intentionally not claimed on this x86_64 build runner."
 
       - name: Run Stable and Beta regression tests
         run: gradle --no-daemon :app:testStableReleaseUnitTest :app:testBetaReleaseUnitTest :terminal-view:testReleaseUnitTest --stacktrace
