@@ -4,10 +4,10 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * Loads the exact official CPython shared library from an already verified runtime prefix.
+ * JNI boundary for loading and initializing an already verified official CPython runtime.
  *
- * This first JNI boundary validates Android linker loading and the stable embedding symbols.
- * It intentionally does not initialize Python or change the active runtime slot yet.
+ * The interpreter is process-scoped and is intentionally never finalized while the Android
+ * application is alive. Python execution acquires/releases the GIL on each calling thread.
  */
 internal object OfficialPythonRuntimeNative {
     init {
@@ -16,12 +16,24 @@ internal object OfficialPythonRuntimeNative {
 
     @JvmStatic
     external fun loadLibrary(runtimePrefix: String, expectedVersion: String): String
+
+    @JvmStatic
+    external fun initialize(runtimePrefix: String): String
+
+    @JvmStatic
+    external fun runSimpleString(code: String): Int
 }
 
 class OfficialPythonRuntimeJni(filesRoot: File) {
     private val privateRoot = filesRoot.canonicalFile
 
     data class LoadedLibrary(
+        val path: File,
+        val pythonVersion: String,
+        val minorVersion: String
+    )
+
+    data class InitializedRuntime(
         val path: File,
         val pythonVersion: String,
         val minorVersion: String
@@ -45,6 +57,29 @@ class OfficialPythonRuntimeJni(filesRoot: File) {
             "Loaded CPython version does not match the selected runtime"
         }
         return LoadedLibrary(library.canonicalFile, actualVersion, expectedMinorVersion)
+    }
+
+    /**
+     * Initializes CPython from its verified prefix. Call from a background worker:
+     * CPython startup performs filesystem and standard-library imports.
+     */
+    fun initializeVerifiedRuntime(
+        runtimePrefix: File,
+        expectedMinorVersion: String
+    ): InitializedRuntime {
+        val loaded = loadVerifiedRuntime(runtimePrefix, expectedMinorVersion)
+        val prefix = validatePrefix(runtimePrefix)
+        val actualVersion = OfficialPythonRuntimeNative.initialize(prefix.absolutePath)
+        require(actualVersion.startsWith("$expectedMinorVersion.")) {
+            "Initialized CPython version does not match the selected runtime"
+        }
+        return InitializedRuntime(prefix, actualVersion, expectedMinorVersion)
+    }
+
+    /** Execute Python source in the persistent embedded interpreter. */
+    fun executeSimpleString(source: String): Int {
+        require(source.isNotBlank()) { "Python source code cannot be blank" }
+        return OfficialPythonRuntimeNative.runSimpleString(source)
     }
 
     internal fun validatePrefix(runtimePrefix: File): File {

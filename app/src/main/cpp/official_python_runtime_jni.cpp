@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <unistd.h>
 
+#include <cstdlib>
 #include <mutex>
 #include <string>
 
@@ -11,12 +12,27 @@ namespace {
 std::mutex g_mutex;
 void* g_python_handle = nullptr;
 std::string g_loaded_path;
+std::string g_loaded_prefix;
+std::string g_python_version;
+bool g_python_initialized = false;
 
 using PyGetVersionFn = const char* (*)();
 using PyInitializeFn = void (*)();
 using PyIsInitializedFn = int (*)();
 using PyRunSimpleStringFlagsFn = int (*)(const char*, void*);
 using PyFinalizeExFn = int (*)();
+using PyEvalSaveThreadFn = void* (*)();
+using PyGILStateEnsureFn = int (*)();
+using PyGILStateReleaseFn = void (*)(int);
+
+PyGetVersionFn g_get_version = nullptr;
+PyInitializeFn g_initialize = nullptr;
+PyIsInitializedFn g_is_initialized = nullptr;
+PyRunSimpleStringFlagsFn g_run_string = nullptr;
+PyFinalizeExFn g_finalize = nullptr;
+PyEvalSaveThreadFn g_save_thread = nullptr;
+PyGILStateEnsureFn g_gil_ensure = nullptr;
+PyGILStateReleaseFn g_gil_release = nullptr;
 
 void throwIllegalState(JNIEnv* env, const std::string& message) {
     jclass type = env->FindClass("java/lang/IllegalStateException");
@@ -28,6 +44,19 @@ bool isWithin(const std::string& root, const std::string& path) {
            path.compare(0, root.size(), root) == 0 &&
            path[root.size()] == '/';
 }
+
+struct SavedEnvironmentValue {
+    explicit SavedEnvironmentValue(const char* key)
+        : name(key), existed(std::getenv(key) != nullptr),
+          value(existed ? std::getenv(key) : "") {}
+    ~SavedEnvironmentValue() {
+        if (existed) setenv(name.c_str(), value.c_str(), 1);
+        else unsetenv(name.c_str());
+    }
+    std::string name;
+    bool existed;
+    std::string value;
+};
 }  // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -105,33 +134,122 @@ Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_loadLibrary(
             return nullptr;
         }
         g_loaded_path = resolvedLibrary;
+        g_loaded_prefix = prefix;
     }
 
-    auto getVersion = reinterpret_cast<PyGetVersionFn>(dlsym(g_python_handle, "Py_GetVersion"));
-    auto initialize = reinterpret_cast<PyInitializeFn>(dlsym(g_python_handle, "Py_Initialize"));
-    auto isInitialized = reinterpret_cast<PyIsInitializedFn>(dlsym(g_python_handle, "Py_IsInitialized"));
-    auto runString = reinterpret_cast<PyRunSimpleStringFlagsFn>(
+    g_get_version = reinterpret_cast<PyGetVersionFn>(dlsym(g_python_handle, "Py_GetVersion"));
+    g_initialize = reinterpret_cast<PyInitializeFn>(dlsym(g_python_handle, "Py_Initialize"));
+    g_is_initialized = reinterpret_cast<PyIsInitializedFn>(dlsym(g_python_handle, "Py_IsInitialized"));
+    g_run_string = reinterpret_cast<PyRunSimpleStringFlagsFn>(
         dlsym(g_python_handle, "PyRun_SimpleStringFlags")
     );
-    auto finalize = reinterpret_cast<PyFinalizeExFn>(dlsym(g_python_handle, "Py_FinalizeEx"));
+    g_finalize = reinterpret_cast<PyFinalizeExFn>(dlsym(g_python_handle, "Py_FinalizeEx"));
+    g_save_thread = reinterpret_cast<PyEvalSaveThreadFn>(dlsym(g_python_handle, "PyEval_SaveThread"));
+    g_gil_ensure = reinterpret_cast<PyGILStateEnsureFn>(dlsym(g_python_handle, "PyGILState_Ensure"));
+    g_gil_release = reinterpret_cast<PyGILStateReleaseFn>(dlsym(g_python_handle, "PyGILState_Release"));
 
-    if (getVersion == nullptr || initialize == nullptr || isInitialized == nullptr ||
-        runString == nullptr || finalize == nullptr) {
-        const char* error = dlerror();
-        throwIllegalState(
-            env,
-            std::string("Official CPython is missing required embedding symbols") +
-            (error == nullptr ? "" : std::string(": ") + error)
-        );
+    if (g_get_version == nullptr || g_initialize == nullptr || g_is_initialized == nullptr ||
+        g_run_string == nullptr || g_finalize == nullptr || g_save_thread == nullptr ||
+        g_gil_ensure == nullptr || g_gil_release == nullptr) {
+        throwIllegalState(env, "Official CPython is missing required embedding or GIL symbols");
         return nullptr;
     }
 
-    const char* actualVersion = getVersion();
+    const char* actualVersion = g_get_version();
     if (actualVersion == nullptr ||
         std::string(actualVersion).compare(0, expectedVersion.size(), expectedVersion) != 0) {
         throwIllegalState(env, "Loaded libpython version does not match the selected runtime slot");
         return nullptr;
     }
-
+    g_python_version = actualVersion;
     return env->NewStringUTF(actualVersion);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_initialize(
+        JNIEnv* env, jclass, jstring runtimePrefixValue) {
+    if (runtimePrefixValue == nullptr) {
+        throwIllegalState(env, "Official CPython runtime prefix is required");
+        return nullptr;
+    }
+    const char* prefixChars = env->GetStringUTFChars(runtimePrefixValue, nullptr);
+    if (prefixChars == nullptr) return nullptr;
+    const std::string suppliedPrefix(prefixChars);
+    env->ReleaseStringUTFChars(runtimePrefixValue, prefixChars);
+
+    char canonicalPrefix[PATH_MAX] = {};
+    if (realpath(suppliedPrefix.c_str(), canonicalPrefix) == nullptr) {
+        throwIllegalState(env, "Official CPython runtime prefix cannot be resolved");
+        return nullptr;
+    }
+
+    std::lock_guard<std::mutex> guard(g_mutex);
+    if (g_python_handle == nullptr || g_loaded_prefix != canonicalPrefix) {
+        throwIllegalState(env, "Load and verify this exact CPython runtime before initialization");
+        return nullptr;
+    }
+    if (g_python_initialized || g_is_initialized()) {
+        g_python_initialized = true;
+        return env->NewStringUTF(g_python_version.c_str());
+    }
+
+    // CPython reads PYTHONHOME during initialization. Restore the app process
+    // environment immediately afterward so Termux child processes are unaffected.
+    SavedEnvironmentValue oldHome("PYTHONHOME");
+    SavedEnvironmentValue oldPath("PYTHONPATH");
+    SavedEnvironmentValue oldNoUserSite("PYTHONNOUSERSITE");
+    if (setenv("PYTHONHOME", g_loaded_prefix.c_str(), 1) != 0 ||
+        unsetenv("PYTHONPATH") != 0 ||
+        setenv("PYTHONNOUSERSITE", "1", 1) != 0) {
+        throwIllegalState(env, "Cannot prepare an isolated environment for CPython initialization");
+        return nullptr;
+    }
+
+    g_initialize();
+    if (!g_is_initialized()) {
+        throwIllegalState(env, "Official CPython did not complete initialization");
+        return nullptr;
+    }
+
+    // The initializing JNI thread must release the GIL. Every later call acquires
+    // it explicitly, allowing execution from DroidPy's worker threads.
+    if (g_save_thread() == nullptr) {
+        throwIllegalState(env, "Official CPython could not release its initialization thread state");
+        return nullptr;
+    }
+    g_python_initialized = true;
+    return env->NewStringUTF(g_python_version.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_runSimpleString(
+        JNIEnv* env, jclass, jstring codeValue) {
+    if (codeValue == nullptr) {
+        throwIllegalState(env, "Python source code is required");
+        return -1;
+    }
+    const char* code = env->GetStringUTFChars(codeValue, nullptr);
+    if (code == nullptr) return -1;
+
+    PyRunSimpleStringFlagsFn runString = nullptr;
+    PyGILStateEnsureFn gilEnsure = nullptr;
+    PyGILStateReleaseFn gilRelease = nullptr;
+    {
+        std::lock_guard<std::mutex> guard(g_mutex);
+        if (!g_python_initialized || g_run_string == nullptr ||
+            g_gil_ensure == nullptr || g_gil_release == nullptr) {
+            env->ReleaseStringUTFChars(codeValue, code);
+            throwIllegalState(env, "Official CPython has not been initialized");
+            return -1;
+        }
+        runString = g_run_string;
+        gilEnsure = g_gil_ensure;
+        gilRelease = g_gil_release;
+    }
+
+    const int gilState = gilEnsure();
+    const int result = runString(code, nullptr);
+    gilRelease(gilState);
+    env->ReleaseStringUTFChars(codeValue, code);
+    return result;
 }
