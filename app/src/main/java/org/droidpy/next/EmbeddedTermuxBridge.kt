@@ -2292,10 +2292,14 @@ def clipboard_set(text):
             .put("reclaimableBytes", reclaimableBytes)
     }
 
-    private fun pruneStaleCacheAndTemp(manualSafeCleanup: Boolean = false): Long {
+    private fun pruneStaleCacheAndTemp(
+        manualSafeCleanup: Boolean = false,
+        cleanupCategory: String = "app"
+    ): Long {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val homeDir = workspaceDir.parentFile!!
         val homeTmp = File(homeDir, "tmp")
+        val homeCache = File(homeDir, ".cache")
         var freedBytes = 0L
         var removedEntries = 0
 
@@ -2316,32 +2320,51 @@ def clipboard_set(text):
             } catch (_: Exception) { }
         }
 
-        // Routine post-operation cleanup is deliberately narrow: only pip-owned
-        // temporary work directories are eligible after the package command exits.
-        // Keep APT .deb downloads and extraction staging so interrupted/failed installs
-        // retain their retry material. Unknown usr/tmp and bootstrap temp contents are
-        // not caches and must not be recursively deleted by a generic cleanup pass.
+        // Automatic cleanup only removes completed pip-owned temporary work directories.
+        // Unknown usr/tmp and package extraction staging are never swept generically.
         homeTmp.listFiles()?.forEach { f ->
             if (f.name.startsWith("pip-") || f.name.startsWith("pip_build_") || f.name == "pip-cache") {
                 removeTree(f)
             }
         }
 
-        // Manual safe cleanup removes only Android-managed disposable caches and
-        // superseded update APKs. Reusable pip/wheel/compiler caches, APT archives and
-        // indexes are intentionally retained until each gets its own explicit option.
         if (manualSafeCleanup) {
-            removeTree(appContext.cacheDir)
-            appContext.externalCacheDir?.let { removeTree(it) }
-            val updatesDir = File(appContext.filesDir, "updates")
-            val updateApks = updatesDir.listFiles()?.filter { it.isFile && it.extension.equals("apk", true) }
-                ?.sortedByDescending { it.lastModified() } ?: emptyList()
-            updateApks.drop(1).forEach { removeTree(it) }
+            when (cleanupCategory) {
+                "app" -> {
+                    removeTree(appContext.cacheDir)
+                    appContext.externalCacheDir?.let { removeTree(it) }
+                    val updatesDir = File(appContext.filesDir, "updates")
+                    val updateApks = updatesDir.listFiles()?.filter { it.isFile && it.extension.equals("apk", true) }
+                        ?.sortedByDescending { it.lastModified() } ?: emptyList()
+                    updateApks.drop(1).forEach { removeTree(it) }
+                }
+                "pip" -> {
+                    removeTree(File(usrDir, "var/cache/pip"))
+                    listOf("pip", "uv", "poetry", "pip-tools", "wheels", "pip-wheel-cache")
+                        .forEach { removeTree(File(homeCache, it)) }
+                }
+                "build" -> {
+                    listOf("ccache", "meson", "ninja", "cmake", "clangd")
+                        .forEach { removeTree(File(homeCache, it)) }
+                }
+                "apt-archives" -> {
+                    File(usrDir, "var/cache/apt/archives").listFiles()?.forEach { f ->
+                        if ((f.isFile && f.extension.equals("deb", true)) ||
+                            (f.isDirectory && f.name == "partial")) removeTree(f)
+                    }
+                }
+                "apt-indexes" -> {
+                    File(usrDir, "var/lib/apt/lists").listFiles()?.forEach { f ->
+                        if (f.isDirectory && f.name == "partial") removeTree(f)
+                        else if (f.name != "lock") removeTree(f)
+                    }
+                }
+            }
         }
 
         appendNativeLog(
             "PackagePerf",
-            "cachePruneMs=${android.os.SystemClock.elapsedRealtime() - startedAt} freedBytes=$freedBytes removedEntries=$removedEntries mode=${if (manualSafeCleanup) "manual-safe" else "automatic"}"
+            "cachePruneMs=${android.os.SystemClock.elapsedRealtime() - startedAt} freedBytes=$freedBytes removedEntries=$removedEntries mode=${if (manualSafeCleanup) "manual-$cleanupCategory" else "automatic"}"
         )
         return freedBytes
     }
@@ -3627,16 +3650,23 @@ def clipboard_set(text):
                         writeJson(out, 409, JSONObject().put("ok", false).put("error", "套件或 Python 程序正在執行，請結束後再清理"))
                     } else {
                         try {
-                            val freed = pruneStaleCacheAndTemp(manualSafeCleanup = true)
-                            appendNativeLog("Storage", "Cleaned stale temp/cache, freed=${freed}B")
+                            val category = bodyJson.optString("category", "app")
+                            val allowedCategories = setOf("app", "pip", "build", "apt-archives", "apt-indexes")
+                            if (category !in allowedCategories) {
+                                writeJson(out, 400, JSONObject().put("ok", false).put("error", "無效的清理項目"))
+                            } else {
+                                val freed = pruneStaleCacheAndTemp(manualSafeCleanup = true, cleanupCategory = category)
+                                appendNativeLog("Storage", "Cleaned category=$category freed=${freed}B")
                             writeJson(
                                 out,
                                 200,
                                 JSONObject()
                                     .put("ok", true)
                                     .put("freedBytes", freed)
+                                    .put("category", category)
                                     .put("usageAfter", collectAppStorageUsage())
-                            )
+                                )
+                            }
                         } finally {
                             synchronized(activeProcessLock) { storageCleanupInProgress = false }
                         }

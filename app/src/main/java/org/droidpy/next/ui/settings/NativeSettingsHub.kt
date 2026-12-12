@@ -42,7 +42,7 @@ fun NativeSettingsHub(
     onOpenPythonEnvironment: () -> Unit,
     onOpenOfficialPythonRuntime: () -> Unit,
     storageCleanupBusy: Boolean, storageCleanupMessage: String,
-    onCleanupStorage: () -> Unit,
+    onCleanupStorage: (String) -> Unit,
     onOpenLogs: () -> Unit,
     onOpenAbout: () -> Unit, onCrawlerSessions: () -> Unit, onClose: () -> Unit,
     onCategoryChange: (String) -> Unit,
@@ -256,12 +256,17 @@ private fun SettingsContent(
                 Hint("建議使用官方 Python 3.14；3.15 保留為可選版本。原生套件建置由 Frostwork 在幕後處理。")
             }
             "暫存清理" -> {
-                Action("安全清理", "清理 Android 應用程式快取與舊更新安裝包；保留 pip／PyPI、APT、編譯快取及安裝復原材料，之後可分項清理", onCleanupStorage, enabled = !storageCleanupBusy)
+                Action("應用程式快取", "清理 Android 可重新生成的應用程式快取與舊更新安裝包；保留最新更新包", { onCleanupStorage("app") }, enabled = !storageCleanupBusy)
+                Action("pip／PyPI 快取", "清理 pip、uv、wheel 等下載快取；不會移除已安裝套件", { onCleanupStorage("pip") }, enabled = !storageCleanupBusy)
+                Action("編譯快取", "清理 ccache、Meson、Ninja、CMake 等建置快取；下次建置可能需要重新編譯", { onCleanupStorage("build") }, enabled = !storageCleanupBusy)
+                Action("APT 下載套件", "刪除已下載的 .deb 與 APT partial 暫存；需要時可重新下載", { onCleanupStorage("apt-archives") }, enabled = !storageCleanupBusy)
+                Action("APT 套件索引", "刪除 APT 套件清單；下次使用套件管理時需要重新更新索引", { onCleanupStorage("apt-indexes") }, enabled = !storageCleanupBusy)
                 if (storageCleanupBusy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Hint("正在掃描並清理可安全回收的檔案…")
+                    Hint("正在清理所選項目…")
                 }
                 if (storageCleanupMessage.isNotBlank()) Hint(storageCleanupMessage)
+                Hint("安裝中暫存與失敗安裝復原材料不提供手動清除，避免破壞安裝流程。")
             }
             // 套件管理、日誌管理與關於 DroidPy 由設定分類索引直接導向各自畫面。
             else -> Unit

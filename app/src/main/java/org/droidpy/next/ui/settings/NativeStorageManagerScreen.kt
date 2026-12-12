@@ -51,8 +51,11 @@ internal suspend fun storageRequest(
     } finally { c.disconnect() }
 }
 
-internal suspend fun performNativeStorageCleanup(endpoint: String, token: String): JSONObject =
-    storageRequest(endpoint, token, "/storage/cleanup", "POST", JSONObject())
+internal suspend fun performNativeStorageCleanup(
+    endpoint: String, token: String, category: String
+): JSONObject = storageRequest(
+    endpoint, token, "/storage/cleanup", "POST", JSONObject().put("category", category)
+)
 
 private fun storageBytes(value: Long): String {
     if (value < 1024) return "$value B"

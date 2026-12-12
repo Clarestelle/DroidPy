@@ -2139,15 +2139,23 @@ private fun WorkspaceFoundation(
             onOpenOfficialPythonRuntime = { settingsTool = "officialPython" },
             storageCleanupBusy = storageCleanupBusy,
             storageCleanupMessage = storageCleanupMessage,
-            onCleanupStorage = {
+            onCleanupStorage = { category ->
                 if (!storageCleanupBusy) {
                     saveScope.launch {
                         storageCleanupBusy = true
-                        storageCleanupMessage = "正在清理可安全回收的暫存與快取…"
+                        val categoryLabel = when (category) {
+                            "pip" -> "pip／PyPI 快取"
+                            "build" -> "編譯快取"
+                            "apt-archives" -> "APT 下載套件"
+                            "apt-indexes" -> "APT 套件索引"
+                            else -> "應用程式快取"
+                        }
+                        storageCleanupMessage = "正在清理：$categoryLabel…"
                         try {
                             val result = performNativeStorageCleanup(
                                 termuxRuntimeManager.endpoint,
-                                termuxRuntimeManager.token
+                                termuxRuntimeManager.token,
+                                category
                             )
                             val freed = result.optLong("freedBytes").coerceAtLeast(0L)
                             val usage = result.optJSONObject("usageAfter")
@@ -2158,7 +2166,7 @@ private fun WorkspaceFoundation(
                                 bytes >= 1024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
                                 else -> "$bytes B"
                             }
-                            storageCleanupMessage = "清理完成，釋放 ${pretty(freed)}；目前可回收空間 ${pretty(remaining)}。"
+                            storageCleanupMessage = "$categoryLabel 清理完成，釋放 ${pretty(freed)}；目前可回收空間 ${pretty(remaining)}。"
                             storageRefreshKey++
                         } catch (error: Exception) {
                             storageCleanupMessage = "清理失敗：${error.message ?: "請稍後重試"}"
