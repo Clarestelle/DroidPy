@@ -36,7 +36,7 @@ class OfficialPythonRuntimeProbeTest {
         val bin = File(prefix, "bin").apply { mkdirs() }
         File(prefix, "lib").mkdirs()
         val interpreter = File(bin, "python3.14")
-        interpreter.writeText("#!/system/bin/sh" + System.lineSeparator() + "printf '%s\\n' '" + json + "'" + System.lineSeparator())
+        interpreter.writeText("#/bin/sh" + System.lineSeparator() + "printf '%s\\n' '" + json + "'" + System.lineSeparator())
         interpreter.setExecutable(true)
         Files.createSymbolicLink(File(bin, "python3").toPath(), java.nio.file.Paths.get(interpreter.name))
         return prefix
