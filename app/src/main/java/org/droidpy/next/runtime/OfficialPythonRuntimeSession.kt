@@ -26,6 +26,9 @@ internal class OfficialPythonRuntimeSession(
     private val runtimeExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "DroidPy-Official-CPython").apply { isDaemon = true }
     }
+    // A fair lock serializes every script, pip command, and inventory probe that
+    // enters through execute/executeSource/executeModule on this process-scoped JNI VM.
+    private val executionLock = java.util.concurrent.locks.ReentrantLock(true)
     private val stateLock = Any()
     private val inputLock = Any()
     private val closed = AtomicBoolean(false)
@@ -58,22 +61,20 @@ internal class OfficialPythonRuntimeSession(
         isCancelled: () -> Boolean = { false },
         onOutput: (String) -> Unit
     ): Int {
-        check(!closed.get()) { "Official Python runtime session is closed" }
-        val scriptFile = script.canonicalFile
+        executionLock.lock()
+        try {
+            check(!closed.get()) { "Official Python runtime session is closed" }
+            val scriptFile = script.canonicalFile
         val workDir = workingDirectory.canonicalFile
         require(scriptFile.isFile) { "Python script does not exist: ${scriptFile.name}" }
         require(workDir.isDirectory) { "Python working directory is missing" }
-
-        synchronized(stateLock) {
-            check(!executionActive) { "Official CPython is already executing a script" }
-            executionActive = true
-        }
 
         var server: ServerSocket? = null
         var execution: java.util.concurrent.Future<Int>? = null
         var connection: Socket? = null
         var scriptExitCode = 1
         try {
+            synchronized(stateLock) { executionActive = true }
             if (isCancelled()) return 130
             initialize()
             // A Stop received during runtime initialization cancels this script before it starts.
@@ -164,6 +165,13 @@ internal class OfficialPythonRuntimeSession(
             try { server?.close() } catch (_: Exception) {}
             pendingInterrupt.set(false)
             pendingInputClose.set(false)
+            executionLock.unlock()
+        }
+        } catch (error: Exception) {
+            // The lock is acquired before entering the execution body; ensure any
+            // validation or setup failure after acquisition cannot strand the queue.
+            if (executionLock.isHeldByCurrentThread) executionLock.unlock()
+            throw error
         }
     }
 

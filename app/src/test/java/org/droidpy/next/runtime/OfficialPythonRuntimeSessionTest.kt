@@ -186,6 +186,55 @@ class OfficialPythonRuntimeSessionTest {
         }
     }
 
+    @Test
+    fun concurrentPackageProbeWaitsUntilRunningScriptReleasesInterpreter() {
+        val root = Files.createTempDirectory("droidpy-python-session-queue").toFile()
+        val firstScript = File(root, "first.py").apply { writeText("pass") }
+        val secondScript = File(root, "second.py").apply { writeText("pass") }
+        val nativeStarted = CountDownLatch(1)
+        val releaseNative = CountDownLatch(1)
+        val secondCallStarted = CountDownLatch(1)
+        val invocation = java.util.concurrent.atomic.AtomicInteger()
+        val session = fakeSession { source ->
+            val call = invocation.incrementAndGet()
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                if (call == 1) {
+                    nativeStarted.countDown()
+                    check(releaseNative.await(5, TimeUnit.SECONDS))
+                }
+                val output = DataOutputStream(socket.getOutputStream())
+                output.writeByte('E'.code)
+                output.writeInt(0)
+                output.flush()
+            }
+            0
+        }
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val first = workers.submit<Int> {
+                session.execute(firstScript, root, onOutput = {})
+            }
+            assertTrue(nativeStarted.await(5, TimeUnit.SECONDS))
+            val second = workers.submit<Int> {
+                secondCallStarted.countDown()
+                session.execute(secondScript, root, onOutput = {})
+            }
+            assertTrue(secondCallStarted.await(5, TimeUnit.SECONDS))
+            Thread.sleep(150)
+            assertFalse("Second interpreter operation must wait, not fail as busy", second.isDone)
+            releaseNative.countDown()
+            assertEquals(0, first.get(5, TimeUnit.SECONDS))
+            assertEquals(0, second.get(5, TimeUnit.SECONDS))
+            assertEquals(2, invocation.get())
+        } finally {
+            releaseNative.countDown()
+            workers.shutdownNow()
+            session.close()
+            root.deleteRecursively()
+        }
+    }
+
     private fun fakeSession(execute: (String) -> Int) = OfficialPythonRuntimeSession(
         initializeRuntime = { "3.14.11" },
         executeCode = execute,
