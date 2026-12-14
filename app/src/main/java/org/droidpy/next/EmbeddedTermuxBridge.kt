@@ -2973,8 +2973,7 @@ def clipboard_set(text):
                                 " version=$pythonVersion"
                         )
                     }
-                    val hasPython = selectedOfficialRuntime != null ||
-                        (pythonInitialized && pythonPackageInstalled && legacyPythonVersion != null)
+                    val hasPython = selectedOfficialRuntime != null || legacyPythonVersion != null
 
                     // Never display or back up Termux's pip inventory as if it belonged to
                     // the selected embedded CPython. Official-runtime pip routing is gated
