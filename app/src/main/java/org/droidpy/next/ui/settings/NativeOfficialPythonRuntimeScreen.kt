@@ -166,10 +166,31 @@ fun NativeOfficialPythonRuntimeScreen(
                         val current = snapshot!!
                         val active = current.activeRuntime()
                         Text(
-                            active?.let { "目前登記的預設版本：Python ${it.version}（槽位 ${it.slot.key.uppercase()}）" }
-                                ?: "尚未設定官方 Python 預設版本",
+                            active?.let { "目前使用：官方 CPython ${it.version}（槽位 ${it.slot.key.uppercase()}）" }
+                                ?: "目前使用：Termux Python（舊版環境）",
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        if (active != null) {
+                            TextButton(
+                                enabled = installingVersion == null && !refreshing,
+                                onClick = {
+                                    scope.launch {
+                                        installMessage = null
+                                        try {
+                                            val updated = withContext(Dispatchers.IO) {
+                                                PythonRuntimeSlotRegistry(filesRoot).deactivate()
+                                            }
+                                            snapshot = updated
+                                            installMessage = "已切回 Termux Python。請完全重新啟動 DroidPy，讓目前載入的官方 CPython JNI 執行環境卸載後生效。"
+                                        } catch (error: Exception) {
+                                            installMessage = "切回 Termux Python 失敗：${error.message ?: error.javaClass.simpleName}"
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text("切回 Termux Python")
+                            }
+                        }
                         OfficialPythonRuntimeCatalog.available().forEach { release ->
                             val installed = current.installed.firstOrNull { it.version.toString() == release.version }
                             val isInstalling = installingVersion == release.version
