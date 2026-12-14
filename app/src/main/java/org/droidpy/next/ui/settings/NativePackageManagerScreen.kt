@@ -222,6 +222,8 @@ fun NativePackageManagerScreen(
     var loading by remember { mutableStateOf(false) }
     var hasPython by remember { mutableStateOf(false) }
     var pythonVersion by remember { mutableStateOf("—") }
+    var pythonProvider by remember { mutableStateOf("unknown") }
+    var pipOperationsAvailable by remember { mutableStateOf(false) }
     var arch by remember { mutableStateOf("—") }
     var aptPackages by remember { mutableStateOf(emptyList<String>()) }
     var pipPackages by remember { mutableStateOf(emptyList<String>()) }
@@ -238,6 +240,8 @@ fun NativePackageManagerScreen(
             val info = packageHealth(endpoint, token)
             hasPython = info.optBoolean("hasPython", false)
             pythonVersion = info.optString("pythonVersion", "—")
+            pythonProvider = info.optString("pythonProvider", "termux")
+            pipOperationsAvailable = info.optBoolean("pipOperationsAvailable", true)
             arch = info.optString("arch", "—")
             aptPackages = info.readNames("installedPkgPackages").sortedBy { it.lowercase() }
             pipPackages = info.readNames("installedPipPackages").sortedBy { it.lowercase() }
@@ -287,6 +291,11 @@ fun NativePackageManagerScreen(
 
     fun checkOutdatedPip() {
         if (busy) return
+        if (!pipOperationsAvailable) {
+            output = if (zh) "官方 CPython 的 PyPI 套件通道尚未接線，未執行任何 Termux 套件操作。" else "Official CPython PyPI routing is not connected yet; no Termux package operation was run."
+            showOperationDialog = true
+            return
+        }
         scope.launch {
             busy = true
             showOperationDialog = true
@@ -315,6 +324,11 @@ fun NativePackageManagerScreen(
 
     fun upgradeAllPip() {
         if (busy) return
+        if (!pipOperationsAvailable) {
+            output = if (zh) "官方 CPython 的 PyPI 套件通道尚未接線，未執行任何 Termux 套件操作。" else "Official CPython PyPI routing is not connected yet; no Termux package operation was run."
+            showOperationDialog = true
+            return
+        }
         val nativeNames = nativePackageCatalog.filter { it.mode == "pkg" }
             .flatMap { listOf(it.name, it.target) + it.aliases }.map(::normalizePackageName).toSet()
         val protectedNames = protectedPipPackages.map(::normalizePackageName).toSet()
@@ -405,7 +419,10 @@ fun NativePackageManagerScreen(
                                 label = {
                                     Text(
                                         if (hasPython) {
-                                            if (zh) "Python 就緒" else "Python ready"
+                                            when (pythonProvider) {
+                                                "official-jni" -> if (zh) "官方 CPython · JNI" else "Official CPython · JNI"
+                                                else -> if (zh) "Termux Python" else "Termux Python"
+                                            }
                                         } else {
                                             if (zh) "尚未就緒" else "Not ready"
                                         }
@@ -418,6 +435,15 @@ fun NativePackageManagerScreen(
                                 Text("Python", style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(pythonVersion, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    if (pythonProvider == "official-jni") {
+                                        if (zh) "官方 Android 嵌入式執行環境" else "Official Android embedded runtime"
+                                    } else {
+                                        if (zh) "Termux 執行環境" else "Termux runtime"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(if (zh) "裝置架構" else "Architecture",
@@ -528,6 +554,14 @@ fun NativePackageManagerScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (source == "pip" && pythonProvider == "official-jni" && !pipOperationsAvailable) {
+                        Text(
+                            if (zh) "官方 CPython 已選定。PyPI 套件管理正在接線中；目前暫停安裝、更新與移除，避免套件誤裝到 Termux Python。"
+                            else "Official CPython is selected. PyPI package routing is still being connected; install, upgrade and removal are paused to prevent changes to the separate Termux Python environment.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                 }
 
                 Card(
@@ -541,12 +575,12 @@ fun NativePackageManagerScreen(
                         if (source == "pip") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(
-                                    enabled = !busy && !loading,
+                                    enabled = !busy && !loading && pipOperationsAvailable,
                                     modifier = Modifier.weight(1f),
                                     onClick = ::checkOutdatedPip
                                 ) { Text(if (zh) "檢查更新" else "Check updates") }
                                 TextButton(
-                                    enabled = !busy && !loading && pipPackages.isNotEmpty(),
+                                    enabled = !busy && !loading && pipOperationsAvailable && pipPackages.isNotEmpty(),
                                     modifier = Modifier.weight(1f),
                                     onClick = ::upgradeAllPip
                                 ) { Text(if (zh) "全部更新" else "Upgrade all") }
@@ -563,7 +597,7 @@ fun NativePackageManagerScreen(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        TextButton(enabled = !busy, onClick = {
+                                        TextButton(enabled = !busy && pipOperationsAvailable, onClick = {
                                             val command = "python -m pip install --upgrade" +
                                                 (if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else "") +
                                                 " " + quotePackage(item.name)
@@ -615,7 +649,7 @@ fun NativePackageManagerScreen(
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
-                            enabled = !busy && validPackage,
+                            enabled = !busy && validPackage && (source == "apt" || pipOperationsAvailable),
                             modifier = Modifier.weight(1.15f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                             onClick = {
@@ -640,7 +674,7 @@ fun NativePackageManagerScreen(
                             }
                         ) { Text(if (zh) "搜尋庫" else "Search") }
                         TextButton(
-                            enabled = !busy && validPackage,
+                            enabled = !busy && validPackage && (source == "apt" || pipOperationsAvailable),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                             onClick = {
@@ -655,7 +689,7 @@ fun NativePackageManagerScreen(
                             }
                         ) { Text(if (zh) "安裝" else "Install") }
                         TextButton(
-                            enabled = !busy && validPackage,
+                            enabled = !busy && validPackage && (source == "apt" || pipOperationsAvailable),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                             onClick = {
@@ -816,7 +850,7 @@ fun NativePackageManagerScreen(
                                                 ) { Text(if (zh) "移除" else "Remove") }
                                             } else {
                                                 TextButton(
-                                                    enabled = !busy && !loading,
+                                                    enabled = !busy && !loading && (item.mode == "pkg" || pipOperationsAvailable),
                                                     onClick = {
                                                         source = if (item.mode == "pkg") "apt" else "pip"
                                                         scope.launch {
@@ -907,7 +941,7 @@ fun NativePackageManagerScreen(
                                         val installedName = item.substringBefore("==").trim()
                                         val protected = if (source == "apt") installedName.lowercase() in protectedAptPackages else installedName.lowercase() in protectedPipPackages
                                         TextButton(
-                                            enabled = !busy && !protected,
+                                            enabled = !busy && !protected && (source == "apt" || pipOperationsAvailable),
                                             onClick = {
                                                 removePackageName = installedName
                                                 removePackageSource = source
@@ -1035,7 +1069,7 @@ fun NativePackageManagerScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy,
+                    enabled = !busy && (removePackageSource == "apt" || pipOperationsAvailable),
                     onClick = {
                         confirmRemove = false
                         val safeName = quotePackage(removePackageName.trim())

@@ -3,6 +3,7 @@ package org.droidpy.next
 import org.droidpy.next.data.session.CrawlerSessionStore
 import org.droidpy.next.runtime.BridgeEndpoint
 import org.droidpy.next.runtime.PythonRuntimeLaunchResolver
+import org.droidpy.next.runtime.PythonPackageRoutingPolicy
 import org.droidpy.next.runtime.OfficialPythonRuntimeJni
 import org.droidpy.next.runtime.OfficialPythonRuntimeSession
 import org.droidpy.next.runtime.PythonRuntimeSlotRegistry
@@ -2956,16 +2957,33 @@ def clipboard_set(text):
                     // Keep external-storage permission as a separate capability; never let
                     // its absence make an otherwise healthy private Python runtime unusable.
                     val storageAccessGranted = hasStorageAccess()
-                    val pythonInitialized = isPythonEnvironmentInitialized()
-                    val pythonPackageInstalled = pythonInitialized && isPythonPackageInstalled()
-                    val pythonVersion = if (pythonPackageInstalled) probePythonVersion() else null
+                    val selectedOfficialRuntime = PythonRuntimeLaunchResolver(appContext.filesDir, usrDir)
+                        .resolveOfficialRuntime()
+                    val legacyPythonVersion = if (selectedOfficialRuntime == null) {
+                        val pythonInitialized = isPythonEnvironmentInitialized()
+                        val pythonPackageInstalled = pythonInitialized && isPythonPackageInstalled()
+                        if (pythonPackageInstalled) probePythonVersion() else null
+                    } else null
+                    val pythonVersion = selectedOfficialRuntime?.version?.toString() ?: legacyPythonVersion
                     if (pythonVersion != null && lastLoggedPythonVersion != pythonVersion) {
                         lastLoggedPythonVersion = pythonVersion
-                        appendNativeLog("Python", "Embedded Python runtime ready version=$pythonVersion")
+                        appendNativeLog(
+                            "Python",
+                            "Selected Python provider=" + (if (selectedOfficialRuntime != null) "official-jni" else "termux") +
+                                " version=$pythonVersion"
+                        )
                     }
-                    val hasPython = pythonInitialized && pythonPackageInstalled && pythonVersion != null
+                    val hasPython = selectedOfficialRuntime != null ||
+                        (pythonInitialized && pythonPackageInstalled && legacyPythonVersion != null)
 
-                    val pipInventory = collectInstalledPipInventory()
+                    // Never display or back up Termux's pip inventory as if it belonged to
+                    // the selected embedded CPython. Official-runtime pip routing is gated
+                    // until the JNI package provider is connected.
+                    val pipInventory = if (selectedOfficialRuntime != null) {
+                        PipInventory(emptyList(), false)
+                    } else {
+                        collectInstalledPipInventory()
+                    }
                     val pipList = pipInventory.names
                     val pipArr = JSONArray(pipList)
                     val pkgInventory = collectInstalledPkgInventory()
@@ -2984,6 +3002,8 @@ def clipboard_set(text):
                         .put("hasPython", hasPython)
                         .put("hasStoragePermission", storageAccessGranted)
                         .put("pythonVersion", pythonVersion?.let { "Python $it" } ?: "Python not initialized")
+                        .put("pythonProvider", if (selectedOfficialRuntime != null) "official-jni" else "termux")
+                        .put("pipOperationsAvailable", selectedOfficialRuntime == null)
                         .put("arch", System.getProperty("os.arch") ?: "aarch64")
                         .put("hasClang", File(usrDir, "bin/clang").exists())
                         .put("hasFfmpeg", File(usrDir, "bin/ffmpeg").exists())
@@ -3815,6 +3835,11 @@ def clipboard_set(text):
                                 // Use APT's package-scoped only-upgrade mode for this single target.
                                 "pkg install --only-upgrade -y '$target'"
                             } else if (mode == "pip" || mode == "pip-upgrade") {
+                                val officialRuntimeSelected = PythonRuntimeLaunchResolver(appContext.filesDir, usrDir)
+                                    .resolveOfficialRuntime() != null
+                                if (PythonPackageRoutingPolicy.shouldBlockPipInstallMode(officialRuntimeSelected, mode)) {
+                                    "echo 'DroidPy: PyPI package operations are temporarily paused for the selected official CPython runtime. No Termux Python packages were changed.' >&2; exit 126"
+                                } else {
                                 val compatibilityCommand = resolvePackageCompatibilityCommand(
                                     target,
                                     trustedHost,
@@ -3830,6 +3855,7 @@ def clipboard_set(text):
                                     } else {
                                         "$pythonCmd -m pip install --no-cache-dir $upgradeArg--index-url https://pypi.org/simple '$target'"
                                     }
+                                }
                                 }
                             } else {
                                 "echo 'DroidPy: unsupported package operation' >&2; exit 2"
@@ -4290,6 +4316,11 @@ def clipboard_set(text):
     }
 
     private fun normalizeShellCommand(command: String): String {
+        if (PythonPackageRoutingPolicy.isPipCommand(command) &&
+            PythonRuntimeLaunchResolver(appContext.filesDir, usrDir).resolveOfficialRuntime() != null
+        ) {
+            return "echo 'DroidPy: PyPI package operations are temporarily paused for the selected official CPython runtime. No Termux Python packages were changed.' >&2; exit 126"
+        }
         // Only rewrite a single, unambiguous pip install; preserve custom shell commands.
         // Match both short Python commands and DroidPy's absolute app-private interpreter path.
         val pipPrefix = """(?:(?:[^\s;&|]*/)?python(?:3(?:\.\d+)?)?\s+-m\s+)?"""
