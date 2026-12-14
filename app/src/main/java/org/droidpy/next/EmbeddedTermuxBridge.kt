@@ -6,6 +6,7 @@ import org.droidpy.next.runtime.NativeDiagnosticsScriptLocator
 import org.droidpy.next.runtime.PythonRuntimeLaunchResolver
 import org.droidpy.next.runtime.PythonPackageRoutingPolicy
 import org.droidpy.next.runtime.OfficialPythonRuntimeJni
+import org.droidpy.next.runtime.OfficialPythonPackageEnvironment
 import org.droidpy.next.runtime.OfficialPythonRuntimeSession
 import org.droidpy.next.runtime.PythonRuntimeSlotRegistry
 
