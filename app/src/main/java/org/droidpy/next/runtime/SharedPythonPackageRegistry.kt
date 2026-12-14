@@ -2,7 +2,9 @@ package org.droidpy.next.runtime
 
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.nio.file.StandardCopyOption
 import org.json.JSONArray
 import org.json.JSONObject
@@ -63,7 +65,7 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         packageName: String,
         version: String,
         compatibilityKey: String
-    ): SharedPackage? = synchronized(LOCK) {
+    ): SharedPackage? = withRegistryLock {
         val name = normalizePackageName(packageName)
         validateVersion(version)
         validateCompatibilityKey(compatibilityKey)
@@ -73,7 +75,7 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         }?.toPublicPackage()
     }
 
-    fun packagesFor(environmentId: String): List<SharedPackage> = synchronized(LOCK) {
+    fun packagesFor(environmentId: String): List<SharedPackage> = withRegistryLock {
         validateEnvironmentId(environmentId)
         loadRecords()
             .filter { environmentId in it.owners }
@@ -91,7 +93,7 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         packageDirectory: File,
         environmentId: String,
         compatibilityKey: String
-    ): SharedPackage = synchronized(LOCK) {
+    ): SharedPackage = withRegistryLock {
         val name = normalizePackageName(packageName)
         validateVersion(version)
         validateEnvironmentId(environmentId)
@@ -132,7 +134,7 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         version: String,
         environmentId: String,
         compatibilityKey: String
-    ): ReleaseResult = synchronized(LOCK) {
+    ): ReleaseResult = withRegistryLock {
         val name = normalizePackageName(packageName)
         validateVersion(version)
         validateEnvironmentId(environmentId)
@@ -143,7 +145,7 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
                 it.compatibilityKey == compatibilityKey
         }
         if (index < 0 || environmentId !in records[index].owners) {
-            return@synchronized ReleaseResult(
+            return@withRegistryLock ReleaseResult(
                 removedOwner = false,
                 remainingOwners = records.getOrNull(index)?.owners.orEmpty(),
                 packageDirectory = records.getOrNull(index)?.toPublicPackage()?.directory,
@@ -170,7 +172,7 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         packageName: String,
         version: String,
         compatibilityKey: String
-    ): Boolean = synchronized(LOCK) {
+    ): Boolean = withRegistryLock {
         val name = normalizePackageName(packageName)
         validateVersion(version)
         validateCompatibilityKey(compatibilityKey)
@@ -179,7 +181,7 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
             it.name == name && it.version == version &&
                 it.compatibilityKey == compatibilityKey
         }
-        if (index < 0) return@synchronized false
+        if (index < 0) return@withRegistryLock false
 
         val record = records[index]
         require(record.owners.isEmpty()) {
@@ -192,6 +194,21 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         records.removeAt(index)
         writeRecords(records)
         true
+    }
+
+    /** Serializes registry reads and writes in this process and across app processes. */
+    private inline fun <T> withRegistryLock(block: () -> T): T = synchronized(LOCK) {
+        val lockFile = File(stateFile.parentFile, "$REGISTRY_FILE_NAME.lock")
+        require(!Files.isSymbolicLink(lockFile.toPath())) {
+            "Shared Python package registry lock cannot be a symbolic link"
+        }
+        FileChannel.open(
+            lockFile.toPath(),
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE
+        ).use { channel ->
+            channel.lock().use { block() }
+        }
     }
 
     private fun validatePackageDirectory(directory: File, mustExist: Boolean): File {
