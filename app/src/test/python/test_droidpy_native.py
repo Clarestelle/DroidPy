@@ -198,8 +198,8 @@ class ManagedPipInstallTests(unittest.TestCase):
     def test_absolute_android_compiler_path_missing_triggers_managed_toolchain(self):
         calls = []
         responses = [
-            (1, "FileNotFoundError: [Errno 2] No such file or directory: '/data/user/0/org.droidpy/files/usr/bin/aarch64-linux-android-clang'\\n"),
-            (0, "Successfully built sample-package\\n"),
+            (1, "FileNotFoundError: [Errno 2] No such file or directory: '/data/user/0/org.droidpy/files/usr/bin/aarch64-linux-android-clang'\n"),
+            (0, "Successfully built sample-package\n"),
         ]
 
         def run_command(command):
@@ -221,8 +221,8 @@ class ManagedPipInstallTests(unittest.TestCase):
     def test_absolute_compiler_command_path_missing_triggers_managed_toolchain(self):
         calls = []
         responses = [
-            (1, "error: command '/data/user/0/org.droidpy/files/usr/bin/clang' failed: No such file or directory\\n"),
-            (0, "Successfully built sample-package\\n"),
+            (1, "error: command '/data/user/0/org.droidpy/files/usr/bin/clang' failed: No such file or directory\n"),
+            (0, "Successfully built sample-package\n"),
         ]
 
         def run_command(command):
