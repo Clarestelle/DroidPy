@@ -5,7 +5,8 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class OfficialPythonPackageManagerTest {\n    @Test
+class OfficialPythonPackageManagerTest {
+    @Test
     fun addsRuntimeOverlayAsThePipTarget() {
         val target = java.io.File("/data/user/0/org.droidpy/files/py_user/lib/python/runtimes/official-jni/3.15/cp315/android_aarch64/site-packages")
         val arguments = OfficialPythonPackageManager.buildInstallArguments(
