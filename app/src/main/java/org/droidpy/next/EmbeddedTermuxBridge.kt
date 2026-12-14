@@ -2,6 +2,7 @@ package org.droidpy.next
 
 import org.droidpy.next.data.session.CrawlerSessionStore
 import org.droidpy.next.runtime.BridgeEndpoint
+import org.droidpy.next.runtime.PythonRuntimeLaunchResolver
 
 import android.Manifest
 import android.content.Context
@@ -4526,10 +4527,15 @@ def clipboard_set(text):
                 appendNativeLog("Exec", "PTY workspace file committed " + fileWriteDiagnostic(written))
             }
 
-            val python = listOf(File(usrDir, "bin/python"), File(usrDir, "bin/python3"))
-                .firstOrNull { it.isFile && it.canExecute() }
-            if (python == null) {
-                emitOutput("DroidPy 尚未安裝 Termux 原生 Python，請先初始化 Python 執行環境。\n")
+            val pythonLaunch = try {
+                PythonRuntimeLaunchResolver(appContext.filesDir, usrDir).resolve()
+            } catch (error: Exception) {
+                appendNativeLog("PythonRuntime", "No usable selected Python runtime: ${error.javaClass.simpleName}: ${error.message}")
+                null
+            }
+            val python = pythonLaunch?.executable
+            if (pythonLaunch == null || python == null) {
+                emitOutput("DroidPy 尚未安裝可用的 Python 執行環境，請先安裝或初始化 Python。\n")
                 exitCode = 127
             } else if (activeProcessStopRequested) {
                 emitOutput("DroidPy 執行工作在啟動前已取消。\n")
@@ -4677,6 +4683,8 @@ def clipboard_set(text):
                 builder.directory(workspaceDir)
                 builder.redirectErrorStream(true)
                 builder.environment().putAll(buildEnv())
+                pythonLaunch.applyEnvironment(builder.environment())
+                appendNativeLog("PythonRuntime", "PTY runner selected source=${pythonLaunch.source} version=${pythonLaunch.version ?: "termux"}")
                 val started = builder.start()
                 process = started
                 val stopImmediately = synchronized(activeProcessLock) {

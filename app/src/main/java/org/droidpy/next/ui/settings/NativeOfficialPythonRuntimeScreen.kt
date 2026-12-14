@@ -181,6 +181,27 @@ fun NativeOfficialPythonRuntimeScreen(
                                     ) {
                                         Text(if (isInstalling) "正在安裝…" else "安裝 Python ${release.version}")
                                     }
+                                } else if (current.activeSlot != installed.slot) {
+                                    TextButton(
+                                        enabled = installingVersion == null,
+                                        onClick = {
+                                            scope.launch {
+                                                try {
+                                                    withContext(Dispatchers.IO) {
+                                                        PythonRuntimeSlotRegistry(filesRoot).activate(installed.slot)
+                                                    }
+                                                    installMessage = "已將 Python ${installed.version} 設為預設執行版本。"
+                                                    refresh()
+                                                } catch (error: Exception) {
+                                                    installMessage = "切換預設版本失敗：${error.message ?: error.javaClass.simpleName}"
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Text("設為預設執行版本")
+                                    }
+                                } else {
+                                    Text("目前預設執行版本", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                 }
                                 if (isInstalling) {
                                     LinearProgressIndicator(Modifier.fillMaxWidth())
