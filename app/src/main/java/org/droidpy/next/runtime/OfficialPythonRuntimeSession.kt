@@ -167,6 +167,27 @@ internal class OfficialPythonRuntimeSession(
         }
     }
 
+    /** Execute generated, trusted Python source through the same isolated runtime channel. */
+    fun executeSource(
+        source: String,
+        workingDirectory: File,
+        onOutput: (String) -> Unit
+    ): Int {
+        val workDir = workingDirectory.canonicalFile
+        require(workDir.isDirectory) { "Python source working directory is missing" }
+        val runner = File.createTempFile(".droidpy-source-", ".py", workDir)
+        return try {
+            runner.writeText(source, StandardCharsets.UTF_8)
+            execute(
+                script = runner,
+                workingDirectory = workDir,
+                onOutput = onOutput
+            )
+        } finally {
+            try { runner.delete() } catch (_: Exception) {}
+        }
+    }
+
     /**
      * Execute a Python module as if it had been invoked with `python -m <module>`.
      * Arguments are passed as Python argv values, never through a shell command.
