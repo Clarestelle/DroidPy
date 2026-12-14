@@ -132,6 +132,34 @@ class OfficialPythonRuntimeSessionTest {
     }
 
     @Test
+    fun executesGeneratedSourceThroughTheSameRuntimeChannel() {
+        val root = Files.createTempDirectory("droidpy-python-source").toFile()
+        var captured = ""
+        val session = fakeSession { source ->
+            captured = source
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                val output = DataOutputStream(socket.getOutputStream())
+                writeOutput(output, "probe result\\n")
+                output.writeByte('E'.code)
+                output.writeInt(0)
+                output.flush()
+            }
+            0
+        }
+        val output = StringBuilder()
+        try {
+            val exitCode = session.executeSource("print('probe result')", root, output::append)
+            assertEquals(0, exitCode)
+            assertEquals("probe result\\n", output.toString())
+            assertTrue(captured.contains("droidpy-source-"))
+        } finally {
+            session.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun cancellationBeforeLaunchSkipsRuntimeInitializationAndNativeExecution() {
         val root = Files.createTempDirectory("droidpy-python-cancel").toFile()
         val script = File(root, "cancel.py").apply { writeText("raise RuntimeError('must not run')") }
