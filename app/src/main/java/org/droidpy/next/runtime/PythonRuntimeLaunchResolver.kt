@@ -67,9 +67,23 @@ class PythonRuntimeLaunchResolver(
         require(prefix.isDirectory && prefix.toPath().startsWith(root.toPath())) {
             "Legacy Termux Python prefix is missing or outside app-private storage"
         }
-        val executable = listOf(File(prefix, "bin/python"), File(prefix, "bin/python3"))
-            .firstOrNull { it.isFile && it.canExecute() && !Files.isSymbolicLink(it.toPath()) }
-            ?: throw IllegalStateException("No executable Termux Python was found")
+        val binDirectory = File(prefix, "bin")
+        val candidates = buildList {
+            add(File(binDirectory, "python"))
+            add(File(binDirectory, "python3"))
+            binDirectory.listFiles()
+                ?.asSequence()
+                ?.filter {
+                    it.name.startsWith("python3.") &&
+                        !it.name.endsWith("-config") &&
+                        it.isFile
+                }
+                ?.sortedBy { it.name }
+                ?.forEach(::add)
+        }
+        val executable = candidates.firstOrNull {
+            it.isFile && it.canExecute() && !Files.isSymbolicLink(it.toPath())
+        } ?: throw IllegalStateException("No executable Termux Python was found")
         return Launch(
             executable.canonicalFile,
             prefix,
