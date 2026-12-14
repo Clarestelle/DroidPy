@@ -19,7 +19,8 @@ class PythonRuntimeLaunchResolver(
         val executable: File,
         val prefix: File,
         val version: String?,
-        val source: Source
+        val source: Source,
+        private val termuxBinPath: String
     ) {
         enum class Source { OFFICIAL, TERMUX }
 
@@ -35,7 +36,7 @@ class PythonRuntimeLaunchResolver(
                 .filterNot { it.isNullOrBlank() }.joinToString(File.pathSeparator)
             environment["PATH"] = listOf(
                 bin,
-                File(termuxPrefix, "bin").absolutePath,
+                termuxBinPath,
                 environment["PATH"]
             ).filterNot { it.isNullOrBlank() }.joinToString(File.pathSeparator)
         }
@@ -54,7 +55,7 @@ class PythonRuntimeLaunchResolver(
         val executable = listOf(File(prefix, "bin/python"), File(prefix, "bin/python3"))
             .firstOrNull { it.isFile && it.canExecute() && !Files.isSymbolicLink(it.toPath()) }
             ?: throw IllegalStateException("No executable Termux Python was found")
-        return Launch(executable.canonicalFile, prefix, null, Launch.Source.TERMUX)
+        return Launch(executable.canonicalFile, prefix, null, Launch.Source.TERMUX, File(prefix, "bin").absolutePath)
     }
 
     private fun resolveOfficial(
@@ -83,6 +84,6 @@ class PythonRuntimeLaunchResolver(
         require(executable.canonicalFile.toPath().startsWith(prefix.canonicalFile.toPath())) {
             "Selected official Python executable resolves outside its runtime prefix"
         }
-        return Launch(executable.canonicalFile, prefix.canonicalFile, runtime.version.toString(), Launch.Source.OFFICIAL)
+        return Launch(executable.canonicalFile, prefix.canonicalFile, runtime.version.toString(), Launch.Source.OFFICIAL, File(termuxPrefix, "bin").absolutePath)
     }
 }
