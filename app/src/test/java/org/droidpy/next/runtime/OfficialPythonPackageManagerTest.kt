@@ -1,0 +1,131 @@
+package org.droidpy.next.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OfficialPythonPackageManagerTest {
+    @Test
+    fun buildsInstallArgumentsWithoutShellInterpolation() {
+        val arguments = OfficialPythonPackageManager.buildInstallArguments(
+            packageNames = listOf("httpx", "beautifulsoup4"),
+            upgrade = true,
+            trustedHost = true
+        )
+
+        assertEquals(
+            listOf(
+                "install",
+                "--no-cache-dir",
+                "--index-url",
+                "https://pypi.org/simple",
+                "--upgrade",
+                "--trusted-host", "pypi.org",
+                "--trusted-host", "files.pythonhosted.org",
+                "httpx",
+                "beautifulsoup4"
+            ),
+            arguments
+        )
+    }
+
+    @Test
+    fun rejectsShellSyntaxInPackageNames() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfficialPythonPackageManager.buildInstallArguments(
+                listOf("httpx; rm -rf /"),
+                upgrade = false,
+                trustedHost = false
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfficialPythonPackageManager.buildUninstallArguments("../pip")
+        }
+    }
+
+    @Test
+    fun protectsCorePipToolingFromUninstall() {
+        listOf("pip", "Setuptools", "wheel").forEach { packageName ->
+            assertThrows(IllegalArgumentException::class.java) {
+                OfficialPythonPackageManager.buildUninstallArguments(packageName)
+            }
+        }
+    }
+
+    @Test
+    fun bulkUpgradeFiltersProtectedPackagesAndDeduplicatesTargets() {
+        val arguments = OfficialPythonPackageManager.buildUpgradeAllArguments(
+            packageNames = listOf("httpx", "HTTPX", "pip", "setuptools", "wheel", "idna"),
+            trustedHost = false
+        )
+
+        assertEquals(
+            listOf(
+                "install",
+                "--no-cache-dir",
+                "--index-url",
+                "https://pypi.org/simple",
+                "--upgrade",
+                "httpx",
+                "idna"
+            ),
+            arguments
+        )
+    }
+
+    @Test
+    fun bulkUpgradeFallsBackToPipWhenNoEligiblePackagesExist() {
+        val arguments = OfficialPythonPackageManager.buildUpgradeAllArguments(
+            packageNames = listOf("pip", "setuptools", "wheel"),
+            trustedHost = false
+        )
+
+        assertTrue(arguments.contains("--upgrade"))
+        assertEquals("pip", arguments.last())
+    }
+
+    @Test
+    fun parsesAndSortsInstalledPackageInventory() {
+        val packages = OfficialPythonPackageManager.parseInstalledPackages(
+            """
+            [
+              {"name":"zstandard","version":"0.24.0"},
+              {"name":"HTTPX","version":"0.28.1"},
+              {"name":"idna","version":"3.10"}
+            ]
+            """.trimIndent()
+        )
+
+        assertEquals(
+            listOf("HTTPX", "idna", "zstandard"),
+            packages.map { it.name }
+        )
+        assertEquals("0.28.1", packages.first().version)
+    }
+
+    @Test
+    fun parsesOutdatedVersionsAndIgnoresMalformedEntries() {
+        val packages = OfficialPythonPackageManager.parseOutdatedPackages(
+            """
+            [
+              {"name":"httpx","version":"0.27.0","latest_version":"0.28.1"},
+              {"name":"idna","version":"3.10","latest_version":"3.10"},
+              {"name":"invalid","version":"1.0"}
+            ]
+            """.trimIndent()
+        )
+
+        assertEquals(1, packages.size)
+        assertEquals("httpx", packages.single().name)
+        assertEquals("0.27.0", packages.single().currentVersion)
+        assertEquals("0.28.1", packages.single().latestVersion)
+    }
+
+    @Test
+    fun rejectsNonJsonInventoryOutput() {
+        assertThrows(Exception::class.java) {
+            OfficialPythonPackageManager.parseInstalledPackages("pip: command not found")
+        }
+    }
+}
