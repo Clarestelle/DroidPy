@@ -137,10 +137,10 @@ private suspend fun fetchBridgeLogs(runtimeGateway: org.droidpy.next.runtime.Run
         append("【DroidPy 原生日誌】\n")
         for (i in 0 until native.length()) append(native.optString(i)).append('\n')
         if (nativeError != null) append("原生日誌讀取失敗：").append(nativeError).append('\n')
-        if (native.isEmpty() && nativeError == null) append("目前沒有原生日誌。\n")
+        if (native.length() == 0 && nativeError == null) append("目前沒有原生日誌。\n")
         append("\n【Android Logcat】\n")
         if (logcatError != null) append("Logcat 讀取失敗：").append(logcatError).append('\n')
-        if (logcat.isEmpty() && logcatError == null) append("目前沒有本次工作階段的 Logcat 記錄。\n")
+        if (logcat.length() == 0 && logcatError == null) append("目前沒有本次工作階段的 Logcat 記錄。\n")
         val logcatPrefix = Regex("^(\\d+\\.\\d+)\\s+\\d+\\s+\\d+\\s+([VDIWEF])\\s+([^:]+):\\s?(.*)$")
         for (i in 0 until logcat.length()) {
             val line = logcatPrefix.replace(logcat.optString(i)) { match ->
