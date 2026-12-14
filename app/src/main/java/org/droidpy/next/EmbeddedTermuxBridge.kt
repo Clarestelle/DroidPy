@@ -9,6 +9,8 @@ import org.droidpy.next.runtime.OfficialPythonRuntimeJni
 import org.droidpy.next.runtime.OfficialPythonPackageEnvironment
 import org.droidpy.next.runtime.OfficialPythonRuntimeSession
 import org.droidpy.next.runtime.PythonRuntimeSlotRegistry
+import org.droidpy.next.runtime.OfficialPythonPackageManager
+import org.droidpy.next.runtime.PythonPackageStoreLayout
 
 import android.Manifest
 import android.content.Context
@@ -4631,10 +4633,10 @@ def clipboard_set(text):
 
         fun sendHeaders() {
             out.write((
-                "HTTP/1.1 200 OK\\r\\n" +
+                "HTTP/1.1 200 OK\r\n" +
                     corsHeaders() +
-                    "Content-Type: application/x-ndjson; charset=utf-8\\r\\n" +
-                    "Connection: close\\r\\n\\r\\n"
+                    "Content-Type: application/x-ndjson; charset=utf-8\r\n" +
+                    "Connection: close\r\n\r\n"
                 ).toByteArray(Charsets.US_ASCII))
             out.flush()
         }
@@ -4643,7 +4645,7 @@ def clipboard_set(text):
         fun sendEvent(type: String, data: String) {
             if (clientDisconnected.get()) return
             try {
-                out.write((JSONObject().put("type", type).put("data", data).toString() + "\\n").toByteArray(Charsets.UTF_8))
+                out.write((JSONObject().put("type", type).put("data", data).toString() + "\n").toByteArray(Charsets.UTF_8))
                 out.flush()
             } catch (_: Exception) {
                 clientDisconnected.set(true)
@@ -4658,7 +4660,7 @@ def clipboard_set(text):
                         .put("type", "done")
                         .put("exitCode", exitCode)
                         .put("durationMs", System.currentTimeMillis() - startedAt)
-                        .toString() + "\\n"
+                        .toString() + "\n"
                     ).toByteArray(Charsets.UTF_8))
                 out.flush()
             } catch (_: Exception) {
@@ -4670,7 +4672,7 @@ def clipboard_set(text):
             sendHeaders()
             if (!reserved) {
                 appendNativeLog("PythonPackage", "Rejected official pip operation because another process is active")
-                sendEvent("stderr", "Another Python process is active; retry after it finishes.\\n")
+                sendEvent("stderr", "Another Python process is active; retry after it finishes.\n")
                 sendDone(1)
                 return
             }
@@ -4722,13 +4724,13 @@ def clipboard_set(text):
                 }
                 "list" -> {
                     manager.listInstalled().forEach { item ->
-                        sendEvent("stdout", "${item.name}==${item.version}\\n")
+                        sendEvent("stdout", "${item.name}==${item.version}\n")
                     }
                     0
                 }
                 "outdated" -> {
                     manager.listOutdated(trustedHost).forEach { item ->
-                        sendEvent("stdout", "${item.name} ${item.currentVersion} -> ${item.latestVersion}\\n")
+                        sendEvent("stdout", "${item.name} ${item.currentVersion} -> ${item.latestVersion}\n")
                     }
                     0
                 }
@@ -4741,7 +4743,7 @@ def clipboard_set(text):
                 "PythonPackage",
                 "Official pip operation failed type=${error.javaClass.simpleName}: ${error.message}"
             )
-            sendEvent("stderr", (error.message ?: "Official pip operation failed") + "\\n")
+            sendEvent("stderr", (error.message ?: "Official pip operation failed") + "\n")
             sendDone(1)
         } finally {
             if (reserved) {
