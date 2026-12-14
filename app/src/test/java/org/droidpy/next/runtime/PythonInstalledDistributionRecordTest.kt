@@ -1,0 +1,113 @@
+package org.droidpy.next.runtime
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PythonInstalledDistributionRecordTest {
+    @Test
+    fun readsThreeColumnRecordAndQuotedCommaPaths() = withStaging { root ->
+        val packageFile = File(root, "sample_pkg/module,name.py").apply {
+            parentFile?.mkdirs()
+            writeText("VALUE = 1")
+        }
+        val record = File(root, "sample_pkg-1.2.0.dist-info/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText(
+                "\"sample_pkg/module,name.py\",sha256=abc,9\n" +
+                    "sample_pkg-1.2.0.dist-info/RECORD,,"
+            )
+        }
+
+        val manifest = PythonInstalledDistributionRecord.read(root, record)
+
+        assertEquals(2, manifest.entries.size)
+        assertEquals("sample_pkg/module,name.py", manifest.entries.first().relativePath)
+        assertEquals("sha256=abc", manifest.entries.first().hash)
+        assertEquals(9L, manifest.entries.first().size)
+        assertTrue(manifest.entries.any { it.relativePath.endsWith(".dist-info/RECORD") })
+        assertTrue(packageFile.isFile)
+    }
+
+    @Test
+    fun rejectsParentTraversal() = withStaging { root ->
+        val outside = File(root.parentFile, "outside.py").apply { writeText("unsafe") }
+        val record = createRecord(root, "../outside.py,,\n")
+        try {
+            assertThrows(IllegalArgumentException::class.java) {
+                PythonInstalledDistributionRecord.read(root, record)
+            }
+        } finally {
+            outside.delete()
+        }
+    }
+
+    @Test
+    fun rejectsMissingFilesAndDuplicateEntries() = withStaging { root ->
+        val missing = createRecord(root, "missing.py,,\n")
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonInstalledDistributionRecord.read(root, missing)
+        }
+
+        File(root, "present.py").writeText("ok")
+        val duplicate = createRecord(
+            root,
+            "present.py,,2\npresent.py,,2\n"
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonInstalledDistributionRecord.read(root, duplicate)
+        }
+    }
+
+    @Test
+    fun rejectsMalformedCsvAndRecordThatDoesNotListItself() = withStaging { root ->
+        val malformed = createRecord(root, "\"unterminated,,\n")
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonInstalledDistributionRecord.read(root, malformed)
+        }
+
+        val missingSelf = createRecord(root, "present.py,,2\n")
+        File(root, "present.py").writeText("ok")
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonInstalledDistributionRecord.read(root, missingSelf)
+        }
+    }
+
+    @Test
+    fun rejectsSymlinkedStagingFilesAndParentDirectories() = withStaging { root ->
+        val target = File(root, "target.py").apply { writeText("ok") }
+        val link = File(root, "linked.py")
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+        val directLinkRecord = createRecord(root, "linked.py,,2\n")
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonInstalledDistributionRecord.read(root, directLinkRecord)
+        }
+
+        val realDirectory = File(root, "real").apply { mkdirs() }
+        File(realDirectory, "module.py").writeText("ok")
+        val linkedDirectory = File(root, "linked-dir")
+        Files.createSymbolicLink(linkedDirectory.toPath(), realDirectory.toPath())
+        val parentLinkRecord = createRecord(root, "linked-dir/module.py,,2\n")
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonInstalledDistributionRecord.read(root, parentLinkRecord)
+        }
+    }
+
+    private fun createRecord(root: File, body: String): File =
+        File(root, "sample-1.0.dist-info/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText(body + "sample-1.0.dist-info/RECORD,,")
+        }
+
+    private fun withStaging(block: (File) -> Unit) {
+        val root = Files.createTempDirectory("droidpy-record-stage").toFile()
+        try {
+            block(root)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+}
