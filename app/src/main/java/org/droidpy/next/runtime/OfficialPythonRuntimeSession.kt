@@ -196,6 +196,7 @@ internal class OfficialPythonRuntimeSession(
         module: String,
         arguments: List<String>,
         workingDirectory: File,
+        moduleSearchPaths: List<File> = emptyList(),
         bridgeUrl: String = "",
         bridgeToken: String = "",
         isCancelled: () -> Boolean = { false },
@@ -203,9 +204,11 @@ internal class OfficialPythonRuntimeSession(
     ): Int {
         val workDir = workingDirectory.canonicalFile
         require(workDir.isDirectory) { "Python module working directory is missing" }
+        val searchPaths = moduleSearchPaths.map { it.canonicalFile }
+        searchPaths.forEach { require(it.isDirectory) { "Python module search path is missing" } }
         val runner = File.createTempFile(".droidpy-module-", ".py", workDir)
         return try {
-            runner.writeText(buildModuleRunnerSource(module, arguments), StandardCharsets.UTF_8)
+            runner.writeText(buildModuleRunnerSource(module, arguments, searchPaths), StandardCharsets.UTF_8)
             execute(
                 script = runner,
                 workingDirectory = workDir,
@@ -220,13 +223,21 @@ internal class OfficialPythonRuntimeSession(
     }
 
     /** Build the short in-runtime shim used by executeModule; exposed internally for unit tests. */
-    internal fun buildModuleRunnerSource(module: String, arguments: List<String>): String {
+    internal fun buildModuleRunnerSource(
+        module: String,
+        arguments: List<String>,
+        moduleSearchPaths: List<File> = emptyList()
+    ): String {
         require(MODULE_NAME_PATTERN.matches(module)) { "Invalid Python module name" }
         val argv = (listOf(module) + arguments).joinToString(", ") { pythonLiteral(it) }
+        val searchPaths = moduleSearchPaths.joinToString(", ") {
+            pythonLiteral(it.canonicalPath)
+        }
         return """
             import runpy
             import sys
 
+            sys.path[:0] = [$searchPaths]
             sys.argv = [$argv]
             runpy.run_module(${pythonLiteral(module)}, run_name="__main__")
         """.trimIndent()
