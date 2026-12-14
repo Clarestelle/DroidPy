@@ -167,6 +167,50 @@ internal class OfficialPythonRuntimeSession(
         }
     }
 
+    /**
+     * Execute a Python module as if it had been invoked with `python -m <module>`.
+     * Arguments are passed as Python argv values, never through a shell command.
+     */
+    fun executeModule(
+        module: String,
+        arguments: List<String>,
+        workingDirectory: File,
+        bridgeUrl: String = "",
+        bridgeToken: String = "",
+        isCancelled: () -> Boolean = { false },
+        onOutput: (String) -> Unit
+    ): Int {
+        val workDir = workingDirectory.canonicalFile
+        require(workDir.isDirectory) { "Python module working directory is missing" }
+        val runner = File.createTempFile(".droidpy-module-", ".py", workDir)
+        return try {
+            runner.writeText(buildModuleRunnerSource(module, arguments), StandardCharsets.UTF_8)
+            execute(
+                script = runner,
+                workingDirectory = workDir,
+                bridgeUrl = bridgeUrl,
+                bridgeToken = bridgeToken,
+                isCancelled = isCancelled,
+                onOutput = onOutput
+            )
+        } finally {
+            try { runner.delete() } catch (_: Exception) {}
+        }
+    }
+
+    /** Build the short in-runtime shim used by executeModule; exposed internally for unit tests. */
+    internal fun buildModuleRunnerSource(module: String, arguments: List<String>): String {
+        require(MODULE_NAME_PATTERN.matches(module)) { "Invalid Python module name" }
+        val argv = (listOf(module) + arguments).joinToString(", ") { pythonLiteral(it) }
+        return """
+            import runpy
+            import sys
+
+            sys.argv = [$argv]
+            runpy.run_module(${pythonLiteral(module)}, run_name="__main__")
+        """.trimIndent()
+    }
+
     fun writeInput(data: String) {
         val socket = activeSocket ?: throw IllegalStateException("Official Python terminal input is not ready")
         synchronized(inputLock) {
@@ -353,5 +397,6 @@ internal class OfficialPythonRuntimeSession(
         private const val STARTUP_TIMEOUT_SECONDS = 30L
         private const val EXECUTION_TIMEOUT_SECONDS = 24L * 60L * 60L
         private const val MAX_OUTPUT_FRAME_BYTES = 16 * 1024 * 1024
+        private val MODULE_NAME_PATTERN = Regex("^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$")
     }
 }

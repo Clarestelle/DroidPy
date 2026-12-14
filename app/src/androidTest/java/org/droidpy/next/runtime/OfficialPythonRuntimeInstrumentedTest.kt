@@ -117,6 +117,41 @@ class OfficialPythonRuntimeInstrumentedTest {
         }
     }
 
+    @Test
+    fun embeddedSessionExecutesStdlibModuleWithPythonMArguments() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val stagedPrefixPath = requireNotNull(InstrumentationRegistry.getArguments().getString("droidpy.cpython.source"))
+        val targetContext = instrumentation.targetContext
+        val privatePrefix = File(targetContext.filesDir, "cpython-runtimes/3.14.11/prefix")
+        privatePrefix.deleteRecursively()
+        File(stagedPrefixPath).copyRecursively(privatePrefix, overwrite = true)
+
+        val runtime = OfficialPythonRuntimeJni(targetContext.filesDir)
+        val session = OfficialPythonRuntimeSession(
+            initializeRuntime = { runtime.initializeVerifiedRuntime(privatePrefix, "3.14").pythonVersion },
+            executeCode = { source -> runtime.executeSimpleString(source) },
+            interruptRuntime = { runtime.requestInterrupt() }
+        )
+        val input = File(targetContext.filesDir, "cpython-json-module-input.json")
+        input.writeText("{\"module\": \"official\", \"ready\": true}")
+        val output = StringBuffer()
+        try {
+            val exitCode = session.executeModule(
+                module = "json.tool",
+                arguments = listOf(input.absolutePath),
+                workingDirectory = targetContext.filesDir,
+                onOutput = { chunk -> synchronized(output) { output.append(chunk) } }
+            )
+            assertEquals("python -m json.tool failed in embedded CPython", 0, exitCode)
+            val captured = synchronized(output) { output.toString() }
+            assertTrue(captured.contains("\"module\": \"official\""))
+            assertTrue(captured.contains("\"ready\": true"))
+        } finally {
+            session.close()
+            input.delete()
+        }
+    }
+
     private fun pythonString(value: String): String =
         "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 }

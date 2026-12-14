@@ -110,6 +110,28 @@ class OfficialPythonRuntimeSessionTest {
     }
 
     @Test
+    fun moduleRunnerUsesArgvValuesAndRejectsInvalidModuleNames() {
+        val session = fakeSession { 0 }
+        try {
+            val source = session.buildModuleRunnerSource(
+                "pip",
+                listOf("install", "package with spaces", "two's", "C:\\temp\\wheel.whl")
+            )
+            assertTrue(source.contains("sys.argv = ['pip', 'install', 'package with spaces', 'two\\'s', 'C:\\\\temp\\\\wheel.whl']"))
+            assertTrue(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
+            var rejected = false
+            try {
+                session.buildModuleRunnerSource("../pip", emptyList())
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue(rejected)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun cancellationBeforeLaunchSkipsRuntimeInitializationAndNativeExecution() {
         val root = Files.createTempDirectory("droidpy-python-cancel").toFile()
         val script = File(root, "cancel.py").apply { writeText("raise RuntimeError('must not run')") }
