@@ -4619,14 +4619,20 @@ def clipboard_set(text):
                     "PythonRuntime",
                     "Starting embedded CPython version=${selectedOfficialRuntime.version} slot=${selectedOfficialRuntime.slot.key}"
                 )
-                exitCode = session.execute(
-                    script = File(workspaceDir, entry),
-                    workingDirectory = workspaceDir,
-                    bridgeUrl = "http://127.0.0.1:$port",
-                    bridgeToken = crawlerToken,
-                    onOutput = ::emitOutput
-                )
-                if (activeProcessStopRequested) exitCode = -1
+                if (activeProcessStopRequested) {
+                    session.interrupt(closeInput = true)
+                    exitCode = -1
+                } else {
+                    exitCode = session.execute(
+                        script = File(workspaceDir, entry),
+                        workingDirectory = workspaceDir,
+                        bridgeUrl = "http://127.0.0.1:$port",
+                        bridgeToken = crawlerToken,
+                        isCancelled = { activeProcessStopRequested },
+                        onOutput = ::emitOutput
+                    )
+                    if (activeProcessStopRequested) exitCode = -1
+                }
                 appendNativeLog("PythonRuntime", "Embedded CPython script finished exitCode=$exitCode")
             } else {
             val pythonLaunch = try {

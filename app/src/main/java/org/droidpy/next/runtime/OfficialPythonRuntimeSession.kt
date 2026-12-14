@@ -55,6 +55,7 @@ internal class OfficialPythonRuntimeSession(
         arguments: List<String> = emptyList(),
         bridgeUrl: String = "",
         bridgeToken: String = "",
+        isCancelled: () -> Boolean = { false },
         onOutput: (String) -> Unit
     ): Int {
         check(!closed.get()) { "Official Python runtime session is closed" }
@@ -73,9 +74,10 @@ internal class OfficialPythonRuntimeSession(
         var connection: Socket? = null
         var scriptExitCode = 1
         try {
+            if (isCancelled()) return 130
             initialize()
             // A Stop received during runtime initialization cancels this script before it starts.
-            if (pendingInterrupt.compareAndSet(true, false)) {
+            if (isCancelled() || pendingInterrupt.compareAndSet(true, false)) {
                 pendingInputClose.set(false)
                 return 130
             }
@@ -113,6 +115,10 @@ internal class OfficialPythonRuntimeSession(
             }
             connection.tcpNoDelay = true
             synchronized(stateLock) { activeSocket = connection }
+            if (isCancelled()) {
+                pendingInterrupt.set(true)
+                pendingInputClose.set(true)
+            }
             if (pendingInterrupt.compareAndSet(true, false)) interruptRuntime()
             if (pendingInputClose.compareAndSet(true, false)) connection.shutdownOutput()
 

@@ -7,6 +7,7 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -102,6 +103,33 @@ class OfficialPythonRuntimeSessionTest {
             assertTrue(captured.contains("'first', 'two\\'s'"))
             assertTrue(captured.contains("DROIDPY_BRIDGE_URL"))
             assertTrue(captured.contains("DROIDPY_BRIDGE_TOKEN"))
+        } finally {
+            session.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancellationBeforeLaunchSkipsRuntimeInitializationAndNativeExecution() {
+        val root = Files.createTempDirectory("droidpy-python-cancel").toFile()
+        val script = File(root, "cancel.py").apply { writeText("raise RuntimeError('must not run')") }
+        var initialized = false
+        var executed = false
+        val session = OfficialPythonRuntimeSession(
+            initializeRuntime = { initialized = true; "3.14.11" },
+            executeCode = { executed = true; 0 },
+            interruptRuntime = {}
+        )
+        try {
+            val exitCode = session.execute(
+                script = script,
+                workingDirectory = root,
+                isCancelled = { true },
+                onOutput = {}
+            )
+            assertEquals(130, exitCode)
+            assertFalse(initialized)
+            assertFalse(executed)
         } finally {
             session.close()
             root.deleteRecursively()
