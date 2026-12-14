@@ -44,7 +44,7 @@ internal class OfficialPythonPackageEnvironment(
                 print("DROIDPY_PURELIB=" + purelib)
             """.trimIndent(),
             workingDirectory = workingDirectory,
-            onOutput = purelibOutput::append
+            onOutput = { purelibOutput.append(it) }
         )
         check(purelibExitCode == 0) {
             "Selected CPython could not report sysconfig purelib (exit=$purelibExitCode)"
@@ -99,7 +99,7 @@ internal class OfficialPythonPackageEnvironment(
                     print("DROIDPY_PIP_VERSION=" + pip.__version__)
             """.trimIndent(),
             workingDirectory = workingDirectory,
-            onOutput = output::append
+            onOutput = { output.append(it) }
         )
         check(exitCode == 0) {
             "Selected CPython pip import probe failed (exit=$exitCode)"
