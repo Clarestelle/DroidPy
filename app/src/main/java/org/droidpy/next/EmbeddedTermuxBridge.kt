@@ -2647,6 +2647,7 @@ def clipboard_set(text):
                 "/network/egress/config",
                 "/initialize-python",
                 "/install-stream",
+                "/official-pip-stream",
                 "/shell-stream",
                 "/environment-check",
                 "/files",
@@ -3762,6 +3763,10 @@ def clipboard_set(text):
                     writeJson(out, 200, res)
                 }
 
+                method == "POST" && path == "/official-pip-stream" -> {
+                    streamOfficialPythonPackageOperation(out, bodyJson)
+                }
+
                 method == "POST" && path == "/shell" -> {
                     val cmd = bodyJson.optString("command", "").trim()
                     if (cmd.isEmpty()) {
@@ -4605,6 +4610,150 @@ def clipboard_set(text):
                 )
             }
             return created
+        }
+    }
+
+    /** Execute structured pip operations inside the selected official JNI runtime. */
+    private fun streamOfficialPythonPackageOperation(out: OutputStream, request: JSONObject) {
+        val startedAt = System.currentTimeMillis()
+        val reserved = synchronized(activeProcessLock) {
+            if (activeProcess != null || activeProcessStarting || storageCleanupInProgress) {
+                false
+            } else {
+                activeProcessStopRequested = false
+                activeProcessStarting = true
+                activeProcessUsesPty = false
+                activeProcessPaused = false
+                activeProcessStartedAt.set(startedAt)
+                true
+            }
+        }
+
+        fun sendHeaders() {
+            out.write((
+                "HTTP/1.1 200 OK\\r\\n" +
+                    corsHeaders() +
+                    "Content-Type: application/x-ndjson; charset=utf-8\\r\\n" +
+                    "Connection: close\\r\\n\\r\\n"
+                ).toByteArray(Charsets.US_ASCII))
+            out.flush()
+        }
+
+        val clientDisconnected = AtomicBoolean(false)
+        fun sendEvent(type: String, data: String) {
+            if (clientDisconnected.get()) return
+            try {
+                out.write((JSONObject().put("type", type).put("data", data).toString() + "\\n").toByteArray(Charsets.UTF_8))
+                out.flush()
+            } catch (_: Exception) {
+                clientDisconnected.set(true)
+            }
+        }
+
+        fun sendDone(exitCode: Int) {
+            if (clientDisconnected.get()) return
+            try {
+                out.write((
+                    JSONObject()
+                        .put("type", "done")
+                        .put("exitCode", exitCode)
+                        .put("durationMs", System.currentTimeMillis() - startedAt)
+                        .toString() + "\\n"
+                    ).toByteArray(Charsets.UTF_8))
+                out.flush()
+            } catch (_: Exception) {
+                clientDisconnected.set(true)
+            }
+        }
+
+        try {
+            sendHeaders()
+            if (!reserved) {
+                appendNativeLog("PythonPackage", "Rejected official pip operation because another process is active")
+                sendEvent("stderr", "Another Python process is active; retry after it finishes.\\n")
+                sendDone(1)
+                return
+            }
+
+            val runtime = PythonRuntimeLaunchResolver(appContext.filesDir, usrDir)
+                .resolveOfficialRuntime()
+                ?: throw IllegalStateException("No official JNI CPython runtime is selected")
+            val session = officialPythonSessionFor(runtime)
+            activeOfficialPythonSession = session
+            if (activeProcessStopRequested) session.interrupt(closeInput = true)
+
+            val layout = PythonPackageStoreLayout(appContext.filesDir)
+            val directories = layout.directoriesFor(
+                PythonPackageStoreLayout.RuntimeIdentity(
+                    provider = PythonPackageStoreLayout.Provider.OFFICIAL_JNI,
+                    pythonVersion = "3.${runtime.version.minor}",
+                    abiTag = runtime.abi,
+                    platformTag = "android_${runtime.abi}_api${runtime.androidApi}"
+                )
+            )
+            val manager = OfficialPythonPackageManager(session, workspaceDir, directories.runtimeSitePackages)
+            val trustedHost = request.optBoolean("trustedHost", false)
+            val operation = request.optString("operation").trim().lowercase()
+            appendNativeLog("PythonPackage", "Official pip operation started operation=$operation runtime=${runtime.version}")
+
+            val exitCode = when (operation) {
+                "install" -> {
+                    val packageName = request.optString("package").trim()
+                    manager.install(packageName, upgrade = false, trustedHost = trustedHost) {
+                        sendEvent("stdout", it)
+                    }
+                }
+                "upgrade" -> {
+                    val packageName = request.optString("package").trim()
+                    manager.install(packageName, upgrade = true, trustedHost = trustedHost) {
+                        sendEvent("stdout", it)
+                    }
+                }
+                "uninstall" -> {
+                    val packageName = request.optString("package").trim()
+                    manager.uninstall(packageName) { sendEvent("stdout", it) }
+                }
+                "upgrade_all" -> {
+                    val packages = request.optJSONArray("packages") ?: JSONArray()
+                    val names = (0 until packages.length()).mapNotNull { index ->
+                        packages.optString(index).takeIf { it.isNotBlank() }
+                    }
+                    manager.upgradeAll(names, trustedHost) { sendEvent("stdout", it) }
+                }
+                "list" -> {
+                    manager.listInstalled().forEach { item ->
+                        sendEvent("stdout", "${item.name}==${item.version}\\n")
+                    }
+                    0
+                }
+                "outdated" -> {
+                    manager.listOutdated(trustedHost).forEach { item ->
+                        sendEvent("stdout", "${item.name} ${item.currentVersion} -> ${item.latestVersion}\\n")
+                    }
+                    0
+                }
+                else -> throw IllegalArgumentException("Unsupported official pip operation")
+            }
+            appendNativeLog("PythonPackage", "Official pip operation finished operation=$operation exitCode=$exitCode")
+            sendDone(exitCode)
+        } catch (error: Exception) {
+            appendNativeLog(
+                "PythonPackage",
+                "Official pip operation failed type=${error.javaClass.simpleName}: ${error.message}"
+            )
+            sendEvent("stderr", (error.message ?: "Official pip operation failed") + "\\n")
+            sendDone(1)
+        } finally {
+            if (reserved) {
+                synchronized(activeProcessLock) {
+                    activeProcessStarting = false
+                    activeProcessUsesPty = false
+                    activeProcessPaused = false
+                    activeProcessStopRequested = false
+                    activeProcessStartedAt.set(0L)
+                }
+                activeOfficialPythonSession = null
+            }
         }
     }
 
