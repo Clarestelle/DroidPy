@@ -81,19 +81,15 @@ class NativeElfInspectionTests(unittest.TestCase):
                 _info, warnings = droidpy_native.inspect_library(path, python_extension=True)
         self.assertTrue(any("Python 的擴充模組 ABI 後綴" in warning for warning in warnings))
 
-    def test_toolchain_prepare_uses_system_shell_for_pkg_wrapper(self):
-        completed = __import__("subprocess").CompletedProcess(args=[], returncode=0)
-        with mock.patch.object(droidpy_native.shutil, "which", return_value="/private/.droidpy_bin/pkg"):
-            with mock.patch.object(droidpy_native.subprocess, "run", side_effect=[completed, completed]) as run:
-                self.assertEqual(droidpy_native.prepare("rust"), 0)
-        self.assertEqual(run.call_args_list[0].args[0], ["/system/bin/sh", "/private/.droidpy_bin/pkg", "update", "-y"])
-        self.assertEqual(run.call_args_list[1].args[0][:5], ["/system/bin/sh", "/private/.droidpy_bin/pkg", "install", "-y", "rust"])
-
-    def test_toolchain_prepare_dry_run_does_not_execute_pkg(self):
-        with mock.patch.object(droidpy_native.shutil, "which", return_value="/usr/bin/pkg"):
-            with mock.patch.object(droidpy_native.subprocess, "run") as run:
-                self.assertEqual(droidpy_native.prepare("rust", dry_run=True), 0)
-                run.assert_not_called()
+    def test_doctor_does_not_require_compiler_toolchains(self):
+        output = io.StringIO()
+        with mock.patch.object(droidpy_native.shutil, "which") as which:
+            with redirect_stdout(output):
+                self.assertEqual(droidpy_native.doctor(), 0)
+            which.assert_not_called()
+        self.assertIn("Python SOABI", output.getvalue())
+        self.assertIn("不要求裝置端編譯工具", output.getvalue())
+        self.assertNotIn("clang:", output.getvalue())
 
 
 

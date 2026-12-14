@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DroidPy Android-native toolchain and shared-library diagnostics.
+"""DroidPy Android package compatibility and shared-library diagnostics.
 
 This helper never loads an arbitrary shared object. ELF metadata is inspected
 statically so ABI and DT_NEEDED checks are safe for untrusted package files.
@@ -11,7 +11,6 @@ import importlib.machinery
 import os
 import platform
 import re
-import shutil
 import struct
 import stat
 import subprocess
@@ -34,13 +33,6 @@ DT_STRSZ = 10
 DT_SONAME = 14
 DT_RPATH = 15
 DT_RUNPATH = 29
-
-TOOLCHAINS = {
-    "python-native": ("clang", "cmake", "ninja", "make", "pkg-config", "binutils"),
-    "cpp": ("clang", "cmake", "ninja", "make", "pkg-config", "binutils"),
-    "rust": ("rust", "clang", "make", "pkg-config", "binutils"),
-    "all": ("clang", "cmake", "ninja", "make", "pkg-config", "binutils", "rust"),
-}
 
 @dataclass(frozen=True)
 class ElfInfo:
@@ -183,39 +175,14 @@ def _prefix() -> Path:
 
 
 def doctor() -> int:
+    """Report the Android/Python ABI context without requiring compilers."""
     print(f"裝置架構：{platform.machine()}")
     print(f"Python：{sys.version.split()[0]}")
     print(f"Python SOABI：{sysconfig.get_config_var('SOABI') or '未知'}")
     print(f"Python 擴充後綴：{sysconfig.get_config_var('EXT_SUFFIX') or '未知'}")
     print(f"Termux PREFIX：{_prefix()}")
-    missing = []
-    for tool in ("clang", "make", "pkg-config", "readelf", "rustc", "cargo", "cmake", "ninja"):
-        location = shutil.which(tool)
-        print(f"{tool}: {location or '尚未安裝'}")
-        if location is None:
-            missing.append(tool)
-    return 0 if not missing else 1
-
-
-def prepare(kind: str, dry_run: bool = False) -> int:
-    packages = TOOLCHAINS[kind]
-    command = ["pkg", "install", "-y", *packages]
-    pkg_path = shutil.which("pkg")
-    if pkg_path is None:
-        print("找不到 Termux pkg；請先完成 DroidPy Python／Termux 環境初始化。", file=sys.stderr)
-        return 2
-    print("準備 Android 原生建置工具：" + "、".join(packages))
-    if dry_run:
-        print("執行命令：pkg update -y && " + " ".join(command))
-        return 0
-    # DroidPy routes app-private shell launchers through Android system sh.
-    def run_pkg(*arguments: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["/system/bin/sh", pkg_path, *arguments], check=False)
-    update = run_pkg("update", "-y")
-    if update.returncode != 0:
-        return update.returncode
-    return run_pkg("install", "-y", *packages).returncode
-
+    print("原生套件策略：優先使用相容的 Android 預編譯套件；不要求裝置端編譯工具。")
+    return 0
 
 
 def _valid_package_name(name: str) -> bool:
@@ -408,10 +375,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="droidpy-native")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("doctor", help="檢查原生工具鏈與 Python ABI")
-    prep = sub.add_parser("prepare", help="自動安裝原生編譯工具")
-    prep.add_argument("kind", choices=tuple(TOOLCHAINS))
-    prep.add_argument("--dry-run", action="store_true")
-    pip_install = sub.add_parser("pip-install", help="以受管理工具鏈自動重試原生套件安裝")
+    pip_install = sub.add_parser("pip-install", help="安裝套件；不會安裝或管理原生編譯工具")
     pip_install.add_argument("pip_args", nargs=argparse.REMAINDER)
     record = sub.add_parser("apt-record-files", help="記錄 APT 套件安裝檔案")
     record.add_argument("deb")
@@ -424,8 +388,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.action == "doctor":
         return doctor()
-    if args.action == "prepare":
-        return prepare(args.kind, args.dry_run)
     if args.action == "pip-install":
         pip_args = args.pip_args[1:] if args.pip_args[:1] == ["--"] else args.pip_args
         return pip_install_without_toolchain(pip_args)

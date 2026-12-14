@@ -443,39 +443,15 @@ fun NativePackageManagerScreen(
                         Modifier.fillMaxWidth().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(if (zh) "Android 原生編譯環境" else "Android native build tools",
+                        Text(if (zh) "Android 原生套件相容性" else "Android native package compatibility",
                             style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (zh) "需要時自動安裝 C++／Rust 編譯工具；也能檢查 .so 的 ARM64 架構、Python ABI 與動態相依庫。"
-                            else "Install C++/Rust build tools on demand and inspect .so architecture, Python ABI and shared-library dependencies.",
+                            if (zh) "檢查 .so 的 ARM64 架構、Python ABI 與動態相依庫。套件安裝優先使用相容的 Android 預編譯版本，不要求在手機上安裝 C++／Rust 編譯工具。"
+                            else "Inspect .so architecture, Python ABI and shared-library dependencies. Package installation uses compatible Android prebuilt packages; no on-device C++/Rust toolchain is required.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TextButton(
-                                enabled = !busy && !loading,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    scope.launch {
-                                        runOperation("/shell-stream",
-                                            JSONObject().put("command", "python \"\$HOME/.droidpy_lib/droidpy_native.py\" prepare cpp"),
-                                            if (zh) "安裝 C++ 編譯環境" else "Install C++ toolchain",
-                                            timeoutMs = 900000)
-                                    }
-                                }
-                            ) { Text(if (zh) "安裝 C++" else "Install C++") }
-                            TextButton(
-                                enabled = !busy && !loading,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    scope.launch {
-                                        runOperation("/shell-stream",
-                                            JSONObject().put("command", "python \"\$HOME/.droidpy_lib/droidpy_native.py\" prepare rust"),
-                                            if (zh) "安裝 Rust 編譯環境" else "Install Rust toolchain",
-                                            timeoutMs = 900000)
-                                    }
-                                }
-                            ) { Text(if (zh) "安裝 Rust" else "Install Rust") }
                             TextButton(
                                 enabled = !busy && !loading,
                                 modifier = Modifier.weight(1f),
