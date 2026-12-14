@@ -3783,7 +3783,7 @@ def clipboard_set(text):
                             val entry = ".droidpy-environment-doctor.py"
                             val runnerSource = buildString {
                                 append("import os\nimport runpy\nimport sys\n")
-                                append("doctor_script = ").append(JSONObject.quote(doctorScript.absolutePath)).append("\n")
+                                append("doctor_script = ").append(JSONObject.quote(doctorScript.absolutePath).replace("\\/", "/")).append("\n")
                                 append("if not os.path.isfile(doctor_script):\n")
                                 append("    print('DroidPy native diagnostics script is missing: ' + doctor_script, file=sys.stderr)\n")
                                 append("    raise SystemExit(2)\n")

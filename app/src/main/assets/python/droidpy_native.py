@@ -180,7 +180,7 @@ def doctor() -> int:
     print(f"Python：{sys.version.split()[0]}")
     print(f"Python SOABI：{sysconfig.get_config_var('SOABI') or '未知'}")
     print(f"Python 擴充後綴：{sysconfig.get_config_var('EXT_SUFFIX') or '未知'}")
-    print(f"Termux PREFIX：{_prefix()}")
+    print(f"Python PREFIX：{sys.prefix}")
     print("原生套件策略：優先使用相容的 Android 預編譯套件；不要求裝置端編譯工具。")
     return 0
 

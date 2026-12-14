@@ -86,6 +86,8 @@ class NativeElfInspectionTests(unittest.TestCase):
         with redirect_stdout(output):
             self.assertEqual(droidpy_native.doctor(), 0)
         self.assertIn("Python SOABI", output.getvalue())
+        self.assertIn(f"Python PREFIX：{sys.prefix}", output.getvalue())
+        self.assertNotIn("Termux PREFIX", output.getvalue())
         self.assertIn("不要求裝置端編譯工具", output.getvalue())
         self.assertNotIn("clang:", output.getvalue())
 
