@@ -5,7 +5,50 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class OfficialPythonPackageManagerTest {
+class OfficialPythonPackageManagerTest {\n    @Test
+    fun addsRuntimeOverlayAsThePipTarget() {
+        val target = java.io.File("/data/user/0/org.droidpy/files/py_user/lib/python/runtimes/official-jni/3.15/cp315/android_aarch64/site-packages")
+        val arguments = OfficialPythonPackageManager.buildInstallArguments(
+            packageNames = listOf("httpx"),
+            upgrade = false,
+            trustedHost = false,
+            targetDirectory = target
+        )
+
+        assertEquals(
+            listOf(
+                "install",
+                "--no-cache-dir",
+                "--index-url",
+                "https://pypi.org/simple",
+                "--target",
+                target.canonicalPath,
+                "httpx"
+            ),
+            arguments
+        )
+    }
+
+    @Test
+    fun buildsPipRunnerWithTheSelectedRuntimeOverlayOnSysPath() {
+        val session = OfficialPythonRuntimeSession(
+            initializeRuntime = { "3.15.3" },
+            executeCode = { 0 },
+            interruptRuntime = {}
+        )
+        val target = java.io.File("/data/user/0/org.droidpy/files/py_user/runtime-site-packages")
+        val source = session.buildModuleRunnerSource(
+            module = "pip",
+            arguments = listOf("list", "--format=json"),
+            moduleSearchPaths = listOf(target)
+        )
+
+        assertTrue(source.contains("sys.path[:0] = ['${target.canonicalPath}']"))
+        assertTrue(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
+        session.close()
+    }
+
+
     @Test
     fun buildsInstallArgumentsWithoutShellInterpolation() {
         val arguments = OfficialPythonPackageManager.buildInstallArguments(
