@@ -61,13 +61,16 @@ internal class OfficialPythonRuntimeSession(
         bridgeToken: String = "",
         isCancelled: () -> Boolean = { false },
         onOutput: (String) -> Unit,
-        onDiagnostic: (JSONObject) -> Unit = {}
+        onDiagnostic: (JSONObject) -> Unit = {},
+        scriptSearchPaths: List<File> = emptyList()
     ): Int {
         executionLock.lock()
         try {
             check(!closed.get()) { "Official Python runtime session is closed" }
             val scriptFile = script.canonicalFile
         val workDir = workingDirectory.canonicalFile
+        val searchPaths = scriptSearchPaths.map { it.canonicalFile }
+        searchPaths.forEach { require(it.isDirectory) { "Python script search path is missing" } }
         require(scriptFile.isFile) { "Python script does not exist: ${scriptFile.name}" }
         require(workDir.isDirectory) { "Python working directory is missing" }
 
@@ -98,6 +101,7 @@ internal class OfficialPythonRuntimeSession(
                 scriptPath = scriptFile.absolutePath,
                 workingDirectory = workDir.absolutePath,
                 arguments = arguments,
+                scriptSearchPaths = searchPaths,
                 bridgeUrl = bridgeUrl,
                 bridgeToken = bridgeToken
             )
@@ -334,10 +338,12 @@ internal class OfficialPythonRuntimeSession(
         scriptPath: String,
         workingDirectory: String,
         arguments: List<String>,
+        scriptSearchPaths: List<File>,
         bridgeUrl: String,
         bridgeToken: String
     ): String {
         val args = arguments.joinToString(", ") { pythonLiteral(it) }
+        val searchPaths = scriptSearchPaths.joinToString(", ") { pythonLiteral(it.canonicalPath) }
         return """
             import json
             import os
@@ -455,6 +461,8 @@ internal class OfficialPythonRuntimeSession(
                     sys.path[0] = os.path.dirname(_droidpy_script)
                 else:
                     sys.path.insert(0, os.path.dirname(_droidpy_script))
+                # Keep the script directory first, then expose this runtime's pip overlay.
+                sys.path[1:1] = [$searchPaths]
                 runpy.run_path(_droidpy_script, run_name="__main__")
             except SystemExit as error:
                 if error.code is None:
