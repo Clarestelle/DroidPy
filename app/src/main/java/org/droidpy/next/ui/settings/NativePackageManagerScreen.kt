@@ -203,7 +203,7 @@ private fun parseOfficialOutdatedPackages(raw: String, installedApt: List<String
         if (name.isBlank() || current.isBlank() || latest.isBlank() ||
             current == latest || normalized in aptNames || normalized in nativeNames
         ) null else NativeOutdatedPackage(name, current, latest)
-    }.distinctBy { normalizePackageName(it.name) }.sortedBy { it.name.lowercase() }
+    }.distinctBy { normalizePackageName(it.name) }.sortedBy { it.name.lowercase() }.toList()
 }
 
 private val protectedAptPackages = setOf("apt", "dpkg", "bash", "dash", "coreutils", "python", "python-pip", "busybox", "termux-tools", "libandroid-support", "libc++")
