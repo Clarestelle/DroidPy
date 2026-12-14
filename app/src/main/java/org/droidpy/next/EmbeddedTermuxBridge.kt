@@ -3775,8 +3775,8 @@ def clipboard_set(text):
                     when (path) {
                         "/initialize-python" -> appendNativeLog("Python", "Python runtime initialization requested")
                         "/environment-check" -> {
-                            val toolsDirectory = File(usrDir, ".droidpy_lib").canonicalFile
-                            val doctorScript = File(toolsDirectory, "droidpy_native.py").canonicalFile
+                            val doctorScript = NativeDiagnosticsScriptLocator.resolve(workspaceDir.parentFile!!).canonicalFile
+                            val toolsDirectory = doctorScript.parentFile.canonicalFile
                             require(doctorScript.toPath().startsWith(toolsDirectory.toPath())) {
                                 "DroidPy native diagnostics path is outside its tools directory"
                             }
