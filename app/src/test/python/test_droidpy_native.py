@@ -5,7 +5,7 @@ import struct
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -103,7 +103,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
 
         def run_command(command):
             calls.append(command)
-            return 0, "Successfully installed sample-package\\n"
+            return 0, "Successfully installed sample-package\n"
 
         with redirect_stdout(io.StringIO()):
             status = droidpy_native.pip_install_without_toolchain(
@@ -122,7 +122,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
 
         def run_command(command):
             calls.append(command)
-            return 1, "error: command 'clang' failed: No such file or directory\\n"
+            return 1, "error: command 'clang' failed: No such file or directory\n"
 
         output = io.StringIO()
         with redirect_stdout(output):
@@ -142,7 +142,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
 
         def run_command(command):
             calls.append(command)
-            return 1, "error: can't find Rust compiler\\n"
+            return 1, "error: can't find Rust compiler\n"
 
         output = io.StringIO()
         with redirect_stdout(output):
@@ -163,7 +163,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
             calls.append(command)
             return 1, (
                 "FileNotFoundError: [Errno 2] No such file or directory: "
-                "'/data/user/0/org.droidpy/files/usr/bin/clang'\\n"
+                "'/data/user/0/org.droidpy/files/usr/bin/clang'\n"
             )
 
         output = io.StringIO()
@@ -183,7 +183,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
 
         def run_command(command):
             calls.append(command)
-            return 1, "Temporary failure in name resolution\\n"
+            return 1, "Temporary failure in name resolution\n"
 
         output = io.StringIO()
         with redirect_stdout(output):
@@ -202,7 +202,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
 
         def run_command(command):
             calls.append(command)
-            return 1, "fatal error: sample_dependency.h: No such file or directory\\n"
+            return 1, "fatal error: sample_dependency.h: No such file or directory\n"
 
         output = io.StringIO()
         with redirect_stdout(output):
