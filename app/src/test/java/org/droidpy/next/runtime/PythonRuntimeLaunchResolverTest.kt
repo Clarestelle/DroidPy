@@ -32,6 +32,26 @@ class PythonRuntimeLaunchResolverTest {
     }
 
     @Test
+    fun resolvesVersionedTermuxPythonExecutableWhenGenericNamesAreAbsent() {
+        val root = createTempDir(prefix = "python-launch-")
+        try {
+            val termux = File(root, "usr").apply { mkdirs() }
+            val executable = File(termux, "bin/python3.14").apply {
+                parentFile?.mkdirs()
+                writeText("#!/system/bin/sh\\n")
+                setExecutable(true)
+            }
+            val resolver = PythonRuntimeLaunchResolver(root, termux)
+            assertNull(resolver.resolveOfficialRuntime())
+            val launch = resolver.resolve()
+            assertEquals(executable.canonicalFile, launch.executable)
+            assertEquals(PythonRuntimeLaunchResolver.Launch.Source.TERMUX, launch.source)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun resolvesActivatedOfficialEmbeddedRuntimeWithoutRequiringBinPython() {
         val root = createTempDir(prefix = "python-launch-")
         try {
