@@ -369,6 +369,21 @@ internal class OfficialPythonRuntimeSession(
                 except OSError:
                     pass
 
+            def _droidpy_system_exit_trace(error):
+                # Record only bounded function names and line numbers. Never include
+                # source text, absolute paths, argv values, or exception messages.
+                frames = []
+                current = error.__traceback__
+                while current is not None and len(frames) < 8:
+                    name = current.tb_frame.f_code.co_name
+                    safe_name = "".join(
+                        char for char in name
+                        if char.isalnum() or char in "._<>-"
+                    )[:48]
+                    frames.append(safe_name + ":" + str(current.tb_lineno))
+                    current = current.tb_next
+                return ">".join(frames)
+
             class _DroidPyBinaryOutput:
                 def __init__(self, stream):
                     self.stream = stream
@@ -447,12 +462,17 @@ internal class OfficialPythonRuntimeSession(
                 elif isinstance(error.code, int):
                     _droidpy_exit_code = error.code
                     if error.code != 0:
-                        _droidpy_send_diagnostic("system_exit", exit_code=error.code)
+                        _droidpy_send_diagnostic(
+                            "system_exit",
+                            exit_code=error.code,
+                            exit_trace=_droidpy_system_exit_trace(error)
+                        )
                 else:
                     _droidpy_exit_code = 1
                     _droidpy_send_diagnostic(
                         "system_exit",
-                        exit_code_type=type(error.code).__name__
+                        exit_code_type=type(error.code).__name__,
+                        exit_trace=_droidpy_system_exit_trace(error)
                     )
                     _droidpy_stderr.write(str(error.code) + "\\n")
             except KeyboardInterrupt:
