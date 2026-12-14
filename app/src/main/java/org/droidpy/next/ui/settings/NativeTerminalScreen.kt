@@ -131,10 +131,16 @@ private suspend fun fetchBridgeLogs(runtimeGateway: org.droidpy.next.runtime.Run
     val payload = runtimeGateway.logs()
     val native = payload.optJSONArray("nativeLines") ?: JSONArray()
     val logcat = payload.optJSONArray("logcatLines") ?: JSONArray()
+    val nativeError = payload.optString("nativeReadError").takeIf { it.isNotBlank() }
+    val logcatError = payload.optString("logcatReadError").takeIf { it.isNotBlank() }
     val combined = buildString {
         append("【DroidPy 原生日誌】\n")
         for (i in 0 until native.length()) append(native.optString(i)).append('\n')
+        if (nativeError != null) append("原生日誌讀取失敗：").append(nativeError).append('\n')
+        if (native.isEmpty() && nativeError == null) append("目前沒有原生日誌。\n")
         append("\n【Android Logcat】\n")
+        if (logcatError != null) append("Logcat 讀取失敗：").append(logcatError).append('\n')
+        if (logcat.isEmpty() && logcatError == null) append("目前沒有本次工作階段的 Logcat 記錄。\n")
         val logcatPrefix = Regex("^(\\d+\\.\\d+)\\s+\\d+\\s+\\d+\\s+([VDIWEF])\\s+([^:]+):\\s?(.*)$")
         for (i in 0 until logcat.length()) {
             val line = logcatPrefix.replace(logcat.optString(i)) { match ->
@@ -1195,12 +1201,17 @@ fun NativeTerminalScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                 }
                 IconButton(onClick = {
+                    terminalHost.logDiagnostic("Logs", "terminal_log_button_opened")
                     showLogsDialog = true
                     loadingLogs = true
                     scope.launch {
-                        try { logContent = fetchBridgeLogs(runtimeGateway) }
-                        catch (error: Exception) { logContent = "讀取日誌失敗：${error.message}" }
-                        finally { loadingLogs = false }
+                        try {
+                            logContent = fetchBridgeLogs(runtimeGateway)
+                            terminalHost.logDiagnostic("Logs", "terminal_log_fetch_completed chars=${logContent.length}")
+                        } catch (error: Exception) {
+                            logContent = "讀取日誌失敗：${error.message}"
+                            terminalHost.logDiagnostic("Logs", "terminal_log_fetch_failed type=${error.javaClass.simpleName}")
+                        } finally { loadingLogs = false }
                     }
                 }, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(12.dp))) {
                     Icon(Icons.Outlined.Description, contentDescription = "日誌",
@@ -1527,11 +1538,16 @@ fun NativeTerminalScreen(
                         TextButton(
                             modifier = Modifier.weight(1f),
                             onClick = {
+                                terminalHost.logDiagnostic("Logs", "terminal_log_refresh_requested")
                                 loadingLogs = true
                                 scope.launch {
-                                    try { logContent = fetchBridgeLogs(runtimeGateway) }
-                                    catch (error: Exception) { logContent = "讀取日誌失敗：${error.message}" }
-                                    finally { loadingLogs = false }
+                                    try {
+                                        logContent = fetchBridgeLogs(runtimeGateway)
+                                        terminalHost.logDiagnostic("Logs", "terminal_log_refresh_completed chars=${logContent.length}")
+                                    } catch (error: Exception) {
+                                        logContent = "讀取日誌失敗：${error.message}"
+                                        terminalHost.logDiagnostic("Logs", "terminal_log_refresh_failed type=${error.javaClass.simpleName}")
+                                    } finally { loadingLogs = false }
                                 }
                             },
                             enabled = !loadingLogs
@@ -1554,12 +1570,15 @@ fun NativeTerminalScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(onClick = {
+                            terminalHost.logDiagnostic("Logs", "terminal_log_clear_requested")
                             scope.launch {
                                 try {
                                     runtimeGateway.post("/logs/clear")
                                     logContent = "日誌已清除。"
+                                    terminalHost.logDiagnostic("Logs", "terminal_log_clear_completed")
                                 } catch (error: Exception) {
                                     logContent = "清除日誌失敗：${error.message}"
+                                    terminalHost.logDiagnostic("Logs", "terminal_log_clear_failed type=${error.javaClass.simpleName}")
                                 }
                             }
                         }) { Text("清除") }

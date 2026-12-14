@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,6 +37,49 @@ class OfficialPythonRuntimeSessionTest {
             val exitCode = session.execute(script, root, onOutput = { output.append(it) })
             assertEquals(7, exitCode)
             assertEquals("hello from embedded Python\n", output.toString())
+        } finally {
+            session.close()
+            root.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun routesStdoutAndStderrInOrderAndReportsSafeDiagnostics() {
+        val root = Files.createTempDirectory("droidpy-python-stream-kinds").toFile()
+        val script = File(root, "main.py").apply { writeText("raise SystemExit(2)") }
+        val session = fakeSession { source ->
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                val output = DataOutputStream(socket.getOutputStream())
+                writeFrame(output, 'O', "stdout line\n")
+                writeFrame(output, 'S', "usage: sample [options]\n")
+                writeFrame(output, 'D', """{"event":"system_exit","exit_code":2}""")
+                output.writeByte('E'.code)
+                output.writeInt(2)
+                output.flush()
+            }
+            0
+        }
+        val output = StringBuilder()
+        val diagnostics = mutableListOf<JSONObject>()
+        try {
+            val exitCode = session.execute(
+                script,
+                root,
+                onOutput = { output.append(it) },
+                onDiagnostic = { diagnostics += it }
+            )
+            assertEquals(2, exitCode)
+            assertEquals("stdout line\nusage: sample [options]\n", output.toString())
+            assertEquals("system_exit", diagnostics.first().optString("event"))
+            assertEquals(2, diagnostics.first().optInt("exit_code"))
+            val summary = diagnostics.last()
+            assertEquals("output_summary", summary.optString("event"))
+            assertEquals("stdout line\n".toByteArray(StandardCharsets.UTF_8).size.toLong(), summary.optLong("stdout_bytes"))
+            assertEquals("usage: sample [options]\n".toByteArray(StandardCharsets.UTF_8).size.toLong(), summary.optLong("stderr_bytes"))
+            assertEquals(1, summary.optInt("stdout_frames"))
+            assertEquals(1, summary.optInt("stderr_frames"))
         } finally {
             session.close()
             root.deleteRecursively()
@@ -106,6 +150,8 @@ class OfficialPythonRuntimeSessionTest {
             assertTrue(captured.contains("'first', 'two\\'s'"))
             assertTrue(captured.contains("DROIDPY_BRIDGE_URL"))
             assertTrue(captured.contains("DROIDPY_BRIDGE_TOKEN"))
+            assertTrue(captured.contains("""_DroidPyTextOutput("stdout")"""))
+            assertTrue(captured.contains("""_DroidPyTextOutput("stderr")"""))
         } finally {
             session.close()
             root.deleteRecursively()
@@ -249,9 +295,12 @@ class OfficialPythonRuntimeSessionTest {
             .find(source)?.groupValues?.get(1)?.toInt()
             ?: error("Could not find the session port in generated Python bootstrap")
 
-    private fun writeOutput(output: DataOutputStream, value: String) {
+    private fun writeOutput(output: DataOutputStream, value: String) =
+        writeFrame(output, 'O', value)
+
+    private fun writeFrame(output: DataOutputStream, type: Char, value: String) {
         val bytes = value.toByteArray(StandardCharsets.UTF_8)
-        output.writeByte('O'.code)
+        output.writeByte(type.code)
         output.writeInt(bytes.size)
         output.write(bytes)
         output.flush()

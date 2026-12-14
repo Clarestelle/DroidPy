@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
 
 /**
  * Owns the process-scoped embedded interpreter thread and its bidirectional terminal transport.
@@ -59,7 +60,8 @@ internal class OfficialPythonRuntimeSession(
         bridgeUrl: String = "",
         bridgeToken: String = "",
         isCancelled: () -> Boolean = { false },
-        onOutput: (String) -> Unit
+        onOutput: (String) -> Unit,
+        onDiagnostic: (JSONObject) -> Unit = {}
     ): Int {
         executionLock.lock()
         try {
@@ -73,6 +75,10 @@ internal class OfficialPythonRuntimeSession(
         var execution: java.util.concurrent.Future<Int>? = null
         var connection: Socket? = null
         var scriptExitCode = 1
+        var stdoutBytes = 0L
+        var stderrBytes = 0L
+        var stdoutFrames = 0
+        var stderrFrames = 0
         try {
             synchronized(stateLock) { executionActive = true }
             if (isCancelled()) return 130
@@ -131,14 +137,32 @@ internal class OfficialPythonRuntimeSession(
                     break
                 }
                 when (frameType) {
-                    OUTPUT_FRAME -> {
+                    OUTPUT_FRAME, STDERR_FRAME -> {
                         val length = input.readInt()
                         if (length !in 0..MAX_OUTPUT_FRAME_BYTES) {
                             throw IOException("Embedded Python returned an invalid output frame length")
                         }
                         val bytes = ByteArray(length)
                         input.readFully(bytes)
+                        if (frameType == OUTPUT_FRAME) {
+                            stdoutBytes += length
+                            stdoutFrames += 1
+                        } else {
+                            stderrBytes += length
+                            stderrFrames += 1
+                        }
                         if (bytes.isNotEmpty()) onOutput(String(bytes, StandardCharsets.UTF_8))
+                    }
+                    DIAGNOSTIC_FRAME -> {
+                        val length = input.readInt()
+                        if (length !in 0..MAX_DIAGNOSTIC_FRAME_BYTES) {
+                            throw IOException("Embedded Python returned an invalid diagnostic frame length")
+                        }
+                        val bytes = ByteArray(length)
+                        input.readFully(bytes)
+                        if (bytes.isNotEmpty()) {
+                            runCatching { onDiagnostic(JSONObject(String(bytes, StandardCharsets.UTF_8))) }
+                        }
                     }
                     EXIT_FRAME -> {
                         scriptExitCode = input.readInt()
@@ -149,6 +173,16 @@ internal class OfficialPythonRuntimeSession(
             }
 
             val nativeResult = localExecution.get(EXECUTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            runCatching {
+                onDiagnostic(
+                    JSONObject()
+                        .put("event", "output_summary")
+                        .put("stdout_bytes", stdoutBytes)
+                        .put("stderr_bytes", stderrBytes)
+                        .put("stdout_frames", stdoutFrames)
+                        .put("stderr_frames", stderrFrames)
+                )
+            }
             return if (nativeResult == 0) scriptExitCode else if (scriptExitCode == 0) 1 else scriptExitCode
         } catch (error: Exception) {
             if (executionActive && initializedVersion != null) {
@@ -305,6 +339,7 @@ internal class OfficialPythonRuntimeSession(
     ): String {
         val args = arguments.joinToString(", ") { pythonLiteral(it) }
         return """
+            import json
             import os
             import runpy
             import socket
@@ -316,14 +351,30 @@ internal class OfficialPythonRuntimeSession(
             _droidpy_socket.settimeout(None)
             _droidpy_input = _droidpy_socket.makefile("rb", buffering=0)
 
-            def _droidpy_send_output(data):
+            def _droidpy_send_frame(frame_type, data):
                 if data:
-                    _droidpy_socket.sendall(b"O" + struct.pack("!I", len(data)) + data)
+                    _droidpy_socket.sendall(frame_type + struct.pack("!I", len(data)) + data)
+
+            def _droidpy_send_output(data, stream):
+                _droidpy_send_frame(b"S" if stream == "stderr" else b"O", data)
+
+            def _droidpy_send_diagnostic(event, **details):
+                try:
+                    payload = json.dumps(
+                        {"event": event, **details},
+                        ensure_ascii=True,
+                        separators=(",", ":")
+                    ).encode("utf-8")
+                    _droidpy_send_frame(b"D", payload)
+                except OSError:
+                    pass
 
             class _DroidPyBinaryOutput:
+                def __init__(self, stream):
+                    self.stream = stream
                 def write(self, data):
                     raw = bytes(data)
-                    _droidpy_send_output(raw)
+                    _droidpy_send_output(raw, self.stream)
                     return len(raw)
                 def flush(self):
                     pass
@@ -333,12 +384,14 @@ internal class OfficialPythonRuntimeSession(
             class _DroidPyTextOutput:
                 encoding = "utf-8"
                 errors = "replace"
-                buffer = _DroidPyBinaryOutput()
+                def __init__(self, stream):
+                    self.stream = stream
+                    self.buffer = _DroidPyBinaryOutput(stream)
                 def write(self, value):
                     if isinstance(value, bytes):
                         return self.buffer.write(value)
                     text = str(value)
-                    _droidpy_send_output(text.encode("utf-8", "replace"))
+                    _droidpy_send_output(text.encode("utf-8", "replace"), self.stream)
                     return len(text)
                 def flush(self):
                     pass
@@ -368,7 +421,8 @@ internal class OfficialPythonRuntimeSession(
             _droidpy_old_stdout = sys.stdout
             _droidpy_old_stderr = sys.stderr
             _droidpy_old_stdin = sys.stdin
-            _droidpy_output = _DroidPyTextOutput()
+            _droidpy_stdout = _DroidPyTextOutput("stdout")
+            _droidpy_stderr = _DroidPyTextOutput("stderr")
             _droidpy_exit_code = 0
             _droidpy_script = ${pythonLiteral(scriptPath)}
             try:
@@ -378,8 +432,8 @@ internal class OfficialPythonRuntimeSession(
                     os.environ["DROIDPY_CRAWLER_MONITOR"] = "1"
                 if ${pythonLiteral(bridgeToken)}:
                     os.environ["DROIDPY_BRIDGE_TOKEN"] = ${pythonLiteral(bridgeToken)}
-                sys.stdout = _droidpy_output
-                sys.stderr = _droidpy_output
+                sys.stdout = _droidpy_stdout
+                sys.stderr = _droidpy_stderr
                 sys.stdin = _DroidPyInput()
                 sys.argv = [_droidpy_script, $args]
                 if sys.path:
@@ -392,15 +446,26 @@ internal class OfficialPythonRuntimeSession(
                     _droidpy_exit_code = 0
                 elif isinstance(error.code, int):
                     _droidpy_exit_code = error.code
+                    if error.code != 0:
+                        _droidpy_send_diagnostic("system_exit", exit_code=error.code)
                 else:
                     _droidpy_exit_code = 1
-                    _droidpy_output.write(str(error.code) + "\\n")
+                    _droidpy_send_diagnostic(
+                        "system_exit",
+                        exit_code_type=type(error.code).__name__
+                    )
+                    _droidpy_stderr.write(str(error.code) + "\\n")
             except KeyboardInterrupt:
                 _droidpy_exit_code = 130
-                traceback.print_exc()
-            except BaseException:
+                _droidpy_send_diagnostic("keyboard_interrupt")
+                traceback.print_exc(file=_droidpy_stderr)
+            except BaseException as error:
                 _droidpy_exit_code = 1
-                traceback.print_exc()
+                _droidpy_send_diagnostic(
+                    "unhandled_exception",
+                    exception_type=type(error).__name__
+                )
+                traceback.print_exc(file=_droidpy_stderr)
             finally:
                 sys.stdout = _droidpy_old_stdout
                 sys.stderr = _droidpy_old_stderr
@@ -429,7 +494,10 @@ internal class OfficialPythonRuntimeSession(
 
     companion object {
         private const val OUTPUT_FRAME = 'O'
+        private const val STDERR_FRAME = 'S'
+        private const val DIAGNOSTIC_FRAME = 'D'
         private const val EXIT_FRAME = 'E'
+        private const val MAX_DIAGNOSTIC_FRAME_BYTES = 64 * 1024
         private const val ACCEPT_POLL_MS = 250
         private const val STARTUP_TIMEOUT_SECONDS = 30L
         private const val EXECUTION_TIMEOUT_SECONDS = 24L * 60L * 60L

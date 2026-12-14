@@ -3225,6 +3225,7 @@ def clipboard_set(text):
 
                 method == "GET" && path == "/logs" -> {
                     val nativeLines = JSONArray()
+                    var nativeReadError = ""
                     try {
                         synchronized(logLock) {
                             val f = nativeLogFile
@@ -3232,9 +3233,11 @@ def clipboard_set(text):
                                 f.readLines(Charsets.UTF_8).takeLast(450).forEach { nativeLines.put(it) }
                             }
                         }
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
+                        nativeReadError = error.javaClass.simpleName
                     }
                     val logcatLines = JSONArray()
+                    var logcatReadError = ""
                     var logcatProc: Process? = null
                     try {
                         val pid = android.os.Process.myPid()
@@ -3245,7 +3248,8 @@ def clipboard_set(text):
                             val epoch = line.trimStart().substringBefore(' ').toDoubleOrNull()
                             epoch != null && epoch >= sessionStartedAtEpochSeconds
                         }.takeLast(80).forEach { logcatLines.put(stripAnsiForLog(it)) }
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
+                        logcatReadError = error.javaClass.simpleName
                     } finally {
                         try { logcatProc?.inputStream?.close() } catch (_: Exception) {}
                         try { logcatProc?.errorStream?.close() } catch (_: Exception) {}
@@ -3259,6 +3263,10 @@ def clipboard_set(text):
                             .put("logPath", nativeLogFile.absolutePath)
                             .put("nativeLines", nativeLines)
                             .put("logcatLines", logcatLines)
+                            .put("nativeLineCount", nativeLines.length())
+                            .put("logcatLineCount", logcatLines.length())
+                            .put("nativeReadError", nativeReadError)
+                            .put("logcatReadError", logcatReadError)
                     )
                 }
 
@@ -4882,7 +4890,34 @@ def clipboard_set(text):
                         bridgeUrl = "http://127.0.0.1:$port",
                         bridgeToken = crawlerToken,
                         isCancelled = { activeProcessStopRequested },
-                        onOutput = ::emitOutput
+                        onOutput = ::emitOutput,
+                        onDiagnostic = { diagnostic ->
+                            when (diagnostic.optString("event")) {
+                                "system_exit" -> {
+                                    val exitCodeDetail = if (diagnostic.has("exit_code")) {
+                                        " exitCode=${diagnostic.optInt("exit_code")}"
+                                    } else {
+                                        " exitCodeType=${diagnostic.optString("exit_code_type").take(64)}"
+                                    }
+                                    appendNativeLog("PythonRuntime", "script_system_exit$exitCodeDetail")
+                                }
+                                "unhandled_exception" -> {
+                                    val exceptionType = diagnostic.optString("exception_type")
+                                        .filter { it.isLetterOrDigit() || it == '_' }
+                                        .take(64)
+                                        .ifBlank { "Unknown" }
+                                    appendNativeLog("PythonRuntime", "script_unhandled_exception exceptionType=$exceptionType")
+                                }
+                                "keyboard_interrupt" -> appendNativeLog("PythonRuntime", "script_keyboard_interrupt")
+                                "output_summary" -> appendNativeLog(
+                                    "PythonRuntime",
+                                    "script_output_summary stdoutBytes=${diagnostic.optLong("stdout_bytes")} " +
+                                        "stderrBytes=${diagnostic.optLong("stderr_bytes")} " +
+                                        "stdoutFrames=${diagnostic.optInt("stdout_frames")} " +
+                                        "stderrFrames=${diagnostic.optInt("stderr_frames")}"
+                                )
+                            }
+                        }
                     )
                     if (activeProcessStopRequested) exitCode = -1
                 }
