@@ -4588,6 +4588,21 @@ def clipboard_set(text):
             officialPythonSession = created
             officialPythonSessionKey = key
             appendNativeLog("PythonRuntime", "Created process-scoped embedded CPython session version=${runtime.version}")
+            try {
+                val packageStatus = OfficialPythonPackageEnvironment(appContext.filesDir)
+                    .ensurePip(prefix, created, workspaceDir)
+                appendNativeLog(
+                    "PythonPackage",
+                    "Official CPython pip ready version=${packageStatus.pipVersion} bootstrapped=${packageStatus.bootstrapped}"
+                )
+            } catch (error: Exception) {
+                // Package bootstrap is best-effort: an offline device must still be able to run
+                // scripts that use the official runtime's standard library.
+                appendNativeLog(
+                    "PythonPackage",
+                    "Official CPython pip is unavailable: ${error.javaClass.simpleName}: ${error.message}"
+                )
+            }
             return created
         }
     }
