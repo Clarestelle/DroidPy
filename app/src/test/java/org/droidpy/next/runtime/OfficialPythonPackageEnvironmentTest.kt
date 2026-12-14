@@ -22,8 +22,8 @@ class OfficialPythonPackageEnvironmentTest {
             initializeRuntime = { "3.14.11" },
             executeCode = { source ->
                 val response = when (++probeCount) {
-                    1 -> "DROIDPY_PURELIB=${purelib.absolutePath}\\n"
-                    2 -> "DROIDPY_PIP_VERSION=26.3.1\\n"
+                    1 -> "DROIDPY_PURELIB=${purelib.absolutePath}\n"
+                    2 -> "DROIDPY_PIP_VERSION=26.3.1\n"
                     else -> error("Unexpected extra runtime probe")
                 }
                 val port = extractPort(source)
@@ -59,7 +59,7 @@ class OfficialPythonPackageEnvironmentTest {
     }
 
     private fun extractPort(source: String): Int =
-        Regex("""create_connection\\(\\("127\\.0\\.0\\.1", (\\d+)\\)""")
+        Regex("""create_connection\(\("127\.0\.0\.1", (\d+)\)""")
             .find(source)?.groupValues?.get(1)?.toInt()
             ?: error("Could not find the session port in generated Python bootstrap")
 
