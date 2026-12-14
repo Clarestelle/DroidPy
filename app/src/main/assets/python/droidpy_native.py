@@ -329,11 +329,18 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
 # Retry only when the build log proves a native compiler/build command is missing.
 # Network, resolver, source-code and missing-system-library failures must not
 # trigger a large toolchain installation.
+_NATIVE_TOOL_NAME = (
+    r"(?:[A-Za-z0-9_.+-]*)(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|"
+    r"rustc|cargo|cmake|ninja|make|pkg-config)(?:-[A-Za-z0-9_.+-]+)?"
+)
 _MISSING_NATIVE_TOOL = re.compile(
-    r"(?:command\s+['\"]?(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|rustc|cargo|cmake|ninja|make|pkg-config)['\"]?\s+failed:.*(?:not found|no such file)|"
-    r"(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|rustc|cargo|cmake|ninja|make|pkg-config):?\s+(?:command\s+)?not found|"
+    r"(?:command\s+['\"]?" + _NATIVE_TOOL_NAME + r"['\"]?\s+failed:.*(?:not found|no such file)|"
+    r"(?<![A-Za-z0-9_.+-])" + _NATIVE_TOOL_NAME + r":?\s+(?:command\s+)?not found|"
     r"can't find (?:a )?(?:C|C\+\+|Rust) compiler|"
-    r"no such file or directory:\s*['\"]?(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|rustc|cargo|cmake|ninja|make|pkg-config))",
+    r"no such file or directory:\s*['\"]?" + _NATIVE_TOOL_NAME + r"|"
+    r"(?:linker|executable|program)\s+['\"]?" + _NATIVE_TOOL_NAME + r"['\"]?\s+(?:not found|does not exist)|"
+    r"CMAKE_(?:C|CXX)_COMPILER.{0,160}(?:not found|not set|could not be found|does not exist|not a full path)|"
+    r"unable to find a build program corresponding to ['\"]?" + _NATIVE_TOOL_NAME,
     re.IGNORECASE | re.DOTALL,
 )
 
