@@ -149,7 +149,7 @@ class OfficialPythonRuntimeSessionTest {
         }
         val output = StringBuilder()
         try {
-            val exitCode = session.executeSource("print('probe result')", root, output::append)
+            val exitCode = session.executeSource("print('probe result')", root, { output.append(it) })
             assertEquals(0, exitCode)
             assertEquals("probe result\n", output.toString())
             assertTrue(captured.contains("droidpy-source-"))
