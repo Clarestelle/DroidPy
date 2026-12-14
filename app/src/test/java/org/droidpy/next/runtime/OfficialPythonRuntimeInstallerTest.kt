@@ -28,7 +28,9 @@ class OfficialPythonRuntimeInstallerTest {
         assertEquals("3.14.11", installed.version)
         assertEquals("cpython-314-aarch64-linux-android", installed.soabi)
         assertEquals(PythonRuntimeSlotRegistry.Slot.A, installed.slot)
-        assertTrue(File(installed.runtimePrefix, "bin").isDirectory)
+        assertTrue(File(installed.runtimePrefix, "lib/libpython3.14.so").isFile)
+        assertTrue(File(installed.runtimePrefix, "lib/python3.14/os.py").isFile)
+        assertFalse(File(installed.runtimePrefix, "bin/python3").exists())
         assertEquals("3.14.11", fixture.registry.snapshot().runtimeIn(PythonRuntimeSlotRegistry.Slot.A)?.version.toString())
         assertFalse(fixture.staging!!.exists())
         assertFalse(fixture.archive.exists())
@@ -141,7 +143,12 @@ class OfficialPythonRuntimeInstallerTest {
                     "fixture-${UUID.randomUUID()}"
                 )
                 val prefix = File(stage, "prefix")
-                File(prefix, "bin").mkdirs()
+                File(prefix, "lib/python3.14/encodings").mkdirs()
+                File(prefix, "lib/python3.14/sysconfig").mkdirs()
+                File(prefix, "lib/libpython3.14.so").writeBytes(arm64ElfHeader())
+                File(prefix, "lib/python3.14/os.py").writeText("import posix")
+                File(prefix, "lib/python3.14/encodings/__init__.py").writeText("# encodings")
+                File(prefix, "lib/python3.14/sysconfig/__init__.py").writeText("# sysconfig")
                 staging = stage
                 progress(OfficialPythonRuntimeArchiveExtractor.Progress(1, 1, 0L))
                 OfficialPythonRuntimeArchiveExtractor.ExtractedRuntime(
@@ -153,13 +160,24 @@ class OfficialPythonRuntimeInstallerTest {
             },
             probeRuntime = probe ?: { prefix, version ->
                 OfficialPythonRuntimeProbe.Result(
-                    File(prefix, "bin/python3"),
+                    File(prefix, "lib/libpython3.14.so"),
                     version,
                     "aarch64",
                     soabi
                 )
             }
         )
+
+        private fun arm64ElfHeader(): ByteArray = ByteArray(20).apply {
+            this[0] = 0x7f
+            this[1] = 'E'.code.toByte()
+            this[2] = 'L'.code.toByte()
+            this[3] = 'F'.code.toByte()
+            this[4] = 2
+            this[5] = 1
+            this[18] = 183.toByte()
+            this[19] = 0
+        }
 
         fun installRegistryRecord(slot: PythonRuntimeSlotRegistry.Slot, version: String) {
             registry.slotDirectory(slot).mkdirs()

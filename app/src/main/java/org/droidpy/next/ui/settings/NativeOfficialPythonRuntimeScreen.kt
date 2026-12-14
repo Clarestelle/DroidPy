@@ -93,7 +93,7 @@ fun NativeOfficialPythonRuntimeScreen(
                         onProgress = { installProgress = it }
                     )
                 }
-                installMessage = "Python ${installed.version} 已完成下載、SHA-256 驗證、解壓及 Android ARM64／SOABI 探測，安裝於槽位 ${installed.slot.key.uppercase()}。"
+                installMessage = "Python ${installed.version} 已完成下載、SHA-256、ARM64 libpython 與標準庫驗證，安裝於槽位 ${installed.slot.key.uppercase()}。JNI 啟動整合尚待完成。"
                 refresh()
             } catch (_: CancellationException) {
                 installMessage = "已取消官方 Python 安裝。"
@@ -182,24 +182,11 @@ fun NativeOfficialPythonRuntimeScreen(
                                         Text(if (isInstalling) "正在安裝…" else "安裝 Python ${release.version}")
                                     }
                                 } else if (current.activeSlot != installed.slot) {
-                                    TextButton(
-                                        enabled = installingVersion == null,
-                                        onClick = {
-                                            scope.launch {
-                                                try {
-                                                    withContext(Dispatchers.IO) {
-                                                        PythonRuntimeSlotRegistry(filesRoot).activate(installed.slot)
-                                                    }
-                                                    installMessage = "已將 Python ${installed.version} 設為預設執行版本。"
-                                                    refresh()
-                                                } catch (error: Exception) {
-                                                    installMessage = "切換預設版本失敗：${error.message ?: error.javaClass.simpleName}"
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Text("設為預設執行版本")
-                                    }
+                                    Text(
+                                        "等待 JNI 執行整合完成後，即可設為預設版本。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 } else {
                                     Text("目前預設執行版本", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                 }
@@ -210,7 +197,7 @@ fun NativeOfficialPythonRuntimeScreen(
                                         when (progress?.stage) {
                                             OfficialPythonRuntimeInstaller.Stage.DOWNLOADING -> "正在下載並驗證官方封存檔…"
                                             OfficialPythonRuntimeInstaller.Stage.EXTRACTING -> "正在安全解壓 Python 執行環境…"
-                                            OfficialPythonRuntimeInstaller.Stage.PROBING -> "正在驗證 Android ARM64、版本與 SOABI…"
+                                            OfficialPythonRuntimeInstaller.Stage.PROBING -> "正在驗證 ARM64 libpython 與 Python 標準庫…"
                                             OfficialPythonRuntimeInstaller.Stage.PROMOTING -> "正在寫入獨立安裝槽…"
                                             null -> "正在準備安裝…"
                                         },
@@ -244,7 +231,7 @@ fun NativeOfficialPythonRuntimeScreen(
             ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("安裝流程", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    Text("安裝器會下載固定版本的官方 Android ARM64 CPython，驗證 SHA-256，安全解壓至暫存目錄，實際啟動直譯器探測版本與 SOABI，最後才提交至空的安裝槽。")
+                    Text("安裝器會下載固定版本的官方 Android ARM64 CPython，驗證 SHA-256，安全解壓至暫存目錄，核實 libpython 的 ARM64 ELF 與必要標準庫檔案，最後才提交至空的安裝槽。")
                     Text(
                         "安裝完成後，官方 Python 的 JNI 啟動、預設版本切換及編輯器／終端機執行接入仍需後續整合；舊版 Termux Python 不會被移除。",
                         style = MaterialTheme.typography.bodySmall,

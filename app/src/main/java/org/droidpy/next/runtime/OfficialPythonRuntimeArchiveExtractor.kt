@@ -20,7 +20,7 @@ import java.util.zip.GZIPInputStream
  * Safely unpacks a verified official Android CPython archive into a disposable staging directory.
  *
  * It never activates a runtime or writes into an installed slot. Promotion and registry updates
- * belong to a later installer transaction after the staged interpreter has been probed.
+ * belong to a later installer transaction after the embedded libpython and standard library payload have passed structural validation.
  */
 class OfficialPythonRuntimeArchiveExtractor {
     data class Progress(val entriesExtracted: Int, val totalEntries: Int, val bytesExtracted: Long)
@@ -221,21 +221,25 @@ class OfficialPythonRuntimeArchiveExtractor {
                 throw IOException("Official CPython libpython is missing or is not a regular file")
             }
             verifyArm64Elf(libpython)
-            val interpreter = prefix.resolve("bin").resolve("python3")
-            val interpreterIsRegular = Files.isRegularFile(interpreter)
-            val interpreterIsExecutable = Files.isExecutable(interpreter)
-            if (!interpreterIsRegular || !interpreterIsExecutable) {
-                val linkTarget = if (Files.isSymbolicLink(interpreter)) {
-                    Files.readSymbolicLink(interpreter).toString()
-                } else {
-                    null
-                }
-                throw IOException(
-                    "Official CPython interpreter is missing or not executable " +
-                        "(regular=$interpreterIsRegular, executable=$interpreterIsExecutable, " +
-                        "symbolicLink=${Files.isSymbolicLink(interpreter)}, linkTarget=$linkTarget)"
-                )
+            val minor = release.version.split(".").take(2).joinToString(".")
+            val standardLibrary = prefix.resolve("lib").resolve("python$minor")
+            if (!Files.isDirectory(standardLibrary, LinkOption.NOFOLLOW_LINKS) ||
+                Files.isSymbolicLink(standardLibrary)
+            ) {
+                throw IOException("Official CPython standard library directory is missing or unsafe")
             }
+            listOf(
+                standardLibrary.resolve("os.py"),
+                standardLibrary.resolve("encodings").resolve("__init__.py"),
+                standardLibrary.resolve("sysconfig").resolve("__init__.py")
+            ).forEach { required ->
+                if (!Files.isRegularFile(required, LinkOption.NOFOLLOW_LINKS) ||
+                    Files.isSymbolicLink(required)
+                ) {
+                    throw IOException("Official CPython standard library is incomplete: " + prefix.relativize(required))
+                }
+            }
+            // Android CPython is embedded through libpython + JNI; no bin/python3 is shipped.
             return prefix.toFile()
         } catch (error: Exception) {
             staging.deleteRecursively()

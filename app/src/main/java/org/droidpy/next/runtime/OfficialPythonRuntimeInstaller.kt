@@ -11,7 +11,7 @@ import java.util.concurrent.CancellationException
  * Coordinates the verified install transaction for an official Android ARM64 CPython release.
  *
  * The installer never replaces an occupied or active slot. It downloads and verifies the pinned
- * archive, extracts to disposable staging, probes the actual interpreter/SOABI, then atomically
+ * archive, extracts to disposable staging, validates the embedded libpython and standard-library payload, then atomically
  * promotes the complete staging directory into an empty slot before recording it.
  *
  * JNI initialization and activation are deliberately separate operations: a runtime must be

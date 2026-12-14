@@ -7,7 +7,6 @@ import java.nio.file.Files
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -19,88 +18,91 @@ class OfficialPythonRuntimeArchiveExtractorTest {
     private val release = OfficialPythonRuntimeCatalog.primary()
     private val extractor = OfficialPythonRuntimeArchiveExtractor()
 
-    @Before
-    fun setUp() {
+    @Before fun setUp() {
         root = Files.createTempDirectory("droidpy-runtime-extract").toFile()
     }
 
-    @Test
-    fun extractsOfficialLayoutAndKeepsSafeRelativeInterpreterSymlink() {
+    @Test fun acceptsOfficialEmbeddedLayoutWithoutCommandLineInterpreter() {
         val archive = createArchive { tar ->
-            addDirectory(tar, "./")
-            addDirectory(tar, "./prefix")
-            addDirectory(tar, "./prefix/bin")
-            addDirectory(tar, "./prefix/lib")
-            addFile(tar, "./prefix/bin/python3.14", "interpreter".toByteArray(), 0b111101101)
-            addSymlink(tar, "./prefix/bin/python3", "python3.14")
-            addFile(tar, "./prefix/lib/${release.libpython}", arm64ElfHeader(), 0b110100100)
+            addDirectory(tar, "prefix")
+            addDirectory(tar, "prefix/lib")
+            addDirectory(tar, "prefix/lib/python3.14")
+            addDirectory(tar, "prefix/lib/python3.14/encodings")
+            addDirectory(tar, "prefix/lib/python3.14/sysconfig")
+            addFile(tar, "prefix/lib/${release.libpython}", arm64ElfHeader())
+            addFile(tar, "prefix/lib/python3.14/os.py", "import posix".toByteArray())
+            addFile(tar, "prefix/lib/python3.14/encodings/__init__.py", "# encodings".toByteArray())
+            addFile(tar, "prefix/lib/python3.14/sysconfig/__init__.py", "# sysconfig".toByteArray())
         }
-        val staging = File(root, "staging")
-
-        val prefix = extractor.extractArchivePayload(archive, staging, release)
-
-        assertTrue(File(prefix, "bin/python3").isFile)
-        assertTrue(File(prefix, "bin/python3").canExecute())
-        assertTrue(Files.isSymbolicLink(File(prefix, "bin/python3").toPath()))
+        val prefix = extractor.extractArchivePayload(archive, File(root, "staging"), release)
         assertTrue(File(prefix, "lib/${release.libpython}").isFile)
+        assertTrue(File(prefix, "lib/python3.14/os.py").isFile)
+        assertFalse(File(prefix, "bin/python3").exists())
     }
 
-    @Test
-    fun rejectsPathTraversalAndRemovesPartialStagingTree() {
+    @Test fun rejectsArchiveMissingRequiredStandardLibraryFile() {
+        val archive = createArchive { tar ->
+            addDirectory(tar, "prefix")
+            addDirectory(tar, "prefix/lib")
+            addDirectory(tar, "prefix/lib/python3.14")
+            addDirectory(tar, "prefix/lib/python3.14/encodings")
+            addDirectory(tar, "prefix/lib/python3.14/sysconfig")
+            addFile(tar, "prefix/lib/${release.libpython}", arm64ElfHeader())
+            addFile(tar, "prefix/lib/python3.14/os.py", "import posix".toByteArray())
+            addFile(tar, "prefix/lib/python3.14/encodings/__init__.py", "# encodings".toByteArray())
+        }
+        val staging = File(root, "staging")
+        assertThrows(IOException::class.java) { extractor.extractArchivePayload(archive, staging, release) }
+        assertFalse(staging.exists())
+    }
+
+    @Test fun rejectsPathTraversalAndRemovesPartialStagingTree() {
         val archive = createArchive { tar ->
             addDirectory(tar, "prefix")
             addFile(tar, "../escape", byteArrayOf(1))
         }
         val staging = File(root, "staging")
-
-        assertThrows(IOException::class.java) {
-            extractor.extractArchivePayload(archive, staging, release)
-        }
-
+        assertThrows(IOException::class.java) { extractor.extractArchivePayload(archive, staging, release) }
         assertFalse(staging.exists())
         assertFalse(File(root, "escape").exists())
     }
 
-    @Test
-    fun rejectsSymbolicLinkThatEscapesStaging() {
+    @Test fun rejectsSymbolicLinkThatEscapesStaging() {
         val archive = createArchive { tar ->
             addDirectory(tar, "prefix")
-            addDirectory(tar, "prefix/bin")
-            addSymlink(tar, "prefix/bin/python3", "../../../../outside")
+            addDirectory(tar, "prefix/lib")
+            addSymlink(tar, "prefix/lib/python3.14", "../../../../outside")
+            addFile(tar, "prefix/lib/${release.libpython}", arm64ElfHeader())
         }
         val staging = File(root, "staging")
-
-        assertThrows(IOException::class.java) {
-            extractor.extractArchivePayload(archive, staging, release)
-        }
-
+        assertThrows(IOException::class.java) { extractor.extractArchivePayload(archive, staging, release) }
         assertFalse(staging.exists())
     }
 
-    @Test
-    fun rejectsDuplicateNormalizedPaths() {
+    @Test fun rejectsDuplicateNormalizedPaths() {
         val archive = createArchive { tar ->
             addDirectory(tar, "prefix")
             addFile(tar, "prefix/readme", byteArrayOf(1))
             addFile(tar, "./prefix/readme", byteArrayOf(2))
         }
-
         assertThrows(IOException::class.java) {
             extractor.extractArchivePayload(archive, File(root, "staging"), release)
         }
     }
 
-    @Test
-    fun rejectsNonArm64Libpython() {
+    @Test fun rejectsNonArm64Libpython() {
         val wrongElf = arm64ElfHeader().also { it[18] = 62 }
         val archive = createArchive { tar ->
             addDirectory(tar, "prefix")
-            addDirectory(tar, "prefix/bin")
             addDirectory(tar, "prefix/lib")
-            addFile(tar, "prefix/bin/python3", "interpreter".toByteArray(), 0b111101101)
+            addDirectory(tar, "prefix/lib/python3.14")
+            addDirectory(tar, "prefix/lib/python3.14/encodings")
+            addDirectory(tar, "prefix/lib/python3.14/sysconfig")
             addFile(tar, "prefix/lib/${release.libpython}", wrongElf)
+            addFile(tar, "prefix/lib/python3.14/os.py", "import posix".toByteArray())
+            addFile(tar, "prefix/lib/python3.14/encodings/__init__.py", "# encodings".toByteArray())
+            addFile(tar, "prefix/lib/python3.14/sysconfig/__init__.py", "# sysconfig".toByteArray())
         }
-
         assertThrows(IOException::class.java) {
             extractor.extractArchivePayload(archive, File(root, "staging"), release)
         }
@@ -126,14 +128,9 @@ class OfficialPythonRuntimeArchiveExtractorTest {
         tar.closeArchiveEntry()
     }
 
-    private fun addFile(
-        tar: TarArchiveOutputStream,
-        name: String,
-        payload: ByteArray,
-        mode: Int = 0b110100100
-    ) {
+    private fun addFile(tar: TarArchiveOutputStream, name: String, payload: ByteArray) {
         val entry = TarArchiveEntry(name).apply {
-            this.mode = mode
+            mode = 0b110100100
             size = payload.size.toLong()
         }
         tar.putArchiveEntry(entry)
