@@ -54,9 +54,10 @@ internal object PythonSharedPackagePromoter {
                 require(claimed.add(relative)) { "Shared distribution contains duplicate file paths" }
                 val source = resolveStagedFile(stagingRoot, planned.source)
                 val target = resolveDestinationFile(temporary, relative)
-                val parentSegments = target.parentFile.relativeTo(temporary)
-                    .split(File.separatorChar)
-                    .filter { it.isNotEmpty() && it != "." }
+                val parentSegments = mutableListOf<String>()
+                temporary.toPath().relativize(target.parentFile.toPath()).forEach { segment ->
+                    parentSegments += segment.toString()
+                }
                 ensureDirectories(temporary, parentSegments)
                 Files.copy(source.toPath(), target.toPath(), COPY_ATTRIBUTES)
                 require(Files.size(source.toPath()) == Files.size(target.toPath())) {
