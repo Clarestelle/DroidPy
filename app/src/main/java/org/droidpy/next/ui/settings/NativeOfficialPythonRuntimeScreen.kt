@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,12 +28,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.droidpy.next.runtime.OfficialPythonRuntimeCatalog
+import org.droidpy.next.runtime.OfficialPythonRuntimeInstaller
 import org.droidpy.next.runtime.PythonRuntimeSlotRegistry
 import org.droidpy.next.ui.interaction.WorkspaceBackHandler
 import java.io.File
+import java.util.concurrent.CancellationException
 
 @Composable
 fun NativeOfficialPythonRuntimeScreen(
@@ -43,6 +49,10 @@ fun NativeOfficialPythonRuntimeScreen(
     var snapshot by remember { mutableStateOf<PythonRuntimeSlotRegistry.Snapshot?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    var installingVersion by remember { mutableStateOf<String?>(null) }
+    var installProgress by remember { mutableStateOf<OfficialPythonRuntimeInstaller.Progress?>(null) }
+    var installMessage by remember { mutableStateOf<String?>(null) }
+    var cancelRequested by remember { mutableStateOf(false) }
 
     suspend fun refresh() {
         refreshing = true
@@ -58,6 +68,47 @@ fun NativeOfficialPythonRuntimeScreen(
         }
     }
 
+    fun startInstall(release: OfficialPythonRuntimeCatalog.Release) {
+        if (installingVersion != null) return
+        scope.launch {
+            installingVersion = release.version
+            installProgress = null
+            installMessage = null
+            cancelRequested = false
+            val coroutineContext = currentCoroutineContext()
+            try {
+                val registry = PythonRuntimeSlotRegistry(filesRoot)
+                val targetSlot = withContext(Dispatchers.IO) {
+                    val current = registry.snapshot()
+                    PythonRuntimeSlotRegistry.Slot.entries.firstOrNull { slot ->
+                        current.runtimeIn(slot) == null && current.activeSlot != slot
+                    }
+                } ?: throw IllegalStateException("兩個官方 Python 安裝槽都已使用；請先釋出未啟用的槽位。")
+
+                val installed = withContext(Dispatchers.IO) {
+                    OfficialPythonRuntimeInstaller(filesRoot, registry).install(
+                        version = release.version,
+                        slot = targetSlot,
+                        isCancelled = { cancelRequested || !coroutineContext.isActive },
+                        onProgress = { installProgress = it }
+                    )
+                }
+                installMessage = "Python ${installed.version} 已完成下載、SHA-256 驗證、解壓及 Android ARM64／SOABI 探測，安裝於槽位 ${installed.slot.key.uppercase()}。"
+                refresh()
+            } catch (_: CancellationException) {
+                installMessage = "已取消官方 Python 安裝。"
+                refresh()
+            } catch (error: Exception) {
+                installMessage = "安裝失敗：${error.message ?: error.javaClass.simpleName}"
+                refresh()
+            } finally {
+                installingVersion = null
+                installProgress = null
+                cancelRequested = false
+            }
+        }
+    }
+
     LaunchedEffect(filesRoot.absolutePath) { refresh() }
     WorkspaceBackHandler(onBack = onClose)
 
@@ -68,7 +119,7 @@ fun NativeOfficialPythonRuntimeScreen(
         ) {
             Text("官方 Python 安裝", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                "官方 python.org Android ARM64 CPython。此環境與舊版 Termux Python 分開保存，原生套件由 Frostwork 在幕後建置。",
+                "官方 python.org Android ARM64 CPython。此環境與舊版 Termux Python 分開保存；Python 3.14 以上的原生套件由 Frostwork 提供相容 wheels。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -99,31 +150,70 @@ fun NativeOfficialPythonRuntimeScreen(
                         val current = snapshot!!
                         val active = current.activeRuntime()
                         Text(
-                            active?.let { "目前預設：Python ${it.version}（安裝槽 ${it.slot.key.uppercase()}）" }
+                            active?.let { "目前登記的預設版本：Python ${it.version}（槽位 ${it.slot.key.uppercase()}）" }
                                 ?: "尚未設定官方 Python 預設版本",
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         OfficialPythonRuntimeCatalog.available().forEach { release ->
                             val installed = current.installed.firstOrNull { it.version.toString() == release.version }
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("Python ${release.version}", style = MaterialTheme.typography.bodyLarge)
+                            val isInstalling = installingVersion == release.version
+                            val freeSlot = current.installed.size < PythonRuntimeSlotRegistry.Slot.entries.size
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Python ${release.version}", style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            if (release.channel == OfficialPythonRuntimeCatalog.Channel.PRIMARY) "主要版本" else "測試／可選版本",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     Text(
-                                        if (release.channel == OfficialPythonRuntimeCatalog.Channel.PRIMARY) "主要版本" else "可選版本",
+                                        installed?.let { "已安裝（槽位 ${it.slot.key.uppercase()}）" } ?: "尚未安裝",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (installed != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (installed == null) {
+                                    Button(
+                                        enabled = installingVersion == null && freeSlot && snapshot != null,
+                                        onClick = { startInstall(release) }
+                                    ) {
+                                        Text(if (isInstalling) "正在安裝…" else "安裝 Python ${release.version}")
+                                    }
+                                }
+                                if (isInstalling) {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    val progress = installProgress
+                                    Text(
+                                        when (progress?.stage) {
+                                            OfficialPythonRuntimeInstaller.Stage.DOWNLOADING -> "正在下載並驗證官方封存檔…"
+                                            OfficialPythonRuntimeInstaller.Stage.EXTRACTING -> "正在安全解壓 Python 執行環境…"
+                                            OfficialPythonRuntimeInstaller.Stage.PROBING -> "正在驗證 Android ARM64、版本與 SOABI…"
+                                            OfficialPythonRuntimeInstaller.Stage.PROMOTING -> "正在寫入獨立安裝槽…"
+                                            null -> "正在準備安裝…"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    TextButton(onClick = { cancelRequested = true }) { Text("取消安裝") }
                                 }
-                                Text(
-                                    installed?.let { "已登記（槽位 ${it.slot.key.uppercase()}）" } ?: "尚未安裝",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (installed != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                HorizontalDivider()
                             }
                         }
                     }
-                    TextButton(enabled = !refreshing, onClick = { scope.launch { refresh() } }) {
+                    TextButton(enabled = !refreshing && installingVersion == null, onClick = { scope.launch { refresh() } }) {
                         Text(if (refreshing) "正在重新整理…" else "重新整理")
+                    }
+                    installMessage?.let {
+                        Text(it, color = if (it.startsWith("安裝失敗")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (snapshot?.installed?.size == PythonRuntimeSlotRegistry.Slot.entries.size) {
+                        Text(
+                            "兩個安裝槽都已使用。此畫面不會覆寫既有或目前啟用的 Python 環境。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -132,11 +222,10 @@ fun NativeOfficialPythonRuntimeScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("安裝器進度", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    Text("已完成：官方版本鎖定、下載來源限制、SHA-256 完整性驗證、雙版本安裝槽登記。")
-                    Text("尚在建置：安全解壓、官方直譯器啟動與 SOABI 探測、JNI 執行接入及版本切換。")
+                    Text("安裝流程", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("安裝器會下載固定版本的官方 Android ARM64 CPython，驗證 SHA-256，安全解壓至暫存目錄，實際啟動直譯器探測版本與 SOABI，最後才提交至空的安裝槽。")
                     Text(
-                        "目前不會下載或修改任何 Python 環境；舊版 Termux Python 仍照常保留。",
+                        "安裝完成後，官方 Python 的 JNI 啟動、預設版本切換及編輯器／終端機執行接入仍需後續整合；舊版 Termux Python 不會被移除。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
