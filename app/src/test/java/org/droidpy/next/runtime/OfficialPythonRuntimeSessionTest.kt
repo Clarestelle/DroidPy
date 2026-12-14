@@ -1,0 +1,129 @@
+package org.droidpy.next.runtime
+
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.net.Socket
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OfficialPythonRuntimeSessionTest {
+    @Test
+    fun streamsOutputAndReturnsScriptExitCode() {
+        val root = Files.createTempDirectory("droidpy-python-session").toFile()
+        val script = File(root, "main.py").apply { writeText("print('hello')") }
+        val session = fakeSession { source ->
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                val output = DataOutputStream(socket.getOutputStream())
+                writeOutput(output, "hello from embedded Python\n")
+                output.writeByte('E'.code)
+                output.writeInt(7)
+                output.flush()
+            }
+            0
+        }
+
+        val output = StringBuilder()
+        try {
+            val exitCode = session.execute(script, root, onOutput = { output.append(it) })
+            assertEquals(7, exitCode)
+            assertEquals("hello from embedded Python\n", output.toString())
+        } finally {
+            session.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun terminalInputIsForwardedToEmbeddedPython() {
+        val root = Files.createTempDirectory("droidpy-python-input").toFile()
+        val script = File(root, "input.py").apply { writeText("input()") }
+        lateinit var session: OfficialPythonRuntimeSession
+        session = fakeSession { source ->
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                val output = DataOutputStream(socket.getOutputStream())
+                val input = DataInputStream(socket.getInputStream())
+                writeOutput(output, "prompt")
+                val received = ByteArray(6)
+                input.readFully(received)
+                writeOutput(output, String(received, StandardCharsets.UTF_8))
+                output.writeByte('E'.code)
+                output.writeInt(0)
+                output.flush()
+            }
+            0
+        }
+
+        val output = StringBuilder()
+        try {
+            val exitCode = session.execute(script, root, onOutput = { text ->
+                output.append(text)
+                if (text == "prompt") session.writeInput("hello!")
+            })
+            assertEquals(0, exitCode)
+            assertEquals("prompthello!", output.toString())
+        } finally {
+            session.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun bootstrapUsesScriptPathWorkingDirectoryAndArguments() {
+        val root = Files.createTempDirectory("droidpy-python-bootstrap").toFile()
+        val script = File(root, "a'b.py").apply { writeText("pass") }
+        var captured = ""
+        val session = fakeSession { source ->
+            captured = source
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                val output = DataOutputStream(socket.getOutputStream())
+                output.writeByte('E'.code)
+                output.writeInt(0)
+                output.flush()
+            }
+            0
+        }
+        try {
+            session.execute(
+                script,
+                root,
+                arguments = listOf("first", "two's"),
+                bridgeUrl = "http://127.0.0.1:1234",
+                bridgeToken = "test-token",
+                onOutput = {}
+            )
+            assertTrue(captured.contains("a\\'b.py"))
+            assertTrue(captured.contains("'first', 'two\\'s'"))
+            assertTrue(captured.contains("DROIDPY_BRIDGE_URL"))
+            assertTrue(captured.contains("DROIDPY_BRIDGE_TOKEN"))
+        } finally {
+            session.close()
+            root.deleteRecursively()
+        }
+    }
+
+    private fun fakeSession(execute: (String) -> Int) = OfficialPythonRuntimeSession(
+        initializeRuntime = { "3.14.11" },
+        executeCode = execute,
+        interruptRuntime = {}
+    )
+
+    private fun extractPort(source: String): Int =
+        Regex("""create_connection\(\("127\.0\.0\.1", (\d+)\)""")
+            .find(source)?.groupValues?.get(1)?.toInt()
+            ?: error("Could not find the session port in generated Python bootstrap")
+
+    private fun writeOutput(output: DataOutputStream, value: String) {
+        val bytes = value.toByteArray(StandardCharsets.UTF_8)
+        output.writeByte('O'.code)
+        output.writeInt(bytes.size)
+        output.write(bytes)
+        output.flush()
+    }
+}

@@ -7,7 +7,8 @@ import java.nio.file.Files
  * JNI boundary for loading and initializing an already verified official CPython runtime.
  *
  * The interpreter is process-scoped and is intentionally never finalized while the Android
- * application is alive. Python execution acquires/releases the GIL on each calling thread.
+ * application is alive. OfficialPythonRuntimeSession serializes initialization and execution on
+ * one dedicated worker thread; each JNI execution call acquires and releases the GIL.
  */
 internal object OfficialPythonRuntimeNative {
     init {
@@ -22,6 +23,9 @@ internal object OfficialPythonRuntimeNative {
 
     @JvmStatic
     external fun runSimpleString(code: String): Int
+
+    @JvmStatic
+    external fun requestInterrupt()
 }
 
 class OfficialPythonRuntimeJni(filesRoot: File) {
@@ -80,6 +84,11 @@ class OfficialPythonRuntimeJni(filesRoot: File) {
     fun executeSimpleString(source: String): Int {
         require(source.isNotBlank()) { "Python source code cannot be blank" }
         return OfficialPythonRuntimeNative.runSimpleString(source)
+    }
+
+    /** Request KeyboardInterrupt in the initialized embedded interpreter. */
+    fun requestInterrupt() {
+        OfficialPythonRuntimeNative.requestInterrupt()
     }
 
     internal fun validatePrefix(runtimePrefix: File): File {

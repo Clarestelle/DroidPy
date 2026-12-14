@@ -24,6 +24,7 @@ using PyFinalizeExFn = int (*)();
 using PyEvalSaveThreadFn = void* (*)();
 using PyGILStateEnsureFn = int (*)();
 using PyGILStateReleaseFn = void (*)(int);
+using PyErrSetInterruptFn = void (*)();
 
 PyGetVersionFn g_get_version = nullptr;
 PyInitializeFn g_initialize = nullptr;
@@ -33,6 +34,7 @@ PyFinalizeExFn g_finalize = nullptr;
 PyEvalSaveThreadFn g_save_thread = nullptr;
 PyGILStateEnsureFn g_gil_ensure = nullptr;
 PyGILStateReleaseFn g_gil_release = nullptr;
+PyErrSetInterruptFn g_set_interrupt = nullptr;
 
 void throwIllegalState(JNIEnv* env, const std::string& message) {
     jclass type = env->FindClass("java/lang/IllegalStateException");
@@ -147,10 +149,11 @@ Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_loadLibrary(
     g_save_thread = reinterpret_cast<PyEvalSaveThreadFn>(dlsym(g_python_handle, "PyEval_SaveThread"));
     g_gil_ensure = reinterpret_cast<PyGILStateEnsureFn>(dlsym(g_python_handle, "PyGILState_Ensure"));
     g_gil_release = reinterpret_cast<PyGILStateReleaseFn>(dlsym(g_python_handle, "PyGILState_Release"));
+    g_set_interrupt = reinterpret_cast<PyErrSetInterruptFn>(dlsym(g_python_handle, "PyErr_SetInterrupt"));
 
     if (g_get_version == nullptr || g_initialize == nullptr || g_is_initialized == nullptr ||
         g_run_string == nullptr || g_finalize == nullptr || g_save_thread == nullptr ||
-        g_gil_ensure == nullptr || g_gil_release == nullptr) {
+        g_gil_ensure == nullptr || g_gil_release == nullptr || g_set_interrupt == nullptr) {
         throwIllegalState(env, "Official CPython is missing required embedding or GIL symbols");
         return nullptr;
     }
@@ -252,4 +255,22 @@ Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_runSimpleString(
     gilRelease(gilState);
     env->ReleaseStringUTFChars(codeValue, code);
     return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_requestInterrupt(
+        JNIEnv* env, jclass) {
+    PyErrSetInterruptFn setInterrupt = nullptr;
+    {
+        std::lock_guard<std::mutex> guard(g_mutex);
+        if (!g_python_initialized || g_set_interrupt == nullptr) {
+            throwIllegalState(env, "Official CPython has not been initialized");
+            return;
+        }
+        setInterrupt = g_set_interrupt;
+    }
+    // PyErr_SetInterrupt is specifically designed to be called from a signal
+    // handler or another thread; CPython raises KeyboardInterrupt at its next
+    // bytecode evaluation opportunity.
+    setInterrupt();
 }
