@@ -69,10 +69,13 @@ class PythonInstalledDistributionRecordTest {
             PythonInstalledDistributionRecord.read(root, malformed)
         }
 
-        val missingSelf = createRecord(root, "present.py,,2\n")
+        val record = File(root, "sample-1.0.dist-info/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText("present.py,,2\n")
+        }
         File(root, "present.py").writeText("ok")
         assertThrows(IllegalArgumentException::class.java) {
-            PythonInstalledDistributionRecord.read(root, missingSelf)
+            PythonInstalledDistributionRecord.read(root, record)
         }
     }
 
