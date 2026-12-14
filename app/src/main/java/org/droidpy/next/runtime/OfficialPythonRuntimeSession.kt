@@ -16,9 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Owns the process-scoped embedded interpreter thread and its bidirectional terminal transport.
- *
- * Python runs in-process through JNI. A loopback socket carries framed stdout/stderr back to the
- * bridge and terminal input to Python's stdin; no downloaded executable or child process is used.
+ * Python runs in-process through JNI; a loopback socket carries stdout/stderr and stdin.
  */
 internal class OfficialPythonRuntimeSession(
     private val initializeRuntime: () -> String,
@@ -31,10 +29,15 @@ internal class OfficialPythonRuntimeSession(
     private val stateLock = Any()
     private val inputLock = Any()
     private val closed = AtomicBoolean(false)
+    private val pendingInterrupt = AtomicBoolean(false)
+    private val pendingInputClose = AtomicBoolean(false)
 
     @Volatile private var initializedVersion: String? = null
     @Volatile private var activeSocket: Socket? = null
     @Volatile private var executionActive = false
+
+    val isInputReady: Boolean
+        get() = activeSocket != null
 
     fun initialize(): String {
         check(!closed.get()) { "Official Python runtime session is closed" }
@@ -46,7 +49,6 @@ internal class OfficialPythonRuntimeSession(
         return version
     }
 
-    /** Execute a workspace script on the dedicated interpreter thread. */
     fun execute(
         script: File,
         workingDirectory: File,
@@ -55,7 +57,6 @@ internal class OfficialPythonRuntimeSession(
         bridgeToken: String = "",
         onOutput: (String) -> Unit
     ): Int {
-        initialize()
         check(!closed.get()) { "Official Python runtime session is closed" }
         val scriptFile = script.canonicalFile
         val workDir = workingDirectory.canonicalFile
@@ -72,6 +73,13 @@ internal class OfficialPythonRuntimeSession(
         var connection: Socket? = null
         var scriptExitCode = 1
         try {
+            initialize()
+            // A Stop received during runtime initialization cancels this script before it starts.
+            if (pendingInterrupt.compareAndSet(true, false)) {
+                pendingInputClose.set(false)
+                return 130
+            }
+
             val localServer = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).apply {
                 soTimeout = ACCEPT_POLL_MS
             }
@@ -86,6 +94,7 @@ internal class OfficialPythonRuntimeSession(
             )
             val localExecution = runtimeExecutor.submit<Int> { executeCode(source) }
             execution = localExecution
+
             val acceptDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(STARTUP_TIMEOUT_SECONDS)
             while (connection == null) {
                 try {
@@ -104,6 +113,8 @@ internal class OfficialPythonRuntimeSession(
             }
             connection.tcpNoDelay = true
             synchronized(stateLock) { activeSocket = connection }
+            if (pendingInterrupt.compareAndSet(true, false)) interruptRuntime()
+            if (pendingInputClose.compareAndSet(true, false)) connection.shutdownOutput()
 
             val input = DataInputStream(connection.getInputStream())
             while (true) {
@@ -133,6 +144,9 @@ internal class OfficialPythonRuntimeSession(
             val nativeResult = localExecution.get(EXECUTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             return if (nativeResult == 0) scriptExitCode else if (scriptExitCode == 0) 1 else scriptExitCode
         } catch (error: Exception) {
+            if (executionActive && initializedVersion != null) {
+                try { interruptRuntime() } catch (_: Exception) {}
+            }
             try { execution?.cancel(true) } catch (_: Exception) {}
             throw error
         } finally {
@@ -142,32 +156,53 @@ internal class OfficialPythonRuntimeSession(
             }
             try { connection?.close() } catch (_: Exception) {}
             try { server?.close() } catch (_: Exception) {}
+            pendingInterrupt.set(false)
+            pendingInputClose.set(false)
         }
     }
 
-    /** Send terminal input to the embedded interpreter's sys.stdin. */
     fun writeInput(data: String) {
-        val socket = activeSocket ?: throw IllegalStateException("No active embedded Python script")
+        val socket = activeSocket ?: throw IllegalStateException("Official Python terminal input is not ready")
         synchronized(inputLock) {
-            val output = socket.getOutputStream()
-            output.write(data.toByteArray(StandardCharsets.UTF_8))
-            output.flush()
+            socket.getOutputStream().write(data.toByteArray(StandardCharsets.UTF_8))
+            socket.getOutputStream().flush()
         }
     }
 
-    /** Request KeyboardInterrupt and close stdin so a blocked input() can also return. */
-    fun interrupt() {
-        if (!executionActive) return
-        try {
+    /** Interrupt the running script; optionally close stdin for a Stop request. */
+    fun interrupt(closeInput: Boolean = false): Boolean {
+        if (closed.get()) return false
+        if (!executionActive) {
+            if (initializedVersion == null) {
+                pendingInterrupt.set(true)
+                if (closeInput) pendingInputClose.set(true)
+                return true
+            }
+            return false
+        }
+
+        val socket = activeSocket
+        if (socket == null) {
+            pendingInterrupt.set(true)
+            if (closeInput) pendingInputClose.set(true)
+            return true
+        }
+        return try {
+            synchronized(inputLock) {
+                socket.getOutputStream().write(byteArrayOf(3, 10))
+                socket.getOutputStream().flush()
+            }
             interruptRuntime()
-        } finally {
-            try { activeSocket?.shutdownOutput() } catch (_: Exception) {}
+            if (closeInput) socket.shutdownOutput()
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        interrupt()
+        interrupt(closeInput = true)
         try { activeSocket?.close() } catch (_: Exception) {}
         runtimeExecutor.shutdown()
         if (!runtimeExecutor.awaitTermination(3, TimeUnit.SECONDS)) runtimeExecutor.shutdownNow()
@@ -225,16 +260,19 @@ internal class OfficialPythonRuntimeSession(
                 def writable(self):
                     return True
 
+            def _droidpy_decode_input(data):
+                if b"\\x03" in data:
+                    raise KeyboardInterrupt
+                return data.decode("utf-8", "replace")
+
             class _DroidPyInput:
                 encoding = "utf-8"
                 errors = "replace"
                 buffer = _droidpy_input
                 def read(self, size=-1):
-                    data = self.buffer.read(size)
-                    return data.decode("utf-8", "replace")
+                    return _droidpy_decode_input(self.buffer.read(size))
                 def readline(self, size=-1):
-                    data = self.buffer.readline(size)
-                    return data.decode("utf-8", "replace")
+                    return _droidpy_decode_input(self.buffer.readline(size))
                 def isatty(self):
                     return True
                 def readable(self):
@@ -250,6 +288,7 @@ internal class OfficialPythonRuntimeSession(
                 os.chdir(${pythonLiteral(workingDirectory)})
                 if ${pythonLiteral(bridgeUrl)}:
                     os.environ["DROIDPY_BRIDGE_URL"] = ${pythonLiteral(bridgeUrl)}
+                    os.environ["DROIDPY_CRAWLER_MONITOR"] = "1"
                 if ${pythonLiteral(bridgeToken)}:
                     os.environ["DROIDPY_BRIDGE_TOKEN"] = ${pythonLiteral(bridgeToken)}
                 sys.stdout = _droidpy_output
@@ -268,7 +307,7 @@ internal class OfficialPythonRuntimeSession(
                     _droidpy_exit_code = error.code
                 else:
                     _droidpy_exit_code = 1
-                    _droidpy_output.write(str(error.code) + "\n")
+                    _droidpy_output.write(str(error.code) + "\\n")
             except KeyboardInterrupt:
                 _droidpy_exit_code = 130
                 traceback.print_exc()

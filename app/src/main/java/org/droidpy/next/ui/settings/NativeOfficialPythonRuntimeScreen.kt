@@ -93,7 +93,7 @@ fun NativeOfficialPythonRuntimeScreen(
                         onProgress = { installProgress = it }
                     )
                 }
-                installMessage = "Python ${installed.version} 已完成下載、SHA-256、ARM64 libpython 與標準庫驗證，安裝於槽位 ${installed.slot.key.uppercase()}。JNI 啟動整合尚待完成。"
+                installMessage = "Python ${installed.version} 已完成下載、SHA-256、ARM64 libpython 與標準庫驗證，安裝於槽位 ${installed.slot.key.uppercase()}。可設為預設版本供編輯器執行。"
                 refresh()
             } catch (_: CancellationException) {
                 installMessage = "已取消官方 Python 安裝。"
@@ -105,6 +105,22 @@ fun NativeOfficialPythonRuntimeScreen(
                 installingVersion = null
                 installProgress = null
                 cancelRequested = false
+            }
+        }
+    }
+
+    fun activateRuntime(slot: PythonRuntimeSlotRegistry.Slot) {
+        if (installingVersion != null || refreshing) return
+        scope.launch {
+            installMessage = null
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    PythonRuntimeSlotRegistry(filesRoot).activate(slot)
+                }
+                snapshot = updated
+                installMessage = "已將槽位 ${slot.key.uppercase()} 設為預設 Python。若目前 App 程序已載入另一個官方版本，請重新啟動 DroidPy 後切換生效。"
+            } catch (error: Exception) {
+                installMessage = "切換預設版本失敗：${error.message ?: error.javaClass.simpleName}"
             }
         }
     }
@@ -182,11 +198,12 @@ fun NativeOfficialPythonRuntimeScreen(
                                         Text(if (isInstalling) "正在安裝…" else "安裝 Python ${release.version}")
                                     }
                                 } else if (current.activeSlot != installed.slot) {
-                                    Text(
-                                        "等待 JNI 執行整合完成後，即可設為預設版本。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Button(
+                                        enabled = installingVersion == null && !refreshing,
+                                        onClick = { activateRuntime(installed.slot) }
+                                    ) {
+                                        Text("設為預設執行版本")
+                                    }
                                 } else {
                                     Text("目前預設執行版本", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                 }
@@ -233,7 +250,7 @@ fun NativeOfficialPythonRuntimeScreen(
                     Text("安裝流程", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     Text("安裝器會下載固定版本的官方 Android ARM64 CPython，驗證 SHA-256，安全解壓至暫存目錄，核實 libpython 的 ARM64 ELF 與必要標準庫檔案，最後才提交至空的安裝槽。")
                     Text(
-                        "安裝完成後，官方 Python 的 JNI 啟動、預設版本切換及編輯器／終端機執行接入仍需後續整合；舊版 Termux Python 不會被移除。",
+                        "啟用官方版本後，編輯器會透過 JNI 在 App 內執行 CPython，不需要 bin/python3 可執行檔；未啟用官方版本時仍保留舊版 Termux Python。官方版本切換後若程序已載入另一版本，需重新啟動 DroidPy。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

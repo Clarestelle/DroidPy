@@ -68,6 +68,55 @@ class OfficialPythonRuntimeInstrumentedTest {
         }
     }
 
+    @Test
+    fun embeddedSessionStreamsTerminalOutputAndAcceptsInput() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val stagedPrefixPath = requireNotNull(InstrumentationRegistry.getArguments().getString("droidpy.cpython.source"))
+        val targetContext = instrumentation.targetContext
+        val privatePrefix = File(targetContext.filesDir, "cpython-runtimes/3.14.11/prefix")
+        privatePrefix.deleteRecursively()
+        File(stagedPrefixPath).copyRecursively(privatePrefix, overwrite = true)
+
+        val runtime = OfficialPythonRuntimeJni(targetContext.filesDir)
+        val session = OfficialPythonRuntimeSession(
+            initializeRuntime = { runtime.initializeVerifiedRuntime(privatePrefix, "3.14").pythonVersion },
+            executeCode = { source -> runtime.executeSimpleString(source) },
+            interruptRuntime = { runtime.requestInterrupt() }
+        )
+        val script = File(targetContext.filesDir, "cpython-session-smoke.py")
+        script.writeText(
+            "print('session-ready', flush=True)\n" +
+                "name = input('Name: ')\n" +
+                "print('session-echo=' + name, flush=True)\n"
+        )
+        val output = StringBuffer()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val result = executor.submit<Int> {
+                session.execute(
+                    script = script,
+                    workingDirectory = targetContext.filesDir,
+                    onOutput = { chunk -> synchronized(output) { output.append(chunk) } }
+                )
+            }
+            val inputDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+            while (!session.isInputReady && !result.isDone && System.nanoTime() < inputDeadline) {
+                Thread.sleep(25)
+            }
+            assertTrue("Embedded CPython did not open the terminal input channel", session.isInputReady)
+            session.writeInput("from-terminal\n")
+            assertEquals("Embedded CPython session failed", 0, result.get(30, TimeUnit.SECONDS))
+            val captured = synchronized(output) { output.toString() }
+            assertTrue(captured.contains("session-ready"))
+            assertTrue(captured.contains("Name: "))
+            assertTrue(captured.contains("session-echo=from-terminal"))
+        } finally {
+            session.close()
+            executor.shutdownNow()
+            script.delete()
+        }
+    }
+
     private fun pythonString(value: String): String =
         "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 }

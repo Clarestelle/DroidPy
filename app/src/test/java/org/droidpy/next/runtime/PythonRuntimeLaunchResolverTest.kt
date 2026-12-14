@@ -2,6 +2,7 @@ package org.droidpy.next.runtime
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,7 +18,9 @@ class PythonRuntimeLaunchResolverTest {
                 writeText("#!/system/bin/sh\n")
                 setExecutable(true)
             }
-            val launch = PythonRuntimeLaunchResolver(root, termux).resolve()
+            val resolver = PythonRuntimeLaunchResolver(root, termux)
+            assertNull(resolver.resolveOfficialRuntime())
+            val launch = resolver.resolve()
             assertEquals(executable.canonicalFile, launch.executable)
             assertEquals(PythonRuntimeLaunchResolver.Launch.Source.TERMUX, launch.source)
             val environment = mutableMapOf("PYTHONPATH" to "legacy-path")
@@ -29,17 +32,12 @@ class PythonRuntimeLaunchResolverTest {
     }
 
     @Test
-    fun usesActivatedOfficialRuntimeAndIsolatesItsEnvironment() {
+    fun resolvesActivatedOfficialEmbeddedRuntimeWithoutRequiringBinPython() {
         val root = createTempDir(prefix = "python-launch-")
         try {
             val registry = PythonRuntimeSlotRegistry(root)
             val slot = registry.slotDirectory(PythonRuntimeSlotRegistry.Slot.A).apply { mkdirs() }
             val prefix = File(slot, "prefix")
-            val executable = File(prefix, "bin/python3").apply {
-                parentFile?.mkdirs()
-                writeText("#!/system/bin/sh\n")
-                setExecutable(true)
-            }
             File(prefix, "lib/libpython3.14.so").apply {
                 parentFile?.mkdirs()
                 writeBytes(byteArrayOf(1))
@@ -54,25 +52,10 @@ class PythonRuntimeLaunchResolverTest {
                 archiveSha256 = "a".repeat(64)
             )
             registry.activate(PythonRuntimeSlotRegistry.Slot.A)
-            val termux = File(root, "usr").apply { mkdirs() }
-            val launch = PythonRuntimeLaunchResolver(root, termux).resolve()
-            assertEquals(executable.canonicalFile, launch.executable)
-            assertEquals("3.14.11", launch.version)
-            assertEquals(PythonRuntimeLaunchResolver.Launch.Source.OFFICIAL, launch.source)
-
-            val environment = mutableMapOf(
-                "PYTHONPATH" to "stale",
-                "LD_LIBRARY_PATH" to "/system/lib",
-                "PATH" to "/system/bin"
-            )
-            launch.applyEnvironment(environment)
-            assertEquals(prefix.canonicalPath, environment["PYTHONHOME"])
-            assertTrue(!environment.containsKey("PYTHONPATH"))
-            assertEquals(
-                listOf(File(prefix, "lib").absolutePath, "/system/lib").joinToString(File.pathSeparator),
-                environment["LD_LIBRARY_PATH"]
-            )
-            assertTrue(environment["PATH"]!!.startsWith(File(prefix, "bin").absolutePath))
+            val resolver = PythonRuntimeLaunchResolver(root, File(root, "usr"))
+            assertEquals("3.14.11", resolver.resolveOfficialRuntime()!!.version.toString())
+            val error = assertThrows(IllegalStateException::class.java) { resolver.resolve() }
+            assertTrue(error.message!!.contains("must be launched through JNI"))
         } finally {
             root.deleteRecursively()
         }
@@ -84,8 +67,7 @@ class PythonRuntimeLaunchResolverTest {
         try {
             val registry = PythonRuntimeSlotRegistry(root)
             val slot = registry.slotDirectory(PythonRuntimeSlotRegistry.Slot.A).apply { mkdirs() }
-            val prefix = File(slot, "prefix")
-            File(prefix, "bin").mkdirs()
+            File(slot, "prefix/lib").mkdirs()
             registry.recordVerifiedInstall(
                 slot = PythonRuntimeSlotRegistry.Slot.A,
                 version = PythonRuntimeSlotRegistry.Version.parse("3.14.11"),

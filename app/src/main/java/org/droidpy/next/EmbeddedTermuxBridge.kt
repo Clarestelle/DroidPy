@@ -3,6 +3,9 @@ package org.droidpy.next
 import org.droidpy.next.data.session.CrawlerSessionStore
 import org.droidpy.next.runtime.BridgeEndpoint
 import org.droidpy.next.runtime.PythonRuntimeLaunchResolver
+import org.droidpy.next.runtime.OfficialPythonRuntimeJni
+import org.droidpy.next.runtime.OfficialPythonRuntimeSession
+import org.droidpy.next.runtime.PythonRuntimeSlotRegistry
 
 import android.Manifest
 import android.content.Context
@@ -74,6 +77,10 @@ class EmbeddedTermuxBridge(
     @Volatile private var activeTerminalStarting: Boolean = false
     @Volatile private var activeProcessStarting: Boolean = false
     private val activeProcessLock = Any()
+    private val officialPythonSessionLock = Any()
+    @Volatile private var officialPythonSession: OfficialPythonRuntimeSession? = null
+    @Volatile private var officialPythonSessionKey: String? = null
+    @Volatile private var activeOfficialPythonSession: OfficialPythonRuntimeSession? = null
     @Volatile private var storageCleanupInProgress: Boolean = false
     private val atomicFileWriteLock = Any()
     private val activeProcessInputLock = Any()
@@ -3217,38 +3224,61 @@ def clipboard_set(text):
                     val rawData = bodyJson.optString("data", "")
                     val normalizedData = rawData.replace("\r\n", "\n").replace('\r', '\n')
                     val data = normalizedData + if (bodyJson.optBoolean("appendNewline", true)) "\n" else ""
-                    var proc = activeProcess
-                    if (proc == null && activeProcessStarting) {
-                        val startDeadline = System.currentTimeMillis() + 2000L
-                        while (proc == null && activeProcessStarting && System.currentTimeMillis() < startDeadline) {
+                    val officialSession = activeOfficialPythonSession
+                    if (officialSession != null) {
+                        val inputDeadline = System.currentTimeMillis() + 2000L
+                        while (!officialSession.isInputReady &&
+                            activeOfficialPythonSession === officialSession &&
+                            System.currentTimeMillis() < inputDeadline) {
                             try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
-                            proc = activeProcess
                         }
-                    }
-                    if (proc == null) {
-                        writeJson(out, 409, JSONObject().put("error", "No active process"))
-                    } else {
-                        try {
-                            val usesPty = activeProcessUsesPty
-                            synchronized(activeProcessInputLock) {
-                                if (usesPty) {
-                                    val control = JSONObject().put("data", data).toString() + "\n"
-                                    proc.outputStream.write(control.toByteArray(Charsets.UTF_8))
-                                } else {
-                                    proc.outputStream.write(data.toByteArray(Charsets.UTF_8))
-                                }
-                                proc.outputStream.flush()
+                        if (!officialSession.isInputReady || activeOfficialPythonSession !== officialSession) {
+                            writeJson(out, 409, JSONObject().put("error", "Official Python terminal input is not ready"))
+                        } else {
+                            try {
+                                officialSession.writeInput(data)
+                                writeJson(out, 200, JSONObject().put("ok", true).put("pty", false).put("runtime", "official-jni"))
+                            } catch (error: Exception) {
+                                writeJson(out, 500, JSONObject().put("error", error.message ?: "Write failed"))
                             }
-                            writeJson(out, 200, JSONObject().put("ok", true).put("pty", usesPty))
-                        } catch (e: Exception) {
-                            writeJson(out, 500, JSONObject().put("error", e.message ?: "Write failed"))
+                        }
+                    } else {
+                        var proc = activeProcess
+                        if (proc == null && activeProcessStarting) {
+                            val startDeadline = System.currentTimeMillis() + 2000L
+                            while (proc == null && activeProcessStarting && System.currentTimeMillis() < startDeadline) {
+                                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                                proc = activeProcess
+                            }
+                        }
+                        if (proc == null) {
+                            writeJson(out, 409, JSONObject().put("error", "No active process"))
+                        } else {
+                            try {
+                                val usesPty = activeProcessUsesPty
+                                synchronized(activeProcessInputLock) {
+                                    if (usesPty) {
+                                        val control = JSONObject().put("data", data).toString() + "\n"
+                                        proc.outputStream.write(control.toByteArray(Charsets.UTF_8))
+                                    } else {
+                                        proc.outputStream.write(data.toByteArray(Charsets.UTF_8))
+                                    }
+                                    proc.outputStream.flush()
+                                }
+                                writeJson(out, 200, JSONObject().put("ok", true).put("pty", usesPty))
+                            } catch (e: Exception) {
+                                writeJson(out, 500, JSONObject().put("error", e.message ?: "Write failed"))
+                            }
                         }
                     }
                 }
 
                 method == "POST" && path == "/interrupt" -> {
-                    val executionIsActive = activeProcess?.isAlive == true || activeProcessStarting
-                    val interrupted = if (executionIsActive) {
+                    val officialSession = activeOfficialPythonSession
+                    val executionIsActive = officialSession != null || activeProcess?.isAlive == true || activeProcessStarting
+                    val interrupted = if (officialSession != null) {
+                        officialSession.interrupt()
+                    } else if (executionIsActive) {
                         val processDeadline = System.currentTimeMillis() + 1200L
                         var process = activeProcess
                         while (process == null && activeProcessStarting && System.currentTimeMillis() < processDeadline) {
@@ -3314,12 +3344,26 @@ def clipboard_set(text):
                     val stopOperation = bodyJson.optString("operation", "unknown").take(40)
                     appendNativeLog("Exec", "Stop endpoint invoked source=$stopSource operation=$stopOperation")
 
+                    var stopped = true
+                    val officialSession = activeOfficialPythonSession
+                    if (officialSession != null) {
+                        synchronized(activeProcessLock) { activeProcessStopRequested = true }
+                        val interruptDelivered = officialSession.interrupt(closeInput = true)
+                        val stopDeadline = System.currentTimeMillis() + 6000L
+                        while (activeOfficialPythonSession === officialSession &&
+                            System.currentTimeMillis() < stopDeadline) {
+                            try { Thread.sleep(25L) } catch (_: InterruptedException) { break }
+                        }
+                        stopped = activeOfficialPythonSession !== officialSession
+                        appendNativeLog(
+                            "Exec",
+                            "Embedded CPython Stop delivered=$interruptDelivered completed=$stopped"
+                        )
+                    } else {
                     var snapshot = synchronized(activeProcessLock) {
                         Triple(activeProcess, activeTerminalSession, activeProcessStarting)
                     }
                     val stopExecution = snapshot.first != null || snapshot.third
-                    var stopped = true
-
                     if (stopExecution) {
                         // Mark cancellation before killing the runner. Otherwise its PTY reader
                         // can throw InterruptedIOException while the shared flag is still false,
@@ -3401,6 +3445,9 @@ def clipboard_set(text):
                                 activeTerminalSession !== terminalSession
                             }
                         }
+                    }
+
+
                     }
 
                     if (stopped) activeProcessPaused = false
@@ -4450,6 +4497,38 @@ def clipboard_set(text):
     }
 
 
+    private fun officialPythonSessionFor(
+        runtime: PythonRuntimeSlotRegistry.InstalledRuntime
+    ): OfficialPythonRuntimeSession {
+        val minorVersion = "3.${runtime.version.minor}"
+        require(minorVersion == "3.14" || minorVersion == "3.15") {
+            "Official Android CPython ${runtime.version} is not supported by the current JNI runtime"
+        }
+        val prefix = File(runtime.runtimeDirectory, "prefix").canonicalFile
+        val key = prefix.absolutePath + "@" + runtime.version
+        synchronized(officialPythonSessionLock) {
+            val existing = officialPythonSession
+            if (existing != null) {
+                check(officialPythonSessionKey == key) {
+                    "A different official CPython runtime is already loaded; restart DroidPy before switching versions"
+                }
+                return existing
+            }
+            val jni = OfficialPythonRuntimeJni(appContext.filesDir)
+            val created = OfficialPythonRuntimeSession(
+                initializeRuntime = {
+                    jni.initializeVerifiedRuntime(prefix, minorVersion).pythonVersion
+                },
+                executeCode = { source -> jni.executeSimpleString(source) },
+                interruptRuntime = { jni.requestInterrupt() }
+            )
+            officialPythonSession = created
+            officialPythonSessionKey = key
+            appendNativeLog("PythonRuntime", "Created process-scoped embedded CPython session version=${runtime.version}")
+            return created
+        }
+    }
+
     private fun streamPythonPtyCommand(out: OutputStream, entry: String, files: JSONArray, columns: Int, rows: Int) {
         val startedAt = System.currentTimeMillis()
         val port = bridgeEndpoint?.port ?: error("Bridge endpoint is unavailable")
@@ -4527,8 +4606,29 @@ def clipboard_set(text):
                 appendNativeLog("Exec", "PTY workspace file committed " + fileWriteDiagnostic(written))
             }
 
+            val launchResolver = PythonRuntimeLaunchResolver(appContext.filesDir, usrDir)
+            val selectedOfficialRuntime = launchResolver.resolveOfficialRuntime()
+            if (selectedOfficialRuntime != null) {
+                val session = officialPythonSessionFor(selectedOfficialRuntime)
+                activeOfficialPythonSession = session
+                synchronized(activeProcessLock) { activeProcessUsesPty = false }
+                activeProcessStartedAt.set(System.currentTimeMillis())
+                appendNativeLog(
+                    "PythonRuntime",
+                    "Starting embedded CPython version=${selectedOfficialRuntime.version} slot=${selectedOfficialRuntime.slot.key}"
+                )
+                exitCode = session.execute(
+                    script = File(workspaceDir, entry),
+                    workingDirectory = workspaceDir,
+                    bridgeUrl = "http://127.0.0.1:$port",
+                    bridgeToken = crawlerToken,
+                    onOutput = ::emitOutput
+                )
+                if (activeProcessStopRequested) exitCode = -1
+                appendNativeLog("PythonRuntime", "Embedded CPython script finished exitCode=$exitCode")
+            } else {
             val pythonLaunch = try {
-                PythonRuntimeLaunchResolver(appContext.filesDir, usrDir).resolve()
+                launchResolver.resolve()
             } catch (error: Exception) {
                 appendNativeLog("PythonRuntime", "No usable selected Python runtime: ${error.javaClass.simpleName}: ${error.message}")
                 null
@@ -4722,6 +4822,7 @@ def clipboard_set(text):
                     else started.exitValue()
                 appendNativeLog("Exec", "PTY Python process finished exitCode=" + exitCode)
             }
+            }
         } catch (error: Exception) {
             if (activeProcessStopRequested) {
                 // Closing the PTY reader during an explicit Stop is expected cancellation,
@@ -4739,6 +4840,7 @@ def clipboard_set(text):
             if (activeCrawlerInterventionToken == crawlerToken) activeCrawlerInterventionToken = null
             try { process?.outputStream?.close() } catch (_: Exception) {}
             try { process?.inputStream?.close() } catch (_: Exception) {}
+            activeOfficialPythonSession = null
             synchronized(activeProcessLock) {
                 activeProcess = null
                 activeProcessStarting = false
