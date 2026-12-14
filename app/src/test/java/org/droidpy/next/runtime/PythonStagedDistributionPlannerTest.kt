@@ -53,6 +53,50 @@ class PythonStagedDistributionPlannerTest {
     }
 
     @Test
+    fun batchEvaluatorChecksAllOwnersOncePerDistinctSpecifier() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/__init__.py")
+        val checked = mutableListOf<Pair<String, Set<String>>>()
+        val versions = setOf("3.11.8", "3.12.4", "3.13.1")
+        val result = PythonStagedDistributionPlanner.planWithRequiresPythonEvaluator(
+            root,
+            listOf(
+                staged(manifest, requiresPython = ">=3.10,<3.14"),
+                staged(createManifest(root, "other_pkg/__init__.py", "other-2.0.dist-info"), "other", "2.0", requiresPython = ">=3.10,<3.14")
+            ),
+            runtimePythonVersions = versions,
+            evaluateRequiresPython = { specifier, owners ->
+                checked += specifier to owners
+                owners.associateWith { specifier == ">=3.10,<3.14" }
+            }
+        )
+
+        assertEquals(2, result.size)
+        assertTrue(result.all { it.placement == PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON })
+        assertEquals(listOf(">=3.10,<3.14" to versions), checked)
+    }
+
+    @Test
+    fun batchEvaluatorFailureOrMissingOwnerResultKeepsDistributionInOverlay() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/__init__.py")
+        val versions = setOf("3.11.8", "3.12.4")
+        val failed = PythonStagedDistributionPlanner.planWithRequiresPythonEvaluator(
+            root,
+            listOf(staged(manifest, requiresPython = ">=3.10")),
+            runtimePythonVersions = versions,
+            evaluateRequiresPython = { _, _ -> error("pip packaging unavailable") }
+        ).single()
+        val incomplete = PythonStagedDistributionPlanner.planWithRequiresPythonEvaluator(
+            root,
+            listOf(staged(manifest, requiresPython = ">=3.10")),
+            runtimePythonVersions = versions,
+            evaluateRequiresPython = { _, _ -> mapOf("3.11.8" to true) }
+        ).single()
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, failed.placement)
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, incomplete.placement)
+    }
+
+    @Test
     fun missingOwnerVersionContextKeepsRequiresPythonDistributionInOverlay() = withStaging { root ->
         val manifest = createManifest(root, "sample_pkg/__init__.py")
         val result = PythonStagedDistributionPlanner.plan(

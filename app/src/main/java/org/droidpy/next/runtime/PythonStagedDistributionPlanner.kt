@@ -118,6 +118,34 @@ internal object PythonStagedDistributionPlanner {
     }
 
     /**
+     * Plans distributions while evaluating each distinct Requires-Python specifier once
+     * against the complete runtime-owner set. Missing or failed evaluator results fail closed.
+     */
+    fun planWithRequiresPythonEvaluator(
+        stagingDirectory: File,
+        distributions: List<StagedDistribution>,
+        existingSharedPaths: Set<String> = emptySet(),
+        runtimePythonVersions: Set<String>,
+        evaluateRequiresPython: (specifier: String, pythonVersions: Set<String>) -> Map<String, Boolean>
+    ): List<DistributionPlan> {
+        val evaluations = mutableMapOf<String, Map<String, Boolean>>()
+        return plan(
+            stagingDirectory = stagingDirectory,
+            distributions = distributions,
+            existingSharedPaths = existingSharedPaths,
+            runtimePythonVersions = runtimePythonVersions,
+            satisfiesRequiresPython = { specifier, version ->
+                val results = evaluations.getOrPut(specifier) {
+                    runCatching {
+                        evaluateRequiresPython(specifier, runtimePythonVersions)
+                    }.getOrDefault(emptyMap())
+                }
+                results[version] == true
+            }
+        )
+    }
+
+    /**
      * The caller must provide all current owners plus the runtime requesting installation.
      * The evaluator must implement PEP 440 specifier semantics (for example via pip's
      * vendored packaging); missing context, invalid versions, or evaluator errors fail closed.
