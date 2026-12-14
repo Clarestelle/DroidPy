@@ -4899,7 +4899,24 @@ def clipboard_set(text):
                                     } else {
                                         " exitCodeType=${diagnostic.optString("exit_code_type").take(64)}"
                                     }
-                                    appendNativeLog("PythonRuntime", "script_system_exit$exitCodeDetail")
+                                    val exitTrace = diagnostic.optString("exit_trace")
+                                        .split('>')
+                                        .take(8)
+                                        .mapNotNull { frame ->
+                                            frame.filter { it.isLetterOrDigit() || it in "._:-" }
+                                                .take(64)
+                                                .takeIf { it.isNotBlank() }
+                                        }
+                                        .joinToString(">")
+                                    val exitTraceDetail = if (exitTrace.isNotBlank()) {
+                                        " exitTrace=$exitTrace"
+                                    } else {
+                                        ""
+                                    }
+                                    appendNativeLog(
+                                        "PythonRuntime",
+                                        "script_system_exit$exitCodeDetail$exitTraceDetail"
+                                    )
                                 }
                                 "unhandled_exception" -> {
                                     val exceptionType = diagnostic.optString("exception_type")
