@@ -1,0 +1,130 @@
+package org.droidpy.next.runtime
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PythonStagedDistributionPlannerTest {
+    @Test
+    fun plansVerifiedPurePythonDistributionAsSharedCandidate() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/__init__.py")
+        val result = plannerResult(root, manifest)
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON, result.placement)
+        assertEquals(listOf("sample-1.0.dist-info/RECORD", "sample_pkg/__init__.py"), result.files.map { it.relativePath })
+        assertTrue(result.reason == null)
+    }
+
+    @Test
+    fun preservesWheelInspectorOverlayDecision() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/native.so")
+        val result = plannerResult(
+            root,
+            manifest,
+            placement = PythonWheelCompatibilityInspector.Placement.RUNTIME_OVERLAY,
+            reason = "Wheel tags are not universal"
+        )
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
+        assertEquals("Wheel tags are not universal", result.reason)
+    }
+
+    @Test
+    fun sendsBothDistributionsToOverlayWhenTheirFilesCollide() = withStaging { root ->
+        val first = createManifest(root, "shared_namespace/module.py")
+        val second = createManifest(root, "shared_namespace/module.py", "other-2.0.dist-info")
+        val plans = PythonStagedDistributionPlanner.plan(
+            root,
+            listOf(staged(first, "first", "1.0"), staged(second, "other", "2.0"))
+        )
+
+        assertEquals(2, plans.size)
+        assertTrue(plans.all { it.placement == PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY })
+        assertTrue(plans.all { it.reason.orEmpty().contains("same installed file") })
+    }
+
+    @Test
+    fun sendsDistributionToOverlayWhenSharedFileAlreadyExists() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/__init__.py")
+        val result = PythonStagedDistributionPlanner.plan(
+            root,
+            listOf(staged(manifest)),
+            existingSharedPaths = setOf("sample_pkg/__init__.py")
+        ).single()
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
+        assertTrue(result.reason.orEmpty().contains("already exists"))
+    }
+
+    @Test
+    fun rejectsRuntimeSpecificFilesEvenIfManifestWasSupplied() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/startup.pth")
+        val result = plannerResult(root, manifest)
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
+        assertTrue(result.reason.orEmpty().contains("runtime-specific"))
+    }
+
+    @Test
+    fun duplicateDistributionIdentitiesAreNotPromoted() = withStaging { root ->
+        val first = createManifest(root, "first.py")
+        val second = createManifest(root, "second.py", "sample-1.0.dist-info")
+        val plans = PythonStagedDistributionPlanner.plan(
+            root,
+            listOf(staged(first), staged(second))
+        )
+
+        assertEquals(2, plans.size)
+        assertTrue(plans.all { it.placement == PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY })
+        assertTrue(plans.all { it.reason.orEmpty().contains("duplicate distribution identities") })
+    }
+
+    private fun plannerResult(
+        root: File,
+        manifest: PythonInstalledDistributionRecord.Manifest,
+        placement: PythonWheelCompatibilityInspector.Placement = PythonWheelCompatibilityInspector.Placement.SHARED_PURE_PYTHON_CANDIDATE,
+        reason: String? = null
+    ) = PythonStagedDistributionPlanner.plan(
+        root,
+        listOf(staged(manifest, placement = placement, reason = reason))
+    ).single()
+
+    private fun staged(
+        manifest: PythonInstalledDistributionRecord.Manifest,
+        name: String = "sample",
+        version: String = "1.0",
+        placement: PythonWheelCompatibilityInspector.Placement = PythonWheelCompatibilityInspector.Placement.SHARED_PURE_PYTHON_CANDIDATE,
+        reason: String? = null
+    ) = PythonStagedDistributionPlanner.StagedDistribution(
+        PythonWheelCompatibilityInspector.Inspection(name, version, null, placement, reason),
+        manifest
+    )
+
+    private fun createManifest(
+        root: File,
+        packagePath: String,
+        distInfo: String = "sample-1.0.dist-info"
+    ): PythonInstalledDistributionRecord.Manifest {
+        File(root, packagePath).apply {
+            parentFile?.mkdirs()
+            writeText("value = 1")
+        }
+        val record = File(root, "$distInfo/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText("$packagePath,,\n$distInfo/RECORD,,")
+        }
+        return PythonInstalledDistributionRecord.read(root, record)
+    }
+
+    private fun withStaging(block: (File) -> Unit) {
+        val root = Files.createTempDirectory("droidpy-staged-plan").toFile()
+        try {
+            block(root)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+}

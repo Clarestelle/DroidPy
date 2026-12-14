@@ -1,0 +1,179 @@
+package org.droidpy.next.runtime
+
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Paths
+
+/**
+ * Builds a side-effect-free file plan for distributions installed into one isolated pip target.
+ *
+ * A shared placement is only a candidate: callers must still verify Requires-Python against
+ * every runtime owner and perform an atomic, conflict-safe promotion before registry registration.
+ * This planner never copies, deletes, or registers package files.
+ */
+internal object PythonStagedDistributionPlanner {
+    enum class Placement {
+        SHARED_PURE_PYTHON,
+        RUNTIME_OVERLAY
+    }
+
+    data class StagedDistribution(
+        val inspection: PythonWheelCompatibilityInspector.Inspection,
+        val manifest: PythonInstalledDistributionRecord.Manifest
+    )
+
+    data class PlannedFile(
+        val source: File,
+        val relativePath: String
+    )
+
+    data class DistributionPlan(
+        val distribution: String,
+        val version: String,
+        val placement: Placement,
+        val reason: String?,
+        val files: List<PlannedFile>
+    )
+
+    private data class Prepared(
+        val name: String,
+        val version: String,
+        val files: List<PlannedFile>,
+        var reason: String?
+    )
+
+    fun plan(
+        stagingDirectory: File,
+        distributions: List<StagedDistribution>,
+        existingSharedPaths: Set<String> = emptySet()
+    ): List<DistributionPlan> {
+        require(!Files.isSymbolicLink(stagingDirectory.toPath())) {
+            "Package staging directory cannot be a symbolic link"
+        }
+        require(stagingDirectory.isDirectory) {
+            "Package staging directory is unavailable"
+        }
+        val root = stagingDirectory.canonicalFile
+        val existingPaths = existingSharedPaths.mapNotNull(::normalizeRelativePath).toSet()
+        val prepared = distributions.map { staged ->
+            val inspection = staged.inspection
+            val name = normalizeDistributionName(inspection.distribution)
+            val version = inspection.version.trim()
+            val identityValid = name != null && version.isNotEmpty() &&
+                '/' !in version && '\\' !in version && '\u0000' !in version
+            val files = runCatching { resolveManifestFiles(root, staged.manifest) }.getOrNull()
+            val reason = when {
+                !identityValid -> "Distribution identity is invalid"
+                inspection.placement != PythonWheelCompatibilityInspector.Placement.SHARED_PURE_PYTHON_CANDIDATE ->
+                    inspection.reason ?: "Wheel is restricted to its runtime overlay"
+                files == null -> "Installed distribution RECORD could not be safely resolved"
+                files.any { isRuntimeSpecificPath(it.relativePath) } ->
+                    "Installed distribution contains runtime-specific or startup-path files"
+                else -> null
+            }
+            Prepared(name ?: inspection.distribution, version, files.orEmpty(), reason)
+        }
+
+        // A duplicated distribution identity is ambiguous; do not choose a winner.
+        prepared.indices.groupBy { identityKey(prepared[it].name, prepared[it].version) }
+            .values.filter { it.size > 1 }
+            .flatten()
+            .forEach { prepared[it].reason = prepared[it].reason ?: "Staging contains duplicate distribution identities" }
+
+        // Never let two distributions claim the same file, or overwrite a file already in shared storage.
+        val candidateOwners = mutableMapOf<String, MutableList<Int>>()
+        prepared.forEachIndexed { index, item ->
+            if (item.reason == null) {
+                item.files.forEach { file ->
+                    candidateOwners.getOrPut(file.relativePath) { mutableListOf() }.add(index)
+                }
+            }
+        }
+        candidateOwners.filterValues { it.size > 1 }.values.flatten().distinct().forEach {
+            prepared[it].reason = "Another staged distribution claims the same installed file"
+        }
+        prepared.forEach { item ->
+            if (item.reason == null && item.files.any { it.relativePath in existingPaths }) {
+                item.reason = "An installed file already exists in shared storage"
+            }
+        }
+
+        return prepared.map { item ->
+            DistributionPlan(
+                distribution = item.name,
+                version = item.version,
+                placement = if (item.reason == null) Placement.SHARED_PURE_PYTHON else Placement.RUNTIME_OVERLAY,
+                reason = item.reason,
+                files = item.files
+            )
+        }
+    }
+
+    private fun resolveManifestFiles(
+        root: File,
+        manifest: PythonInstalledDistributionRecord.Manifest
+    ): List<PlannedFile> {
+        val recordFile = resolveSafeFile(root, manifest.recordFile)
+        val recordRelative = root.toPath().relativize(recordFile.toPath()).toString()
+            .replace(File.separatorChar, '/')
+        require(recordRelative.endsWith(".dist-info/RECORD")) {
+            "Distribution manifest does not point to a .dist-info/RECORD file"
+        }
+        val entries = manifest.entries
+        require(entries.isNotEmpty() && entries.any { it.relativePath == recordRelative }) {
+            "Distribution manifest does not list its own RECORD file"
+        }
+        return entries.map { entry ->
+            val relative = normalizeRelativePath(entry.relativePath)
+                ?: throw IllegalArgumentException("Distribution manifest contains an unsafe path")
+            val source = resolveSafeFile(root, File(root, relative))
+            require(Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                "Distribution manifest entry is not a regular file"
+            }
+            PlannedFile(source, relative)
+        }.sortedBy { it.relativePath }
+    }
+
+    private fun resolveSafeFile(root: File, candidate: File): File {
+        val lexical = candidate.absoluteFile.toPath().normalize()
+        require(lexical != root.toPath() && lexical.startsWith(root.toPath())) {
+            "Distribution staging path escapes its isolated directory"
+        }
+        var current = root
+        for (segment in root.toPath().relativize(lexical)) {
+            current = File(current, segment.toString())
+            require(!Files.isSymbolicLink(current.toPath())) {
+                "Distribution staging path cannot traverse symbolic links"
+            }
+        }
+        val canonical = lexical.toFile().canonicalFile
+        require(canonical.toPath() == lexical && canonical.toPath().startsWith(root.toPath())) {
+            "Distribution staging path resolves outside its isolated directory"
+        }
+        return canonical
+    }
+
+    private fun normalizeRelativePath(raw: String): String? = runCatching {
+        if (raw.isBlank() || '\\' in raw || '\u0000' in raw) return null
+        val path = Paths.get(raw)
+        if (path.isAbsolute || path.nameCount == 0 || path.normalize() != path) return null
+        if (path.any { it.toString().isEmpty() || it.toString() == "." || it.toString() == ".." }) return null
+        path.toString().replace(File.separatorChar, '/')
+    }.getOrNull()
+
+    private fun normalizeDistributionName(value: String): String? {
+        val normalized = value.trim().lowercase().replace(Regex("[-_.]+"), "-")
+        return normalized.takeIf { it.matches(Regex("[a-z0-9]+(?:-[a-z0-9]+)*")) }
+    }
+
+    private fun identityKey(name: String, version: String): String = "$name\u0000$version"
+
+    private fun isRuntimeSpecificPath(relativePath: String): Boolean {
+        val path = relativePath.lowercase()
+        val segments = path.split('/')
+        return path.endsWith(".pth") ||
+            setOf(".so", ".pyd", ".dll", ".dylib", ".a", ".o", ".pyc", ".pyo").any(path::endsWith) ||
+            segments.any { it == "__pycache__" || it.endsWith(".data") }
+    }
+}
