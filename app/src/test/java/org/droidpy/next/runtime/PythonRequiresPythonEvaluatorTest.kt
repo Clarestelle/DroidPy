@@ -46,7 +46,7 @@ class PythonRequiresPythonEvaluatorTest {
         val source = evaluator.buildSource(payload)
 
         assertTrue(source.contains("json.loads("))
-        assertTrue(source.contains(JSON.stringify(payload)))
+        assertTrue(source.contains(JSONObject.quote(payload)))
         session.close()
     }
 }
