@@ -340,7 +340,7 @@ _MISSING_NATIVE_TOOL = re.compile(
     r"no such file or directory:\s*['\"]?" + _NATIVE_TOOL_NAME + r"|"
     r"(?:linker|executable|program)\s+['\"]?" + _NATIVE_TOOL_NAME + r"['\"]?\s+(?:not found|does not exist)|"
     r"CMAKE_(?:C|CXX)_COMPILER.{0,160}(?:not found|not set|could not be found|does not exist|not a full path)|"
-    r"unable to find a build program corresponding to ['\"]?" + _NATIVE_TOOL_NAME,
+    r"unable to find a build program corresponding to ['\"]?" + _NATIVE_TOOL_NAME + ")",
     re.IGNORECASE | re.DOTALL,
 )
 
