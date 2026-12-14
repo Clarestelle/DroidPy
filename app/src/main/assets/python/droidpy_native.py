@@ -293,9 +293,9 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
 
 
 
-# Retry only when the build log proves a native compiler/build command is missing.
+# Detect only explicit missing native compiler/build commands.
 # Network, resolver, source-code and missing-system-library failures must not
-# trigger a large toolchain installation.
+# be misreported as missing toolchains or trigger a toolchain installation.
 _NATIVE_TOOL_NAME = (
     r"(?:[A-Za-z0-9_.+-]*)(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|"
     r"rustc|cargo|cmake|ninja|make|pkg-config)(?:-[A-Za-z0-9_.+-]+)?"
@@ -374,7 +374,7 @@ def pip_install_without_toolchain(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="droidpy-native")
     sub = parser.add_subparsers(dest="action", required=True)
-    sub.add_parser("doctor", help="檢查原生工具鏈與 Python ABI")
+    sub.add_parser("doctor", help="檢查 Android／Python ABI 相容性")
     pip_install = sub.add_parser("pip-install", help="安裝套件；不會安裝或管理原生編譯工具")
     pip_install.add_argument("pip_args", nargs=argparse.REMAINDER)
     record = sub.add_parser("apt-record-files", help="記錄 APT 套件安裝檔案")

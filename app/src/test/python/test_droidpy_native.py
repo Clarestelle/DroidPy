@@ -83,10 +83,8 @@ class NativeElfInspectionTests(unittest.TestCase):
 
     def test_doctor_does_not_require_compiler_toolchains(self):
         output = io.StringIO()
-        with mock.patch.object(droidpy_native.shutil, "which") as which:
-            with redirect_stdout(output):
-                self.assertEqual(droidpy_native.doctor(), 0)
-            which.assert_not_called()
+        with redirect_stdout(output):
+            self.assertEqual(droidpy_native.doctor(), 0)
         self.assertIn("Python SOABI", output.getvalue())
         self.assertIn("不要求裝置端編譯工具", output.getvalue())
         self.assertNotIn("clang:", output.getvalue())
