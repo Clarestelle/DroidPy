@@ -140,7 +140,7 @@ class OfficialPythonRuntimeSessionTest {
             val port = extractPort(source)
             Socket("127.0.0.1", port).use { socket ->
                 val output = DataOutputStream(socket.getOutputStream())
-                writeOutput(output, "probe result\\n")
+                writeOutput(output, "probe result\n")
                 output.writeByte('E'.code)
                 output.writeInt(0)
                 output.flush()
@@ -151,7 +151,7 @@ class OfficialPythonRuntimeSessionTest {
         try {
             val exitCode = session.executeSource("print('probe result')", root, output::append)
             assertEquals(0, exitCode)
-            assertEquals("probe result\\n", output.toString())
+            assertEquals("probe result\n", output.toString())
             assertTrue(captured.contains("droidpy-source-"))
         } finally {
             session.close()
