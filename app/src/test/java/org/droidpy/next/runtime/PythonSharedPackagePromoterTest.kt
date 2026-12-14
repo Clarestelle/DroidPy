@@ -23,8 +23,8 @@ class PythonSharedPackagePromoterTest {
             val unrelated = File(staging, "pip-selfcheck.json").apply { writeText("{}") }
             val plan = sharedPlan(
                 listOf(
-                    PythonStagedDistributionPlanner.PlannedFile(module, "httpx/__init__.py"),
-                    PythonStagedDistributionPlanner.PlannedFile(metadata, "httpx-0.28.1.dist-info/METADATA")
+                    plannedFile(module, "httpx/__init__.py"),
+                    plannedFile(metadata, "httpx-0.28.1.dist-info/METADATA")
                 )
             )
             val sharedRoot = File(staging, "shared-packages")
@@ -50,7 +50,7 @@ class PythonSharedPackagePromoterTest {
                 writeText("VERSION = '3.10'\n")
             }
             val plan = sharedPlan(
-                listOf(PythonStagedDistributionPlanner.PlannedFile(module, "idna/__init__.py")),
+                listOf(plannedFile(module, "idna/__init__.py")),
                 name = "idna",
                 version = "3.10"
             )
@@ -69,7 +69,38 @@ class PythonSharedPackagePromoterTest {
         withStaging { staging ->
             val module = File(staging, "module.py").apply { writeText("safe = True\n") }
             val plan = sharedPlan(
-                listOf(PythonStagedDistributionPlanner.PlannedFile(module, "../escape.py"))
+                listOf(plannedFile(module, "../escape.py"))
+            )
+
+            assertThrows(IllegalArgumentException::class.java) {
+                PythonSharedPackagePromoter.promote(
+                    staging, plan, File(staging, "shared-packages"), compatibilityKey()
+                )
+            }
+        }
+    }
+
+    @Test
+    fun rejectsFilesWhoseContentsDoNotMatchTheRecordHash() {
+        withStaging { staging ->
+            val module = File(staging, "sample.py").apply { writeText("original = True\\n") }
+            val plan = sharedPlan(listOf(plannedFile(module, "sample.py")))
+            module.writeText("tampered = True\\n")
+
+            assertThrows(IllegalArgumentException::class.java) {
+                PythonSharedPackagePromoter.promote(
+                    staging, plan, File(staging, "shared-packages"), compatibilityKey()
+                )
+            }
+        }
+    }
+
+    @Test
+    fun rejectsFilesMissingRecordIntegrityMetadata() {
+        withStaging { staging ->
+            val module = File(staging, "sample.py").apply { writeText("safe = True\\n") }
+            val plan = sharedPlan(
+                listOf(PythonStagedDistributionPlanner.PlannedFile(module, "sample.py", null, null))
             )
 
             assertThrows(IllegalArgumentException::class.java) {
@@ -85,7 +116,7 @@ class PythonSharedPackagePromoterTest {
         withStaging { staging ->
             val module = File(staging, "native.so").apply { writeBytes(byteArrayOf(1, 2, 3)) }
             val plan = sharedPlan(
-                listOf(PythonStagedDistributionPlanner.PlannedFile(module, "native.so")),
+                listOf(plannedFile(module, "native.so")),
                 placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY
             )
 
@@ -96,6 +127,15 @@ class PythonSharedPackagePromoterTest {
             }
         }
     }
+
+    private fun plannedFile(file: File, relativePath: String) =
+        PythonStagedDistributionPlanner.PlannedFile(
+            source = file,
+            relativePath = relativePath,
+            expectedHash = "sha256=" + java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())),
+            expectedSize = file.length()
+        )
 
     private fun sharedPlan(
         files: List<PythonStagedDistributionPlanner.PlannedFile>,

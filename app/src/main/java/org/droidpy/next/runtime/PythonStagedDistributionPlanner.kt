@@ -25,7 +25,9 @@ internal object PythonStagedDistributionPlanner {
 
     data class PlannedFile(
         val source: File,
-        val relativePath: String
+        val relativePath: String,
+        val expectedHash: String?,
+        val expectedSize: Long?
     )
 
     data class DistributionPlan(
@@ -184,7 +186,7 @@ internal object PythonStagedDistributionPlanner {
             require(Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 "Distribution manifest entry is not a regular file"
             }
-            PlannedFile(source, relative)
+            PlannedFile(source, relative, entry.hash, entry.size)
         }.sortedBy { it.relativePath }
     }
 

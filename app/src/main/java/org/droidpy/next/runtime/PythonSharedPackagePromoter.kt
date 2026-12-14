@@ -7,6 +7,8 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
 import java.nio.file.Paths
+import java.security.MessageDigest
+import java.util.Base64
 
 /**
  * Copies one verified pure-Python distribution into an isolated shared import root.
@@ -53,6 +55,7 @@ internal object PythonSharedPackagePromoter {
                 val relative = normalizeRelativePath(planned.relativePath)
                 require(claimed.add(relative)) { "Shared distribution contains duplicate file paths" }
                 val source = resolveStagedFile(stagingRoot, planned.source)
+                verifyRecordIntegrity(source, relative, planned.expectedHash, planned.expectedSize)
                 val target = resolveDestinationFile(temporary, relative)
                 val parentSegments = mutableListOf<String>()
                 temporary.toPath().relativize(target.parentFile.toPath()).forEach { segment ->
@@ -63,6 +66,7 @@ internal object PythonSharedPackagePromoter {
                 require(Files.size(source.toPath()) == Files.size(target.toPath())) {
                     "Shared package file copy verification failed"
                 }
+                verifyRecordIntegrity(target, relative, planned.expectedHash, planned.expectedSize)
             }
             try {
                 Files.move(temporary.toPath(), destination.toPath(), ATOMIC_MOVE)
@@ -73,6 +77,36 @@ internal object PythonSharedPackagePromoter {
         } catch (error: Exception) {
             temporary.deleteRecursively()
             throw error
+        }
+    }
+
+
+    private fun verifyRecordIntegrity(file: File, relativePath: String, hash: String?, size: Long?) {
+        val isRecordFile = relativePath.matches(Regex(".+\\\\.dist-info/RECORD"))
+        if (isRecordFile) {
+            require(hash == null && size == null) {
+                "Distribution RECORD must not contain a self hash or size"
+            }
+            return
+        }
+        require(!hash.isNullOrBlank() && size != null && size >= 0L) {
+            "Shared package file is missing its RECORD hash or size"
+        }
+        require(Files.size(file.toPath()) == size) {
+            "Shared package file size does not match its RECORD entry"
+        }
+        val separator = hash.indexOf('=')
+        require(separator > 0 && hash.substring(0, separator).equals("sha256", ignoreCase = true)) {
+            "Shared package RECORD must use SHA-256 hashes"
+        }
+        val encoded = hash.substring(separator + 1)
+        val expected = runCatching { Base64.getUrlDecoder().decode(encoded) }.getOrElse {
+            throw IllegalArgumentException("Shared package RECORD contains an invalid SHA-256 hash", it)
+        }
+        require(expected.size == 32) { "Shared package RECORD contains an invalid SHA-256 digest length" }
+        val actual = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+        require(MessageDigest.isEqual(expected, actual)) {
+            "Shared package file hash does not match its RECORD entry"
         }
     }
 
