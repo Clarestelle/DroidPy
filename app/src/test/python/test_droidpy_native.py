@@ -194,6 +194,53 @@ class ManagedPipInstallTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         prepare.assert_called_once_with()
 
+
+    def test_absolute_android_compiler_path_missing_triggers_managed_toolchain(self):
+        calls = []
+        responses = [
+            (1, "FileNotFoundError: [Errno 2] No such file or directory: '/data/user/0/org.droidpy/files/usr/bin/aarch64-linux-android-clang'\\n"),
+            (0, "Successfully built sample-package\\n"),
+        ]
+
+        def run_command(command):
+            calls.append(command)
+            return responses.pop(0)
+
+        prepare = mock.Mock(return_value=0)
+        with redirect_stdout(io.StringIO()):
+            status = droidpy_native.pip_install_with_managed_toolchain(
+                ["sample-package"],
+                run_command=run_command,
+                prepare_toolchain=prepare,
+            )
+
+        self.assertEqual(status, 0)
+        self.assertEqual(len(calls), 2)
+        prepare.assert_called_once_with()
+
+    def test_absolute_compiler_command_path_missing_triggers_managed_toolchain(self):
+        calls = []
+        responses = [
+            (1, "error: command '/data/user/0/org.droidpy/files/usr/bin/clang' failed: No such file or directory\\n"),
+            (0, "Successfully built sample-package\\n"),
+        ]
+
+        def run_command(command):
+            calls.append(command)
+            return responses.pop(0)
+
+        prepare = mock.Mock(return_value=0)
+        with redirect_stdout(io.StringIO()):
+            status = droidpy_native.pip_install_with_managed_toolchain(
+                ["sample-package"],
+                run_command=run_command,
+                prepare_toolchain=prepare,
+            )
+
+        self.assertEqual(status, 0)
+        self.assertEqual(len(calls), 2)
+        prepare.assert_called_once_with()
+
     def test_missing_rust_compiler_also_triggers_managed_toolchain(self):
         calls = []
         responses = [(1, "error: can't find Rust compiler\n"), (0, "installed\n")]

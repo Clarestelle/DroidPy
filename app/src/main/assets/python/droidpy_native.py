@@ -333,14 +333,15 @@ _NATIVE_TOOL_NAME = (
     r"(?:[A-Za-z0-9_.+-]*)(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|"
     r"rustc|cargo|cmake|ninja|make|pkg-config)(?:-[A-Za-z0-9_.+-]+)?"
 )
+_NATIVE_TOOL_PATH = r"(?:[^\s'\"\x60]*[/\\\\])?" + _NATIVE_TOOL_NAME
 _MISSING_NATIVE_TOOL = re.compile(
-    r"(?:command\s+['\"]?" + _NATIVE_TOOL_NAME + r"['\"]?\s+failed:.*(?:not found|no such file)|"
-    r"(?<![A-Za-z0-9_.+-])" + _NATIVE_TOOL_NAME + r":?\s+(?:command\s+)?not found|"
+    r"(?:command\s+['\"]?" + _NATIVE_TOOL_PATH + r"['\"]?\s+failed:.*(?:not found|no such file)|"
+    r"(?<![A-Za-z0-9_.+-])" + _NATIVE_TOOL_PATH + r":?\s+(?:command\s+)?not found|"
     r"can't find (?:a )?(?:C|C\+\+|Rust) compiler|"
-    r"no such file or directory:\s*['\"]?" + _NATIVE_TOOL_NAME + r"|"
-    r"(?:linker|executable|program)\s+['\"]?" + _NATIVE_TOOL_NAME + r"['\"]?\s+(?:not found|does not exist)|"
+    r"no such file or directory:\s*['\"]?" + _NATIVE_TOOL_PATH + r"|"
+    r"(?:linker|executable|program)\s+['\"]?" + _NATIVE_TOOL_PATH + r"['\"]?\s+(?:not found|does not exist)|"
     r"CMAKE_(?:C|CXX)_COMPILER.{0,160}(?:not found|not set|could not be found|does not exist|not a full path)|"
-    r"unable to find a build program corresponding to ['\"]?" + _NATIVE_TOOL_NAME + ")",
+    r"unable to find a build program corresponding to ['\"]?" + _NATIVE_TOOL_PATH + ")",
     re.IGNORECASE | re.DOTALL,
 )
 
