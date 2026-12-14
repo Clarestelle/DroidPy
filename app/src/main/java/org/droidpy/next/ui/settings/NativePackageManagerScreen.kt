@@ -262,7 +262,7 @@ fun NativePackageManagerScreen(
         showOperationDialog = true
         output = label + "\n" + (if (zh) "正在連線並等待套件輸出…\n" else "Connecting and waiting for package output…\n")
         try {
-            if (path == "/install-stream" || path == "/shell-stream") {
+            if (path == "/install-stream" || path == "/shell-stream" || path == "/environment-check") {
                 val result = packageStream(endpoint, token, path, body, timeoutMs) { streamed ->
                     output = label + "\n" + streamed
                 }
@@ -483,8 +483,8 @@ fun NativePackageManagerScreen(
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     scope.launch {
-                                        runOperation("/shell-stream",
-                                            JSONObject().put("command", "python \"\$HOME/.droidpy_lib/droidpy_native.py\" doctor"),
+                                        runOperation("/environment-check",
+                                            JSONObject(),
                                             if (zh) "檢查原生環境" else "Check native environment")
                                     }
                                 }

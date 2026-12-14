@@ -2646,6 +2646,7 @@ def clipboard_set(text):
                 "/initialize-python",
                 "/install-stream",
                 "/shell-stream",
+                "/environment-check",
                 "/files",
                 "/probe-url",
                 "/droid-action",
@@ -3769,10 +3770,31 @@ def clipboard_set(text):
                     }
                 }
 
-                method == "POST" && (path == "/run-stream" || path == "/initialize-python" || path == "/install-stream" || path == "/shell-stream") -> {
+                method == "POST" && (path == "/run-stream" || path == "/initialize-python" || path == "/install-stream" || path == "/shell-stream" || path == "/environment-check") -> {
                     var runFiles: JSONArray? = null
                     when (path) {
                         "/initialize-python" -> appendNativeLog("Python", "Python runtime initialization requested")
+                        "/environment-check" -> {
+                            val toolsDirectory = File(usrDir, ".droidpy_lib").canonicalFile
+                            val doctorScript = File(toolsDirectory, "droidpy_native.py").canonicalFile
+                            require(doctorScript.toPath().startsWith(toolsDirectory.toPath())) {
+                                "DroidPy native diagnostics path is outside its tools directory"
+                            }
+                            val entry = ".droidpy-environment-doctor.py"
+                            val runnerSource = buildString {
+                                append("import os\nimport runpy\nimport sys\n")
+                                append("doctor_script = ").append(JSONObject.quote(doctorScript.absolutePath)).append("\n")
+                                append("if not os.path.isfile(doctor_script):\n")
+                                append("    print('DroidPy native diagnostics script is missing: ' + doctor_script, file=sys.stderr)\n")
+                                append("    raise SystemExit(2)\n")
+                                append("sys.argv = [doctor_script, 'doctor']\n")
+                                append("runpy.run_path(doctor_script, run_name='__main__')\n")
+                            }
+                            runFiles = JSONArray().put(
+                                JSONObject().put("name", entry).put("content", runnerSource)
+                            )
+                            appendNativeLog("Package", "Environment diagnostics requested for the selected Python provider")
+                        }
                         "/install-stream" -> {
                             val mode = bodyJson.optString("mode", "pip")
                             val target = bodyJson.optString("target", "").trim()
@@ -3876,12 +3898,22 @@ def clipboard_set(text):
                             }
                         }
                     } else null
-                    if (path == "/run-stream") {
-                        val entry = File(bodyJson.optString("entry", "main.py")).name.ifBlank { "main.py" }
+                    if (path == "/run-stream" || path == "/environment-check") {
+                        val entry = if (path == "/environment-check") {
+                            ".droidpy-environment-doctor.py"
+                        } else {
+                            File(bodyJson.optString("entry", "main.py")).name.ifBlank { "main.py" }
+                        }
                         val columns = bodyJson.optInt("columns", 80).coerceIn(20, 300)
                         val rows = bodyJson.optInt("rows", 24).coerceIn(5, 200)
                         appendNativeLog("Exec", "Python PTY size columns=$columns rows=$rows")
-                        streamPythonPtyCommand(out, entry, runFiles ?: JSONArray(), columns, rows)
+                        try {
+                            streamPythonPtyCommand(out, entry, runFiles ?: JSONArray(), columns, rows)
+                        } finally {
+                            if (path == "/environment-check") {
+                                try { File(workspaceDir, entry).delete() } catch (_: Exception) {}
+                            }
+                        }
                     } else {
                         streamShellCommand(out, shellCmd, stageWorkspaceFiles)
                     }
