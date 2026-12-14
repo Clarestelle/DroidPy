@@ -46,7 +46,9 @@ internal object PythonStagedDistributionPlanner {
     fun plan(
         stagingDirectory: File,
         distributions: List<StagedDistribution>,
-        existingSharedPaths: Set<String> = emptySet()
+        existingSharedPaths: Set<String> = emptySet(),
+        runtimePythonVersions: Set<String> = emptySet(),
+        satisfiesRequiresPython: ((specifier: String, pythonVersion: String) -> Boolean)? = null
     ): List<DistributionPlan> {
         require(!Files.isSymbolicLink(stagingDirectory.toPath())) {
             "Package staging directory cannot be a symbolic link"
@@ -68,6 +70,11 @@ internal object PythonStagedDistributionPlanner {
                 inspection.placement != PythonWheelCompatibilityInspector.Placement.SHARED_PURE_PYTHON_CANDIDATE ->
                     inspection.reason ?: "Wheel is restricted to its runtime overlay"
                 files == null -> "Installed distribution RECORD could not be safely resolved"
+                inspection.requiresPython != null && !isCompatibleWithAllRuntimes(
+                    inspection.requiresPython,
+                    runtimePythonVersions,
+                    satisfiesRequiresPython
+                ) -> "Requires-Python is not satisfied by every runtime owner or cannot be evaluated"
                 files.any { isRuntimeSpecificPath(it.relativePath) } ->
                     "Installed distribution contains runtime-specific or startup-path files"
                 else -> null
@@ -107,6 +114,24 @@ internal object PythonStagedDistributionPlanner {
                 reason = item.reason,
                 files = item.files
             )
+        }
+    }
+
+    /**
+     * The caller must provide all current owners plus the runtime requesting installation.
+     * The evaluator must implement PEP 440 specifier semantics (for example via pip's
+     * vendored packaging); missing context, invalid versions, or evaluator errors fail closed.
+     */
+    private fun isCompatibleWithAllRuntimes(
+        specifier: String,
+        runtimePythonVersions: Set<String>,
+        evaluator: ((specifier: String, pythonVersion: String) -> Boolean)?
+    ): Boolean {
+        if (runtimePythonVersions.isEmpty() || evaluator == null) return false
+        return runtimePythonVersions.all { version ->
+            version.isNotBlank() && runCatching {
+                evaluator(specifier, version)
+            }.getOrDefault(false)
         }
     }
 

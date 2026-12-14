@@ -19,6 +19,68 @@ class PythonStagedDistributionPlannerTest {
     }
 
     @Test
+    fun requiresPythonMustBeSatisfiedByEveryRuntimeOwner() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/__init__.py")
+        val result = PythonStagedDistributionPlanner.plan(
+            root,
+            listOf(staged(manifest, requiresPython = ">=3.10,<3.14")),
+            runtimePythonVersions = setOf("3.11.8", "3.12.4", "3.13.1"),
+            satisfiesRequiresPython = { specifier, version ->
+                specifier == ">=3.10,<3.14" && version != "3.13.1"
+            }
+        ).single()
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
+        assertTrue(result.reason.orEmpty().contains("every runtime owner"))
+    }
+
+    @Test
+    fun compatibleRequiresPythonConstraintCanRemainSharedCandidate() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/__init__.py")
+        val checkedVersions = mutableSetOf<String>()
+        val result = PythonStagedDistributionPlanner.plan(
+            root,
+            listOf(staged(manifest, requiresPython = ">=3.10,<3.14")),
+            runtimePythonVersions = setOf("3.11.8", "3.12.4"),
+            satisfiesRequiresPython = { specifier, version ->
+                checkedVersions += version
+                specifier == ">=3.10,<3.14"
+            }
+        ).single()
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON, result.placement)
+        assertEquals(setOf("3.11.8", "3.12.4"), checkedVersions)
+    }
+
+    @Test
+    fun missingOwnerVersionContextKeepsRequiresPythonDistributionInOverlay() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/__init__.py")
+        val result = PythonStagedDistributionPlanner.plan(
+            root,
+            listOf(staged(manifest, requiresPython = ">=3.10")),
+            runtimePythonVersions = emptySet(),
+            satisfiesRequiresPython = { _, _ -> true }
+        ).single()
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
+        assertTrue(result.reason.orEmpty().contains("cannot be evaluated"))
+    }
+
+    @Test
+    fun evaluatorFailureKeepsRequiresPythonDistributionInOverlay() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/__init__.py")
+        val result = PythonStagedDistributionPlanner.plan(
+            root,
+            listOf(staged(manifest, requiresPython = ">=3.10")),
+            runtimePythonVersions = setOf("3.12.4"),
+            satisfiesRequiresPython = { _, _ -> error("invalid specifier") }
+        ).single()
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
+        assertTrue(result.reason.orEmpty().contains("cannot be evaluated"))
+    }
+
+    @Test
     fun preservesWheelInspectorOverlayDecision() = withStaging { root ->
         val manifest = createManifest(root, "sample_pkg/native.so")
         val result = plannerResult(
@@ -97,9 +159,10 @@ class PythonStagedDistributionPlannerTest {
         name: String = "sample",
         version: String = "1.0",
         placement: PythonWheelCompatibilityInspector.Placement = PythonWheelCompatibilityInspector.Placement.SHARED_PURE_PYTHON_CANDIDATE,
-        reason: String? = null
+        reason: String? = null,
+        requiresPython: String? = null
     ) = PythonStagedDistributionPlanner.StagedDistribution(
-        PythonWheelCompatibilityInspector.Inspection(name, version, null, placement, reason),
+        PythonWheelCompatibilityInspector.Inspection(name, version, requiresPython, placement, reason),
         manifest
     )
 
