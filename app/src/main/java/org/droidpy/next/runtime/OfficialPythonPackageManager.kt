@@ -11,8 +11,18 @@ import org.json.JSONArray
  */
 internal class OfficialPythonPackageManager(
     private val session: OfficialPythonRuntimeSession,
-    private val workingDirectory: File
+    private val workingDirectory: File,
+    private val targetDirectory: File? = null
 ) {
+    private val packageTarget = targetDirectory?.canonicalFile
+
+    init {
+        packageTarget?.let {
+            require(it.isDirectory || it.mkdirs()) {
+                "Official Python runtime package directory is unavailable"
+            }
+        }
+    }
     data class InstalledPackage(val name: String, val version: String)
     data class OutdatedPackage(val name: String, val currentVersion: String, val latestVersion: String)
 
@@ -21,7 +31,10 @@ internal class OfficialPythonPackageManager(
         upgrade: Boolean = false,
         trustedHost: Boolean = false,
         onOutput: (String) -> Unit
-    ): Int = execute(buildInstallArguments(listOf(packageName), upgrade, trustedHost), onOutput)
+    ): Int = execute(
+        buildInstallArguments(listOf(packageName), upgrade, trustedHost, packageTarget),
+        onOutput
+    )
 
     fun uninstall(packageName: String, onOutput: (String) -> Unit): Int =
         execute(buildUninstallArguments(packageName), onOutput)
@@ -30,10 +43,14 @@ internal class OfficialPythonPackageManager(
         packageNames: List<String>,
         trustedHost: Boolean = false,
         onOutput: (String) -> Unit
-    ): Int = execute(buildUpgradeAllArguments(packageNames, trustedHost), onOutput)
+    ): Int = execute(buildUpgradeAllArguments(packageNames, trustedHost, packageTarget), onOutput)
 
     fun listInstalled(): List<InstalledPackage> {
-        val result = executeCaptured(listOf("list", "--format=json"))
+        val result = executeCaptured(buildList {
+            add("list")
+            add("--format=json")
+            packageTarget?.let { addAll(listOf("--path", it.absolutePath)) }
+        })
         check(result.exitCode == 0) { "pip inventory failed (exit=${result.exitCode}): ${result.output.take(1200)}" }
         return parseInstalledPackages(result.output)
     }
@@ -43,6 +60,7 @@ internal class OfficialPythonPackageManager(
             add("list")
             add("--outdated")
             add("--format=json")
+            packageTarget?.let { addAll(listOf("--path", it.absolutePath)) }
             if (trustedHost) addTrustedHosts(this)
         }
         val result = executeCaptured(arguments)
@@ -56,6 +74,7 @@ internal class OfficialPythonPackageManager(
             module = "pip",
             arguments = arguments,
             workingDirectory = workingDirectory,
+            moduleSearchPaths = listOfNotNull(packageTarget),
             onOutput = onOutput
         )
     }
@@ -76,7 +95,8 @@ internal class OfficialPythonPackageManager(
         internal fun buildInstallArguments(
             packageNames: List<String>,
             upgrade: Boolean,
-            trustedHost: Boolean
+            trustedHost: Boolean,
+            targetDirectory: File? = null
         ): List<String> {
             require(packageNames.isNotEmpty()) { "At least one package is required" }
             packageNames.forEach(::requireValidPackageName)
@@ -87,6 +107,9 @@ internal class OfficialPythonPackageManager(
                 add(PYPI_INDEX_URL)
                 if (upgrade) add("--upgrade")
                 if (trustedHost) addTrustedHosts(this)
+                targetDirectory?.canonicalFile?.let {
+                    addAll(listOf("--target", it.absolutePath))
+                }
                 addAll(packageNames)
             }
         }
@@ -101,14 +124,20 @@ internal class OfficialPythonPackageManager(
 
         internal fun buildUpgradeAllArguments(
             packageNames: List<String>,
-            trustedHost: Boolean
+            trustedHost: Boolean,
+            targetDirectory: File? = null
         ): List<String> {
             val targets = packageNames
                 .onEach(::requireValidPackageName)
                 .filterNot { normalizePackageName(it) in PROTECTED_PACKAGES }
                 .distinctBy(::normalizePackageName)
                 .ifEmpty { listOf("pip") }
-            return buildInstallArguments(targets, upgrade = true, trustedHost = trustedHost)
+            return buildInstallArguments(
+                targets,
+                upgrade = true,
+                trustedHost = trustedHost,
+                targetDirectory = targetDirectory
+            )
         }
 
         internal fun parseInstalledPackages(output: String): List<InstalledPackage> {
