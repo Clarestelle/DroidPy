@@ -165,13 +165,10 @@ internal class OfficialPythonRuntimeSession(
             try { server?.close() } catch (_: Exception) {}
             pendingInterrupt.set(false)
             pendingInputClose.set(false)
-            executionLock.unlock()
         }
-        } catch (error: Exception) {
-            // The lock is acquired before entering the execution body; ensure any
-            // validation or setup failure after acquisition cannot strand the queue.
-            if (executionLock.isHeldByCurrentThread) executionLock.unlock()
-            throw error
+        } finally {
+            // Release the queue lock for every exit path, including validation failures and Errors.
+            executionLock.unlock()
         }
     }
 
