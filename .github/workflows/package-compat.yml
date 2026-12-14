@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+# Share the branch-level lock with Android Build so the two CI workflows
+# triggered by the same push never execute at the same time.
+concurrency:
+  group: droidpy-main-ci-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
 
   termux-recipe-check:

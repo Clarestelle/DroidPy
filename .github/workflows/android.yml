@@ -19,8 +19,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: droidpy-android-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: droidpy-main-ci-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
