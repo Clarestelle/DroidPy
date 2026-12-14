@@ -2988,12 +2988,7 @@ def clipboard_set(text):
                             val session = officialPythonSessionFor(runtime)
                             val layout = PythonPackageStoreLayout(appContext.filesDir)
                             val directories = layout.directoriesFor(
-                                PythonPackageStoreLayout.RuntimeIdentity(
-                                    provider = PythonPackageStoreLayout.Provider.OFFICIAL_JNI,
-                                    pythonVersion = "3.${runtime.version.minor}",
-                                    abiTag = runtime.abi,
-                                    platformTag = "android_${runtime.abi}_api${runtime.androidApi}"
-                                )
+                                officialPythonPackageIdentityFor(runtime)
                             )
                             OfficialPythonPackageManager(
                                 session,
@@ -4599,6 +4594,15 @@ def clipboard_set(text):
     }
 
 
+    private fun officialPythonPackageIdentityFor(
+        runtime: PythonRuntimeSlotRegistry.InstalledRuntime
+    ): PythonPackageStoreLayout.RuntimeIdentity = PythonPackageStoreLayout.RuntimeIdentity(
+        provider = PythonPackageStoreLayout.Provider.OFFICIAL_JNI,
+        pythonVersion = "3.${runtime.version.minor}",
+        abiTag = runtime.abi,
+        platformTag = "android_${runtime.abi}_api${runtime.androidApi}"
+    )
+
     private fun officialPythonSessionFor(
         runtime: PythonRuntimeSlotRegistry.InstalledRuntime
     ): OfficialPythonRuntimeSession {
@@ -4717,12 +4721,7 @@ def clipboard_set(text):
 
             val layout = PythonPackageStoreLayout(appContext.filesDir)
             val directories = layout.directoriesFor(
-                PythonPackageStoreLayout.RuntimeIdentity(
-                    provider = PythonPackageStoreLayout.Provider.OFFICIAL_JNI,
-                    pythonVersion = "3.${runtime.version.minor}",
-                    abiTag = runtime.abi,
-                    platformTag = "android_${runtime.abi}_api${runtime.androidApi}"
-                )
+                officialPythonPackageIdentityFor(runtime)
             )
             val manager = OfficialPythonPackageManager(session, workspaceDir, directories.runtimeSitePackages)
             val trustedHost = request.optBoolean("trustedHost", false)
@@ -4887,6 +4886,8 @@ def clipboard_set(text):
                     exitCode = session.execute(
                         script = File(workspaceDir, entry),
                         workingDirectory = workspaceDir,
+                        scriptSearchPaths = PythonPackageStoreLayout(appContext.filesDir)
+                            .importPathsFor(officialPythonPackageIdentityFor(selectedOfficialRuntime)),
                         bridgeUrl = "http://127.0.0.1:$port",
                         bridgeToken = crawlerToken,
                         isCancelled = { activeProcessStopRequested },

@@ -49,6 +49,66 @@ class PythonPackageStoreLayoutTest {
     }
 
     @Test
+    fun runtimeImportPathsIncludeOverlayAndOnlyOwnedSharedPackages() {
+        val root = Files.createTempDirectory("droidpy-package-store").toFile()
+        try {
+            val layout = PythonPackageStoreLayout(root)
+            val selectedIdentity = identity()
+            val selectedDirectories = layout.directoriesFor(selectedIdentity)
+            val selectedEnvironment = layout.environmentIdFor(selectedIdentity)
+            val otherEnvironment = layout.environmentIdFor(
+                identity(pythonVersion = "3.15", abiTag = "cpython-315")
+            )
+            val registry = SharedPythonPackageRegistry(selectedDirectories.sharedPurePython)
+            val selectedPackage = File(
+                selectedDirectories.sharedPurePython,
+                "shared/1.0/pure-python"
+            ).apply { mkdirs() }
+            val otherPackage = File(
+                selectedDirectories.sharedPurePython,
+                "other/1.0/pure-python"
+            ).apply { mkdirs() }
+            val key = "a".repeat(64)
+
+            registry.register("shared", "1.0", selectedPackage, selectedEnvironment, key)
+            registry.register("other", "1.0", otherPackage, otherEnvironment, key)
+
+            val paths = layout.importPathsFor(selectedIdentity)
+
+            assertEquals(
+                listOf(selectedDirectories.runtimeSitePackages, selectedPackage.canonicalFile),
+                paths
+            )
+            assertTrue(otherPackage.canonicalFile !in paths)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun environmentIdsSeparateProviderVersionAbiAndPlatform() {
+        val root = Files.createTempDirectory("droidpy-package-store").toFile()
+        try {
+            val layout = PythonPackageStoreLayout(root)
+            val baseline = layout.environmentIdFor(identity())
+
+            assertEquals(
+                "official-jni:3.14:cpython-314:android_29_arm64",
+                baseline
+            )
+            assertNotEquals(baseline, layout.environmentIdFor(identity(pythonVersion = "3.15")))
+            assertNotEquals(baseline, layout.environmentIdFor(identity(abiTag = "cpython-315")))
+            assertNotEquals(baseline, layout.environmentIdFor(identity(platformTag = "android_35_arm64")))
+            assertNotEquals(
+                baseline,
+                layout.environmentIdFor(identity(provider = PythonPackageStoreLayout.Provider.TERMUX))
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsPathTraversalInRuntimeIdentity() {
         val root = Files.createTempDirectory("droidpy-package-store").toFile()
         try {
