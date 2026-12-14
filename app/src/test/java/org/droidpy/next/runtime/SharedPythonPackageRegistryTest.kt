@@ -158,6 +158,30 @@ class SharedPythonPackageRegistryTest {
         }
     }
 
+    @Test
+    fun runtimeImportPathsContainOnlyPackagesOwnedBySelectedEnvironment() {
+        withStore { sharedRoot ->
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val common = File(sharedRoot, "common/1.0/pure-python").apply { mkdirs() }
+            val officialOnly = File(sharedRoot, "official-only/1.0/pure-python").apply { mkdirs() }
+            val termuxOnly = File(sharedRoot, "termux-only/1.0/pure-python").apply { mkdirs() }
+            val key = compatibilityKey()
+
+            registry.register("common", "1.0", common, "official-jni:3.14", key)
+            registry.register("common", "1.0", common, "termux:3.14", key)
+            registry.register("official-only", "1.0", officialOnly, "official-jni:3.14", key)
+            registry.register("termux-only", "1.0", termuxOnly, "termux:3.14", key)
+
+            val officialPaths = registry.runtimeImportPathsFor("official-jni:3.14")
+            val termuxPaths = registry.runtimeImportPathsFor("termux:3.14")
+
+            assertEquals(setOf(common.canonicalFile, officialOnly.canonicalFile), officialPaths.toSet())
+            assertEquals(setOf(common.canonicalFile, termuxOnly.canonicalFile), termuxPaths.toSet())
+            assertFalse(termuxOnly.canonicalFile in officialPaths)
+            assertFalse(officialOnly.canonicalFile in termuxPaths)
+        }
+    }
+
     private fun compatibilityKey(char: Char = 'a'): String = char.toString().repeat(64)
 
     private fun withStore(block: (File) -> Unit) {

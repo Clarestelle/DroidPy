@@ -83,6 +83,12 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
             .sortedWith(compareBy<SharedPackage> { it.name }.thenBy { it.version })
     }
 
+    /** Returns only verified shared package directories owned by the selected environment. */
+    fun runtimeImportPathsFor(environmentId: String): List<File> =
+        packagesFor(environmentId)
+            .map { it.directory }
+            .distinctBy { it.canonicalPath }
+
     /**
      * Adds an environment as an owner of an already-installed, compatibility-verified copy.
      * The same package/version may have multiple copies when compatibility keys differ.
