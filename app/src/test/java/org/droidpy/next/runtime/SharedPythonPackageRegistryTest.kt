@@ -1,0 +1,172 @@
+package org.droidpy.next.runtime
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SharedPythonPackageRegistryTest {
+    @Test
+    fun oneVerifiedCopyCanBeOwnedByMultipleEnvironments() {
+        withStore { sharedRoot ->
+            val packageDirectory = File(sharedRoot, "httpx/0.28.1/pure-python").apply { mkdirs() }
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+
+            val official = registry.register(
+                "HTTPX", "0.28.1", packageDirectory, "official-jni:3.14.11", compatibilityKey()
+            )
+            val termux = registry.register(
+                "httpx", "0.28.1", packageDirectory, "termux:3.14.10", compatibilityKey()
+            )
+
+            assertEquals(official.directory, termux.directory)
+            assertEquals(setOf("official-jni:3.14.11", "termux:3.14.10"), termux.owners)
+            assertEquals(1, registry.packagesFor("official-jni:3.14.11").size)
+            assertEquals(1, registry.packagesFor("termux:3.14.10").size)
+        }
+    }
+
+    @Test
+    fun packageNameNormalizationFindsTheSameSharedIdentity() {
+        withStore { sharedRoot ->
+            val packageDirectory = File(sharedRoot, "beautifulsoup4/4.13.0/pure-python").apply { mkdirs() }
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            registry.register(
+                "Beautiful_Soup4", "4.13.0", packageDirectory, "official-jni:3.14.11", compatibilityKey()
+            )
+
+            val found = registry.find("beautiful-soup4", "4.13.0", compatibilityKey())
+
+            assertNotNull(found)
+            assertEquals("beautiful-soup4", found!!.name)
+        }
+    }
+
+    @Test
+    fun differentVersionsAndCompatibilityKeysRemainSeparate() {
+        withStore { sharedRoot ->
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val keyA = compatibilityKey('a')
+            val keyB = compatibilityKey('b')
+            val first = File(sharedRoot, "demo/1.0/key-a").apply { mkdirs() }
+            val second = File(sharedRoot, "demo/1.0/key-b").apply { mkdirs() }
+            val third = File(sharedRoot, "demo/2.0/key-a").apply { mkdirs() }
+
+            registry.register("demo", "1.0", first, "official:3.14", keyA)
+            registry.register("demo", "1.0", second, "termux:3.14", keyB)
+            registry.register("demo", "2.0", third, "chaquopy:3.14", keyA)
+
+            assertEquals(first.canonicalFile, registry.find("demo", "1.0", keyA)!!.directory)
+            assertEquals(second.canonicalFile, registry.find("demo", "1.0", keyB)!!.directory)
+            assertEquals(third.canonicalFile, registry.find("demo", "2.0", keyA)!!.directory)
+        }
+    }
+
+    @Test
+    fun releasingOneOwnerCannotDeleteCopyStillUsedByAnotherEnvironment() {
+        withStore { sharedRoot ->
+            val packageDirectory = File(sharedRoot, "shared/1.0/pure-python").apply { mkdirs() }
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val key = compatibilityKey()
+            registry.register("shared", "1.0", packageDirectory, "official:3.14", key)
+            registry.register("shared", "1.0", packageDirectory, "termux:3.14", key)
+
+            val release = registry.release("shared", "1.0", "official:3.14", key)
+
+            assertTrue(release.removedOwner)
+            assertFalse(release.safeToDelete)
+            assertEquals(setOf("termux:3.14"), release.remainingOwners)
+            assertTrue(packageDirectory.isDirectory)
+            assertEquals(1, registry.packagesFor("termux:3.14").size)
+        }
+    }
+
+    @Test
+    fun lastOwnerReleaseRequiresSuccessfulDeletionBeforeForgettingRecord() {
+        withStore { sharedRoot ->
+            val packageDirectory = File(sharedRoot, "last/1.0/pure-python").apply { mkdirs() }
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val key = compatibilityKey()
+            registry.register("last", "1.0", packageDirectory, "official:3.14", key)
+
+            val release = registry.release("last", "1.0", "official:3.14", key)
+
+            assertTrue(release.safeToDelete)
+            assertEquals(packageDirectory.canonicalFile, release.packageDirectory)
+            assertThrows(IllegalArgumentException::class.java) {
+                registry.forgetDeletedPackage("last", "1.0", key)
+            }
+            packageDirectory.deleteRecursively()
+            assertTrue(registry.forgetDeletedPackage("last", "1.0", key))
+            assertNull(registry.find("last", "1.0", key))
+        }
+    }
+
+    @Test
+    fun duplicateOwnerRegistrationIsIdempotent() {
+        withStore { sharedRoot ->
+            val packageDirectory = File(sharedRoot, "repeat/1.0/pure-python").apply { mkdirs() }
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val key = compatibilityKey()
+
+            registry.register("repeat", "1.0", packageDirectory, "official:3.14", key)
+            registry.register("repeat", "1.0", packageDirectory, "official:3.14", key)
+
+            assertEquals(1, registry.packagesFor("official:3.14").size)
+            assertEquals(setOf("official:3.14"), registry.find("repeat", "1.0", key)!!.owners)
+        }
+    }
+
+    @Test
+    fun rejectsDirectoriesOutsideSharedRootAndSymbolicLinks() {
+        withStore { sharedRoot ->
+            val outside = Files.createTempDirectory("droidpy-shared-outside").toFile()
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val externalPackage = File(outside, "external").apply { mkdirs() }
+            val linked = File(sharedRoot, "linked")
+            try {
+                assertThrows(IllegalArgumentException::class.java) {
+                    registry.register("external", "1.0", externalPackage, "official:3.14", compatibilityKey())
+                }
+                Files.createSymbolicLink(linked.toPath(), externalPackage.toPath())
+                assertThrows(IllegalArgumentException::class.java) {
+                    registry.register("linked", "1.0", linked, "official:3.14", compatibilityKey())
+                }
+            } finally {
+                outside.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun rejectsInvalidCompatibilityKeysAndEnvironmentIds() {
+        withStore { sharedRoot ->
+            val packageDirectory = File(sharedRoot, "demo/1.0/pure-python").apply { mkdirs() }
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+
+            assertThrows(IllegalArgumentException::class.java) {
+                registry.register("demo", "1.0", packageDirectory, "official:3.14", "not-a-digest")
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                registry.register("demo", "1.0", packageDirectory, "../outside", compatibilityKey())
+            }
+        }
+    }
+
+    private fun compatibilityKey(char: Char = 'a'): String = char.toString().repeat(64)
+
+    private fun withStore(block: (File) -> Unit) {
+        val root = Files.createTempDirectory("droidpy-shared-store").toFile()
+        try {
+            val shared = File(root, "site-packages").apply { mkdirs() }
+            block(shared)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+}
