@@ -2981,15 +2981,38 @@ def clipboard_set(text):
                     }
                     val hasPython = selectedOfficialRuntime != null || legacyPythonVersion != null
 
-                    // Never display or back up Termux's pip inventory as if it belonged to
-                    // the selected embedded CPython. Official-runtime pip routing is gated
-                    // until the JNI package provider is connected.
+                    // Keep the durable legacy backup inventory isolated from official JNI
+                    // packages, while exposing the selected runtime's own overlay inventory.
+                    val officialPipPackages = selectedOfficialRuntime?.let { runtime ->
+                        runCatching {
+                            val session = officialPythonSessionFor(runtime)
+                            val layout = PythonPackageStoreLayout(appContext.filesDir)
+                            val directories = layout.directoriesFor(
+                                PythonPackageStoreLayout.RuntimeIdentity(
+                                    provider = PythonPackageStoreLayout.Provider.OFFICIAL_JNI,
+                                    pythonVersion = "3.${runtime.version.minor}",
+                                    abiTag = runtime.abi,
+                                    platformTag = "android_${runtime.abi}_api${runtime.androidApi}"
+                                )
+                            )
+                            OfficialPythonPackageManager(
+                                session,
+                                workspaceDir,
+                                directories.runtimeSitePackages
+                            ).listInstalled().map { "${it.name}==${it.version}" }
+                        }.onFailure { error ->
+                            appendNativeLog(
+                                "PythonPackage",
+                                "Official pip inventory unavailable type=${error.javaClass.simpleName}: ${error.message}"
+                            )
+                        }.getOrNull()
+                    }
                     val pipInventory = if (selectedOfficialRuntime != null) {
                         PipInventory(emptyList(), false)
                     } else {
                         collectInstalledPipInventory()
                     }
-                    val pipList = pipInventory.names
+                    val pipList = officialPipPackages ?: pipInventory.names
                     val pipArr = JSONArray(pipList)
                     val pkgInventory = collectInstalledPkgInventory()
                     val pkgList = pkgInventory.names
@@ -3008,7 +3031,7 @@ def clipboard_set(text):
                         .put("hasStoragePermission", storageAccessGranted)
                         .put("pythonVersion", pythonVersion?.let { "Python $it" } ?: "Python not initialized")
                         .put("pythonProvider", if (selectedOfficialRuntime != null) "official-jni" else "termux")
-                        .put("pipOperationsAvailable", selectedOfficialRuntime == null)
+                        .put("pipOperationsAvailable", selectedOfficialRuntime == null || officialPipPackages != null)
                         .put("arch", System.getProperty("os.arch") ?: "aarch64")
                         .put("hasClang", File(usrDir, "bin/clang").exists())
                         .put("hasFfmpeg", File(usrDir, "bin/ffmpeg").exists())
