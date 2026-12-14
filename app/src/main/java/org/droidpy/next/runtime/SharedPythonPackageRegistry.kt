@@ -131,6 +131,68 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         next.toPublicPackage()
     }
 
+    data class OwnerReplacementResult(
+        val installedPackage: SharedPackage,
+        val releasedPackages: List<ReleaseResult>
+    )
+
+    /**
+     * Atomically changes one environment's selected version of a distribution.
+     * The new copy must already be installed before calling this method. Old versions are
+     * released in the same registry write, so import-path discovery cannot expose both versions.
+     * The caller may delete released directories only when their ReleaseResult.safeToDelete is true.
+     */
+    fun replaceOwnerPackage(
+        packageName: String,
+        version: String,
+        packageDirectory: File,
+        environmentId: String,
+        compatibilityKey: String
+    ): OwnerReplacementResult = withRegistryLock {
+        val name = normalizePackageName(packageName)
+        validateVersion(version)
+        validateEnvironmentId(environmentId)
+        validateCompatibilityKey(compatibilityKey)
+        val directory = validatePackageDirectory(packageDirectory, mustExist = true)
+        val relative = root.toPath().relativize(directory.toPath()).toString()
+
+        val records = loadRecords().toMutableList()
+        val targetIndex = records.indexOfFirst {
+            it.name == name && it.version == version && it.compatibilityKey == compatibilityKey
+        }
+        val installed = if (targetIndex >= 0) {
+            val existing = records[targetIndex]
+            require(existing.relativeDirectory == relative) {
+                "A shared package identity cannot point to multiple directories"
+            }
+            existing.copy(owners = existing.owners + environmentId).also {
+                records[targetIndex] = it
+            }
+        } else {
+            Record(name, version, relative, compatibilityKey, setOf(environmentId)).also(records::add)
+        }
+
+        val released = mutableListOf<ReleaseResult>()
+        records.indices.forEach { index ->
+            val record = records[index]
+            if (index != records.indexOfFirst {
+                    it.name == name && it.version == version && it.compatibilityKey == compatibilityKey
+                } && record.name == name && environmentId in record.owners
+            ) {
+                val updated = record.copy(owners = record.owners - environmentId)
+                records[index] = updated
+                released += ReleaseResult(
+                    removedOwner = true,
+                    remainingOwners = updated.owners,
+                    packageDirectory = updated.toPublicPackage().directory,
+                    safeToDelete = updated.owners.isEmpty()
+                )
+            }
+        }
+        writeRecords(records)
+        OwnerReplacementResult(installed.toPublicPackage(), released)
+    }
+
     /**
      * Releases one environment's reference. The caller may delete the directory only when
      * safeToDelete is true; the registry deliberately does not perform filesystem deletion.

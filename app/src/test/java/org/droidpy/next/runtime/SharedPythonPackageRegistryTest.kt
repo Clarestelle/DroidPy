@@ -108,6 +108,48 @@ class SharedPythonPackageRegistryTest {
     }
 
     @Test
+    fun replacingOwnerVersionReleasesOldVersionInOneRegistryUpdate() {
+        withStore { sharedRoot ->
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val key = compatibilityKey()
+            val oldDirectory = File(sharedRoot, "httpx/0.27.0/key/site-packages").apply { mkdirs() }
+            val newDirectory = File(sharedRoot, "httpx/0.28.1/key/site-packages").apply { mkdirs() }
+            registry.register("httpx", "0.27.0", oldDirectory, "official-jni:3.14", key)
+            registry.register("httpx", "0.27.0", oldDirectory, "official-jni:3.13", key)
+
+            val result = registry.replaceOwnerPackage(
+                "HTTPX", "0.28.1", newDirectory, "official-jni:3.14", key
+            )
+
+            assertEquals(newDirectory.canonicalFile, result.installedPackage.directory)
+            assertEquals(1, result.releasedPackages.size)
+            assertTrue(result.releasedPackages.single().removedOwner)
+            assertFalse(result.releasedPackages.single().safeToDelete)
+            assertEquals(setOf("official-jni:3.13"), result.releasedPackages.single().remainingOwners)
+            assertEquals(listOf("0.28.1"), registry.packagesFor("official-jni:3.14").map { it.version })
+            assertEquals(listOf("0.27.0"), registry.packagesFor("official-jni:3.13").map { it.version })
+        }
+    }
+
+    @Test
+    fun replacingOwnerWithSameVersionIsIdempotent() {
+        withStore { sharedRoot ->
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val key = compatibilityKey()
+            val directory = File(sharedRoot, "idna/3.10/key/site-packages").apply { mkdirs() }
+            registry.register("idna", "3.10", directory, "official-jni:3.14", key)
+
+            val result = registry.replaceOwnerPackage(
+                "idna", "3.10", directory, "official-jni:3.14", key
+            )
+
+            assertTrue(result.releasedPackages.isEmpty())
+            assertEquals(1, registry.packagesFor("official-jni:3.14").size)
+            assertEquals(setOf("official-jni:3.14"), result.installedPackage.owners)
+        }
+    }
+
+    @Test
     fun duplicateOwnerRegistrationIsIdempotent() {
         withStore { sharedRoot ->
             val packageDirectory = File(sharedRoot, "repeat/1.0/pure-python").apply { mkdirs() }
