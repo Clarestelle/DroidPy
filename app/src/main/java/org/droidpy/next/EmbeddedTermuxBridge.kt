@@ -4586,6 +4586,7 @@ def clipboard_set(text):
 
         var process: Process? = null
         var exitCode = 1
+        var usedOfficialPythonRuntime = false
         fun emitOutput(text: String) {
             if (text.isEmpty()) return
             if (!sendJsonEvent(JSONObject().put("type", "stdout").put("data", text))) {
@@ -4609,6 +4610,7 @@ def clipboard_set(text):
             val launchResolver = PythonRuntimeLaunchResolver(appContext.filesDir, usrDir)
             val selectedOfficialRuntime = launchResolver.resolveOfficialRuntime()
             if (selectedOfficialRuntime != null) {
+                usedOfficialPythonRuntime = true
                 val session = officialPythonSessionFor(selectedOfficialRuntime)
                 activeOfficialPythonSession = session
                 synchronized(activeProcessLock) { activeProcessUsesPty = false }
@@ -4859,7 +4861,12 @@ def clipboard_set(text):
         // Scripts may install or uninstall packages through pip/pkg subprocesses.
         // Reconcile after every script, including one that fails later after a
         // successful install (for example, an import immediately after pip install).
-        if (exitCode != -1) {
+        if (exitCode != -1 && usedOfficialPythonRuntime) {
+            appendNativeLog(
+                "Package",
+                "Post-script Termux package inventory reconciliation skipped; official Python inventory adapter is not connected yet"
+            )
+        } else if (exitCode != -1) {
             val pipInventory = collectInstalledPipInventory()
             val pkgInventory = collectInstalledPkgInventory()
             if (pipInventory.complete && pkgInventory.complete) {
