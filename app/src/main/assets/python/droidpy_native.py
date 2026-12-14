@@ -10,6 +10,7 @@ import argparse
 import importlib.machinery
 import os
 import platform
+import re
 import shutil
 import struct
 import stat
@@ -324,6 +325,97 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
 
 
 
+
+# Retry only when the build log proves a native compiler/build command is missing.
+# Network, resolver, source-code and missing-system-library failures must not
+# trigger a large toolchain installation.
+_MISSING_NATIVE_TOOL = re.compile(
+    r"(?:command\s+['\"]?(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|rustc|cargo|cmake|ninja|make|pkg-config)['\"]?\s+failed:.*(?:not found|no such file)|"
+    r"(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|rustc|cargo|cmake|ninja|make|pkg-config):?\s+(?:command\s+)?not found|"
+    r"can't find (?:a )?(?:C|C\+\+|Rust) compiler|"
+    r"no such file or directory:\s*['\"]?(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|rustc|cargo|cmake|ninja|make|pkg-config))",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _stream_command(command: list[str]) -> tuple[int, str]:
+    """Run a command while forwarding combined output live and retaining it for diagnosis."""
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    captured: list[str] = []
+    try:
+        if process.stdout is not None:
+            for line in process.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                captured.append(line)
+        return process.wait(), "".join(captured)
+    except KeyboardInterrupt:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        raise
+
+
+def pip_install_with_managed_toolchain(
+    pip_arguments: list[str],
+    *,
+    run_command=None,
+    prepare_toolchain=None,
+) -> int:
+    """Install with pip; provision DroidPy-managed compilers only when logs require them."""
+    if not pip_arguments:
+        print("用法：droidpy_native.py pip-install <pip install arguments>", file=sys.stderr)
+        return 2
+
+    command = [sys.executable, "-m", "pip", "install", *pip_arguments]
+    runner = run_command or _stream_command
+    provision = prepare_toolchain or (lambda: prepare("all"))
+
+    try:
+        status, output = runner(command)
+    except OSError as error:
+        print(f"DroidPy pip 啟動失敗：{error}", file=sys.stderr)
+        return 127
+
+    if status == 0 or not _MISSING_NATIVE_TOOL.search(output):
+        return status
+
+    print(
+        "DroidPy：偵測到原生建置工具缺失，正在自動準備受管理的 C/C++／Rust 工具鏈。",
+        flush=True,
+    )
+    try:
+        provision_status = provision()
+    except Exception as error:
+        print(f"DroidPy 原生工具鏈準備失敗：{error}", file=sys.stderr)
+        return 1
+    if provision_status != 0:
+        print(
+            f"DroidPy 原生工具鏈準備失敗，退出碼：{provision_status}；未重試 pip。",
+            file=sys.stderr,
+        )
+        return provision_status
+
+    print("DroidPy：工具鏈已準備，重新執行原本的 pip 安裝命令。", flush=True)
+    try:
+        retry_status, _retry_output = runner(command)
+    except OSError as error:
+        print(f"DroidPy pip 重試啟動失敗：{error}", file=sys.stderr)
+        return 127
+    return retry_status
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="droidpy-native")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -331,6 +423,8 @@ def main(argv: list[str] | None = None) -> int:
     prep = sub.add_parser("prepare", help="自動安裝原生編譯工具")
     prep.add_argument("kind", choices=tuple(TOOLCHAINS))
     prep.add_argument("--dry-run", action="store_true")
+    pip_install = sub.add_parser("pip-install", help="以受管理工具鏈自動重試原生套件安裝")
+    pip_install.add_argument("pip_args", nargs=argparse.REMAINDER)
     record = sub.add_parser("apt-record-files", help="記錄 APT 套件安裝檔案")
     record.add_argument("deb")
     record.add_argument("payload")
@@ -344,6 +438,9 @@ def main(argv: list[str] | None = None) -> int:
         return doctor()
     if args.action == "prepare":
         return prepare(args.kind, args.dry_run)
+    if args.action == "pip-install":
+        pip_args = args.pip_args[1:] if args.pip_args[:1] == ["--"] else args.pip_args
+        return pip_install_with_managed_toolchain(pip_args)
     if args.action == "apt-record-files":
         return record_apt_manifest(args.deb, args.payload)
     if args.action == "apt-remove-files":

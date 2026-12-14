@@ -1510,6 +1510,10 @@ if not any(isinstance(f, _DroidPySitePackagesCacheRefreshFinder) for f in sys.me
             "if [ -d \"$prefix/etc/tls/certs\" ]; then export SSL_CERT_DIR=\"$prefix/etc/tls/certs\"; else export SSL_CERT_DIR=\"${d}HOME/tmp\"; fi",
             "export PYTHONUSERBASE=\"${pyUserDir.absolutePath}\"",
             "export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1 PIP_NO_CACHE_DIR=1",
+            "if [ \"${d}1\" = \"install\" ]; then",
+            "  shift",
+            "  exec \"${d}PY_BIN\" \"${d}DROID_LIB/droidpy_native.py\" pip-install -- \"${d}@\"",
+            "fi",
             "exec \"${d}PY_BIN\" -m pip \"${d}@\""
         ).joinToString("\n") + "\n"
         File(wrapperDir, "pip").apply {
@@ -4185,8 +4189,7 @@ def clipboard_set(text):
         val fallbackTarget = nativeTermuxPackageForPip(packageName)
             ?: if (packageName == "parsel") "python-lxml" else null
         val wheelOnly = packageName in nativeWheelOnlyPipPackages
-        if (fallbackTarget == null && !wheelOnly) return null
-
+        val pipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
         val pythonCmd = File(usrDir, "bin/python3").absolutePath
         val installTarget = when (packageName) {
             "sklearn" -> "scikit-learn"
@@ -4194,12 +4197,15 @@ def clipboard_set(text):
             else -> target.trim()
         }
         val upgradeArg = if (upgrade) " --upgrade" else ""
+        // Known native packages stay wheel-only so their approved Termux prebuilt
+        // fallback remains the preferred Android path. Other packages may use an
+        // sdist; the pip launcher provisions missing C/C++/Rust tools on demand.
         val binaryArg = if (wheelOnly) " --only-binary=:all:" else ""
         val trustedPipFlags = if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else ""
-        val pipCommand = "\"$pythonCmd\" -m pip install --no-cache-dir --prefer-binary$binaryArg$upgradeArg --index-url https://pypi.org/simple$trustedPipFlags '$installTarget'"
+        val pipCommand = "$pipLauncher install --no-cache-dir --prefer-binary$binaryArg$upgradeArg --index-url https://pypi.org/simple$trustedPipFlags '$installTarget'"
 
-        // Try PyPI first. For native extensions, binary-only mode prevents on-device C/Rust builds.
-        // Only recognizable platform/wheel/build failures may activate an approved Termux fallback.
+        // Try PyPI first. Known native distributions remain wheel-only when an approved
+        // Termux fallback exists; unknown distributions can build from source through the managed pip launcher.
         if (fallbackTarget == null) return pipCommand
 
         val mainOnlyUpdate = "apt-get -o Dir::Etc::sourcelist=\$PREFIX/etc/apt/sources.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update"

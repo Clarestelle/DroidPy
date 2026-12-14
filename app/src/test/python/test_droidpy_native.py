@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import io
 import struct
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -91,6 +94,117 @@ class NativeElfInspectionTests(unittest.TestCase):
             with mock.patch.object(droidpy_native.subprocess, "run") as run:
                 self.assertEqual(droidpy_native.prepare("rust", dry_run=True), 0)
                 run.assert_not_called()
+
+
+
+class ManagedPipInstallTests(unittest.TestCase):
+    def test_missing_clang_prepares_managed_toolchain_and_retries_once(self):
+        calls = []
+        responses = [
+            (1, "error: command 'clang' failed: No such file or directory\n"),
+            (0, "Successfully built and installed sample-package\n"),
+        ]
+
+        def run_command(command):
+            calls.append(command)
+            return responses.pop(0)
+
+        prepare = mock.Mock(return_value=0)
+        with redirect_stdout(io.StringIO()):
+            status = droidpy_native.pip_install_with_managed_toolchain(
+                ["--prefer-binary", "sample-package"],
+                run_command=run_command,
+                prepare_toolchain=prepare,
+            )
+
+        self.assertEqual(status, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], [
+            sys.executable, "-m", "pip", "install", "--prefer-binary", "sample-package"
+        ])
+        self.assertEqual(calls[1], calls[0])
+        prepare.assert_called_once_with()
+
+    def test_missing_rust_compiler_also_triggers_managed_toolchain(self):
+        calls = []
+        responses = [(1, "error: can't find Rust compiler\n"), (0, "installed\n")]
+
+        def run_command(command):
+            calls.append(command)
+            return responses.pop(0)
+
+        prepare = mock.Mock(return_value=0)
+        with redirect_stdout(io.StringIO()):
+            status = droidpy_native.pip_install_with_managed_toolchain(
+                ["sample-rust-package"],
+                run_command=run_command,
+                prepare_toolchain=prepare,
+            )
+
+        self.assertEqual(status, 0)
+        self.assertEqual(len(calls), 2)
+        prepare.assert_called_once_with()
+
+    def test_network_failure_does_not_install_compilers_or_retry(self):
+        calls = []
+        responses = [(1, "Temporary failure in name resolution\n")]
+
+        def run_command(command):
+            calls.append(command)
+            return responses.pop(0)
+
+        prepare = mock.Mock(return_value=0)
+        with redirect_stdout(io.StringIO()):
+            status = droidpy_native.pip_install_with_managed_toolchain(
+                ["sample-package"],
+                run_command=run_command,
+                prepare_toolchain=prepare,
+            )
+
+        self.assertEqual(status, 1)
+        self.assertEqual(len(calls), 1)
+        prepare.assert_not_called()
+
+    def test_unrelated_missing_header_does_not_trigger_toolchain_install(self):
+        calls = []
+        responses = [(1, "fatal error: sample_dependency.h: No such file or directory\n")]
+
+        def run_command(command):
+            calls.append(command)
+            return responses.pop(0)
+
+        prepare = mock.Mock(return_value=0)
+        with redirect_stdout(io.StringIO()):
+            status = droidpy_native.pip_install_with_managed_toolchain(
+                ["sample-package"],
+                run_command=run_command,
+                prepare_toolchain=prepare,
+            )
+
+        self.assertEqual(status, 1)
+        self.assertEqual(len(calls), 1)
+        prepare.assert_not_called()
+
+    def test_toolchain_install_failure_does_not_retry_pip(self):
+        calls = []
+
+        def run_command(command):
+            calls.append(command)
+            return 1, "rustc: command not found\n"
+
+        prepare = mock.Mock(return_value=23)
+        with redirect_stdout(io.StringIO()):
+            status = droidpy_native.pip_install_with_managed_toolchain(
+                ["sample-package"],
+                run_command=run_command,
+                prepare_toolchain=prepare,
+            )
+
+        self.assertEqual(status, 23)
+        self.assertEqual(len(calls), 1)
+        prepare.assert_called_once_with()
+
+
 
 
 class AptPackageManifestTests(unittest.TestCase):
