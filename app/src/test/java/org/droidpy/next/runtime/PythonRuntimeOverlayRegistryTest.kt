@@ -188,12 +188,12 @@ class PythonRuntimeOverlayRegistryTest {
 
         assertThrows(AssertionError::class.java) {
             registry.replaceInstalled(staging, newPlan) { _, _, runtimeRoot ->
-                File(runtimeRoot, "demo.py").writeText("PARTIAL = True\\n")
+                Files.copy(newModule.toPath(), File(runtimeRoot, "demo.py").toPath())
                 throw AssertionError("Simulated process termination")
             }
         }
 
-        assertEquals("PARTIAL = True\\n", File(overlay, "demo.py").readText())
+        assertEquals("NEW = True\\n", File(overlay, "demo.py").readText())
 
         // Constructing a fresh registry models the next app process starting up.
         val recoveredRegistry = PythonRuntimeOverlayRegistry(overlay)
@@ -203,6 +203,47 @@ class PythonRuntimeOverlayRegistryTest {
         assertTrue(overlay.listFiles().orEmpty().none {
             it.name.startsWith(".droidpy-overlay-upgrade-")
         })
+    }
+
+    @Test
+    fun recoveryPreservesChangedReplacementOnlyFileAndBackup() = withOverlay { overlay ->
+        val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(oldModule), listOf("demo.py")), listOf(oldModule)
+        )
+        val staging = File(overlay.parentFile, "staging").apply { mkdirs() }
+        val newOnly = File(staging, "demo_extra.py").apply { writeText("NEW = True\\n") }
+        val replacementPlan = PythonStagedDistributionPlanner.DistributionPlan(
+            distribution = "demo",
+            version = "2.0",
+            placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+            reason = "Runtime-specific wheel",
+            files = listOf(
+                PythonStagedDistributionPlanner.PlannedFile(
+                    newOnly, "demo_extra.py", sha256RecordHash(newOnly), newOnly.length()
+                )
+            )
+        )
+
+        assertThrows(AssertionError::class.java) {
+            registry.replaceInstalled(staging, replacementPlan) { _, _, runtimeRoot ->
+                Files.copy(newOnly.toPath(), File(runtimeRoot, "demo_extra.py").toPath())
+                throw AssertionError("Simulated process termination after publication")
+            }
+        }
+        val unrelated = File(overlay, "demo_extra.py").apply { writeText("UNRELATED = True\\n") }
+        val transaction = overlay.listFiles().orEmpty().single {
+            it.name.startsWith(".droidpy-overlay-upgrade-")
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonRuntimeOverlayRegistry(overlay)
+        }
+
+        assertEquals("UNRELATED = True\\n", unrelated.readText())
+        assertEquals("OLD = True\\n", File(transaction, "backup/demo.py").readText())
+        assertTrue(transaction.isDirectory)
     }
 
     @Test

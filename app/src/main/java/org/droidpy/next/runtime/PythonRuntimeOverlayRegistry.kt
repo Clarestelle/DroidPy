@@ -7,6 +7,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -140,7 +142,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         try {
             // Persist intent before moving any live package file. A new registry instance
             // can then distinguish an interrupted upgrade from a committed one.
-            writeUpgradeJournal(transaction, previous, replacement)
+            writeUpgradeJournal(transaction, previous, replacement, stagingDirectory, plan)
             require(backupRoot.mkdir()) {
                 "Unable to prepare runtime overlay upgrade backup"
             }
@@ -313,13 +315,26 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
     private fun writeUpgradeJournal(
         transaction: File,
         previous: InstalledDistribution,
-        replacement: InstalledDistribution
+        replacement: InstalledDistribution,
+        stagingDirectory: File,
+        plan: PythonStagedDistributionPlanner.DistributionPlan
     ) {
+        val fingerprints = replacementFileFingerprints(stagingDirectory, plan)
+        val fingerprintRows = JSONArray()
+        fingerprints.forEach { fingerprint ->
+            fingerprintRows.put(
+                JSONObject()
+                    .put("path", fingerprint.relativePath)
+                    .put("size", fingerprint.size)
+                    .put("sha256", fingerprint.sha256)
+            )
+        }
         val payload = JSONObject()
             .put("schema_version", UPGRADE_JOURNAL_SCHEMA)
             .put("operation", "replace")
             .put("previous", distributionToJson(previous))
             .put("replacement", distributionToJson(replacement))
+            .put("replacement_files", fingerprintRows)
         val temporary = File(transaction, "journal.json.tmp")
         val journal = File(transaction, "journal.json")
         require(!Files.isSymbolicLink(temporary.toPath()) && !Files.isSymbolicLink(journal.toPath())) {
@@ -331,6 +346,81 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         } catch (_: AtomicMoveNotSupportedException) {
             Files.move(temporary.toPath(), journal.toPath())
         }
+    }
+
+    private data class FileFingerprint(
+        val relativePath: String,
+        val size: Long,
+        val sha256: String
+    )
+
+    /**
+     * Captures the exact staged bytes expected to be published. Recovery uses these fingerprints
+     * before deleting any replacement file, so a path occupied by unrelated data is preserved.
+     */
+    private fun replacementFileFingerprints(
+        stagingDirectory: File,
+        plan: PythonStagedDistributionPlanner.DistributionPlan
+    ): List<FileFingerprint> {
+        require(!Files.isSymbolicLink(stagingDirectory.toPath()) && stagingDirectory.isDirectory) {
+            "Runtime overlay replacement staging directory is unsafe"
+        }
+        val stagingRoot = stagingDirectory.canonicalFile.toPath()
+        return plan.files.map { planned ->
+            val relative = normalizeRelativePath(planned.relativePath)
+            val lexical = planned.source.absoluteFile.toPath().normalize()
+            require(lexical.startsWith(stagingRoot) && lexical != stagingRoot) {
+                "Replacement staging file escapes its isolated directory"
+            }
+            var current = stagingRoot.toFile()
+            stagingRoot.relativize(lexical).forEach { segment ->
+                current = File(current, segment.toString())
+                require(!Files.isSymbolicLink(current.toPath())) {
+                    "Replacement staging files cannot traverse symbolic links"
+                }
+            }
+            val canonical = lexical.toFile().canonicalFile
+            require(canonical.toPath() == lexical &&
+                Files.isRegularFile(canonical.toPath(), LinkOption.NOFOLLOW_LINKS)
+            ) { "Replacement staging entry is not a regular file" }
+            val bytes = canonical.readBytes()
+            FileFingerprint(
+                relativePath = relative,
+                size = bytes.size.toLong(),
+                sha256 = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(bytes)
+                )
+            )
+        }.also { fingerprints ->
+            require(fingerprints.map { it.relativePath }.distinct().size == fingerprints.size &&
+                fingerprints.map { it.relativePath }.sorted() ==
+                    plan.files.map { normalizeRelativePath(it.relativePath) }.sorted()
+            ) { "Replacement journal file fingerprints are incomplete or duplicated" }
+        }
+    }
+
+    private fun readReplacementFileFingerprints(
+        payload: JSONObject,
+        replacement: InstalledDistribution
+    ): Map<String, FileFingerprint> {
+        val rows = payload.getJSONArray("replacement_files")
+        val fingerprints = (0 until rows.length()).map { index ->
+            val row = rows.getJSONObject(index)
+            val path = normalizeRelativePath(row.getString("path"))
+            val size = row.getLong("size")
+            val digest = row.getString("sha256")
+            require(size >= 0L && runCatching {
+                val decoded = Base64.getUrlDecoder().decode(digest)
+                decoded.size == 32
+            }.getOrDefault(false)) {
+                "Runtime overlay upgrade journal contains an invalid file fingerprint"
+            }
+            FileFingerprint(path, size, digest)
+        }
+        require(fingerprints.map { it.relativePath }.distinct().size == fingerprints.size &&
+            fingerprints.map { it.relativePath }.sorted() == replacement.files.sorted()
+        ) { "Runtime overlay upgrade journal has incomplete file fingerprints" }
+        return fingerprints.associateBy { it.relativePath }
     }
 
     private fun distributionToJson(record: InstalledDistribution): JSONObject {
@@ -381,11 +471,17 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                 "Runtime overlay upgrade journal is unsafe"
             }
             val payload = JSONObject(journal.readText(Charsets.UTF_8))
-            require(payload.optInt("schema_version") == UPGRADE_JOURNAL_SCHEMA &&
+            val journalSchema = payload.optInt("schema_version")
+            require(journalSchema in 1..UPGRADE_JOURNAL_SCHEMA &&
                 payload.optString("operation") == "replace"
             ) { "Unsupported runtime overlay upgrade journal" }
             val previous = distributionFromJson(payload.getJSONObject("previous"))
             val replacement = distributionFromJson(payload.getJSONObject("replacement"))
+            val replacementFingerprints = if (journalSchema >= 2) {
+                readReplacementFileFingerprints(payload, replacement)
+            } else {
+                emptyMap()
+            }
             require(previous.name == replacement.name) {
                 "Runtime overlay upgrade journal changes distribution identity"
             }
@@ -400,8 +496,9 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
             }
 
             val previousPaths = previous.files.toSet()
-            replacement.files.filterNot(previousPaths::contains)
-                .forEach(::deleteInterruptedUpgradeFile)
+            replacement.files.filterNot(previousPaths::contains).forEach { relative ->
+                deleteInterruptedUpgradeFile(relative, replacementFingerprints[relative])
+            }
 
             previous.files.forEach { relative ->
                 val backup = resolveTransactionPath(File(transaction, "backup"), relative)
@@ -414,7 +511,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                         require(relative in replacement.files) {
                             "Cannot recover previous package over an unrelated file"
                         }
-                        deleteInterruptedUpgradeFile(relative)
+                        deleteInterruptedUpgradeFile(relative, replacementFingerprints[relative])
                     }
                     ensureRecoveryParentDirectories(relative)
                     Files.move(backup.toPath(), target.toPath())
@@ -490,11 +587,24 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         }
     }
 
-    private fun deleteInterruptedUpgradeFile(relativePath: String) {
+    private fun deleteInterruptedUpgradeFile(
+        relativePath: String,
+        fingerprint: FileFingerprint?
+    ) {
         val target = resolveTransactionPath(root, relativePath)
         if (!Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return
         require(Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             "Interrupted runtime overlay upgrade encountered a non-file destination"
+        }
+        require(fingerprint != null) {
+            "Cannot safely remove a replacement file from a legacy upgrade journal without a fingerprint"
+        }
+        val bytes = target.readBytes()
+        val actualHash = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(bytes)
+        )
+        require(bytes.size.toLong() == fingerprint.size && actualHash == fingerprint.sha256) {
+            "Interrupted runtime overlay upgrade found an unrelated or modified file; recovery data was preserved"
         }
         Files.delete(target.toPath())
     }
@@ -722,7 +832,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
 
     private companion object {
         const val SCHEMA_VERSION = 1
-        const val UPGRADE_JOURNAL_SCHEMA = 1
+        const val UPGRADE_JOURNAL_SCHEMA = 2
         const val UPGRADE_TRANSACTION_PREFIX = ".droidpy-overlay-upgrade-"
         const val UNINSTALL_TRANSACTION_PREFIX = ".droidpy-overlay-uninstall-"
         const val REGISTRY_FILE_NAME = ".droidpy-runtime-overlay-packages.json"
