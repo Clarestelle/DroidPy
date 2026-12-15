@@ -26,6 +26,9 @@ internal object OfficialPythonRuntimeNative {
 
     @JvmStatic
     external fun requestInterrupt()
+
+    @JvmStatic
+    external fun setExecutionPaused(paused: Boolean): Boolean
 }
 
 class OfficialPythonRuntimeJni(filesRoot: File) {
@@ -90,6 +93,10 @@ class OfficialPythonRuntimeJni(filesRoot: File) {
     fun requestInterrupt() {
         OfficialPythonRuntimeNative.requestInterrupt()
     }
+
+    /** Request a cooperative pause or resume at the next CPython bytecode line boundary. */
+    fun setExecutionPaused(paused: Boolean): Boolean =
+        OfficialPythonRuntimeNative.setExecutionPaused(paused)
 
     internal fun validatePrefix(runtimePrefix: File): File {
         require(!Files.isSymbolicLink(runtimePrefix.toPath())) {

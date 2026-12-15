@@ -22,7 +22,8 @@ import org.json.JSONObject
 internal class OfficialPythonRuntimeSession(
     private val initializeRuntime: () -> String,
     private val executeCode: (String) -> Int,
-    private val interruptRuntime: () -> Unit
+    private val interruptRuntime: () -> Unit,
+    private val setPausedRuntime: (Boolean) -> Boolean = { false }
 ) : Closeable {
     private val runtimeExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "DroidPy-Official-CPython").apply { isDaemon = true }
@@ -292,6 +293,16 @@ internal class OfficialPythonRuntimeSession(
             socket.getOutputStream().write(data.toByteArray(StandardCharsets.UTF_8))
             socket.getOutputStream().flush()
         }
+    }
+
+    /**
+     * Pause or resume the active in-process interpreter without signaling the Android process.
+     * The native runtime applies the request at the next Python line event; blocking native
+     * extension calls finish before the pause takes effect.
+     */
+    fun setPaused(paused: Boolean): Boolean {
+        if (closed.get() || !executionActive || activeSocket == null) return false
+        return runCatching { setPausedRuntime(paused) }.getOrDefault(false)
     }
 
     /** Interrupt the running script; optionally close stdin for a Stop request. */

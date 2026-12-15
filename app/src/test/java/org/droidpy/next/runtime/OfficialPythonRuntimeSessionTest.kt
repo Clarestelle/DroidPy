@@ -16,6 +16,53 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfficialPythonRuntimeSessionTest {
+    
+    @Test
+    fun forwardsPauseAndResumeOnlyWhileAnEmbeddedExecutionIsActive() {
+        val root = Files.createTempDirectory("droidpy-python-pause").toFile()
+        val script = File(root, "pause.py").apply { writeText("pass") }
+        val nativeStarted = CountDownLatch(1)
+        val finishNative = CountDownLatch(1)
+        val pauseRequests = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        val session = fakeSession(
+            execute = { source ->
+                val port = extractPort(source)
+                Socket("127.0.0.1", port).use { socket ->
+                    nativeStarted.countDown()
+                    assertTrue(finishNative.await(5, TimeUnit.SECONDS))
+                    val output = DataOutputStream(socket.getOutputStream())
+                    output.writeByte('E'.code)
+                    output.writeInt(0)
+                    output.flush()
+                }
+                0
+            },
+            setPausedRuntime = { paused -> pauseRequests += paused; true }
+        )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            assertFalse(session.setPaused(true))
+            val result = executor.submit<Int> {
+                session.execute(script, root, onOutput = {})
+            }
+            assertTrue(nativeStarted.await(5, TimeUnit.SECONDS))
+            val inputDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!session.isInputReady && System.nanoTime() < inputDeadline) Thread.sleep(10)
+            assertTrue(session.isInputReady)
+            assertTrue(session.setPaused(true))
+            assertTrue(session.setPaused(false))
+            finishNative.countDown()
+            assertEquals(0, result.get(10, TimeUnit.SECONDS))
+            assertEquals(listOf(true, false), pauseRequests)
+            assertFalse(session.setPaused(false))
+        } finally {
+            finishNative.countDown()
+            session.close()
+            executor.shutdownNow()
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun streamsOutputAndReturnsScriptExitCode() {
         val root = Files.createTempDirectory("droidpy-python-session").toFile()
@@ -284,10 +331,14 @@ class OfficialPythonRuntimeSessionTest {
         }
     }
 
-    private fun fakeSession(execute: (String) -> Int) = OfficialPythonRuntimeSession(
+    private fun fakeSession(
+        execute: (String) -> Int,
+        setPausedRuntime: (Boolean) -> Boolean = { false }
+    ) = OfficialPythonRuntimeSession(
         initializeRuntime = { "3.14.11" },
         executeCode = execute,
-        interruptRuntime = {}
+        interruptRuntime = {},
+        setPausedRuntime = setPausedRuntime
     )
 
     private fun extractPort(source: String): Int =

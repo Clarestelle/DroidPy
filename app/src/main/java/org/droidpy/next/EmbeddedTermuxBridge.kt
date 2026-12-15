@@ -3425,7 +3425,17 @@ def clipboard_set(text):
 
                 method == "POST" && (path == "/pause" || path == "/resume") -> {
                     val shouldPause = path == "/pause"
-                    val changed = signalActiveProcess(if (shouldPause) 19 else 18)
+                    val officialSession = activeOfficialPythonSession
+                    val changed = if (officialSession != null) {
+                        officialSession.setPaused(shouldPause).also { accepted ->
+                            appendNativeLog(
+                                "Exec",
+                                "Official CPython pause request paused=$shouldPause accepted=$accepted"
+                            )
+                        }
+                    } else {
+                        signalActiveProcess(if (shouldPause) 19 else 18)
+                    }
                     if (changed) activeProcessPaused = shouldPause
                     writeJson(
                         out,
@@ -3433,7 +3443,10 @@ def clipboard_set(text):
                         JSONObject()
                             .put("ok", changed)
                             .put("paused", activeProcessPaused)
-                            .put("error", if (changed) "" else "目前沒有可暫停／繼續的原生執行程序")
+                            .put(
+                                "error",
+                                if (changed) "" else "目前沒有可暫停／繼續的原生或官方 Python 執行工作階段"
+                            )
                     )
                 }
 
@@ -4682,7 +4695,8 @@ def clipboard_set(text):
                     jni.initializeVerifiedRuntime(prefix, minorVersion).pythonVersion
                 },
                 executeCode = { source -> jni.executeSimpleString(source) },
-                interruptRuntime = { jni.requestInterrupt() }
+                interruptRuntime = { jni.requestInterrupt() },
+                setPausedRuntime = { paused -> jni.setExecutionPaused(paused) }
             )
             officialPythonSession = created
             officialPythonSessionKey = key

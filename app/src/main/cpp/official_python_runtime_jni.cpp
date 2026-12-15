@@ -6,6 +6,8 @@
 #include <dirent.h>
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <cstdlib>
 #include <mutex>
 #include <string>
@@ -20,6 +22,11 @@ std::string g_loaded_path;
 std::string g_loaded_prefix;
 std::string g_python_version;
 bool g_python_initialized = false;
+std::atomic<bool> g_execution_active{false};
+std::atomic<bool> g_pause_requested{false};
+std::atomic<bool> g_pause_trace_installed{false};
+std::mutex g_pause_mutex;
+std::condition_variable g_pause_cv;
 
 using PyGetVersionFn = const char* (*)();
 using PyInitializeFn = void (*)();
@@ -30,6 +37,9 @@ using PyEvalSaveThreadFn = void* (*)();
 using PyGILStateEnsureFn = int (*)();
 using PyGILStateReleaseFn = void (*)(int);
 using PyErrSetInterruptFn = void (*)();
+using PyTraceCallback = int (*)(void*, void*, int, void*);
+using PyEvalSetTraceFn = void (*)(PyTraceCallback, void*);
+using PyAddPendingCallFn = int (*)(int (*)(void*), void*);
 
 PyGetVersionFn g_get_version = nullptr;
 PyInitializeFn g_initialize = nullptr;
@@ -40,6 +50,28 @@ PyEvalSaveThreadFn g_save_thread = nullptr;
 PyGILStateEnsureFn g_gil_ensure = nullptr;
 PyGILStateReleaseFn g_gil_release = nullptr;
 PyErrSetInterruptFn g_set_interrupt = nullptr;
+PyEvalSetTraceFn g_eval_set_trace = nullptr;
+PyAddPendingCallFn g_add_pending_call = nullptr;
+
+int pauseAtNextLine(void*, void*, int event, void*) {
+    // CPython's PyTrace_LINE event value is stable across the supported 3.14/3.15 runtimes.
+    if (event != 2) return 0;
+    std::unique_lock<std::mutex> lock(g_pause_mutex);
+    g_pause_cv.wait(lock, [] {
+        return !g_pause_requested.load(std::memory_order_acquire);
+    });
+    if (g_eval_set_trace != nullptr) g_eval_set_trace(nullptr, nullptr);
+    g_pause_trace_installed.store(false, std::memory_order_release);
+    return 0;
+}
+
+int installPauseTrace(void*) {
+    if (g_pause_requested.load(std::memory_order_acquire) && g_eval_set_trace != nullptr) {
+        g_eval_set_trace(pauseAtNextLine, nullptr);
+        g_pause_trace_installed.store(true, std::memory_order_release);
+    }
+    return 0;
+}
 
 void throwIllegalState(JNIEnv* env, const std::string& message) {
     jclass type = env->FindClass("java/lang/IllegalStateException");
@@ -240,10 +272,13 @@ Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_loadLibrary(
     g_gil_ensure = reinterpret_cast<PyGILStateEnsureFn>(dlsym(g_python_handle, "PyGILState_Ensure"));
     g_gil_release = reinterpret_cast<PyGILStateReleaseFn>(dlsym(g_python_handle, "PyGILState_Release"));
     g_set_interrupt = reinterpret_cast<PyErrSetInterruptFn>(dlsym(g_python_handle, "PyErr_SetInterrupt"));
+    g_eval_set_trace = reinterpret_cast<PyEvalSetTraceFn>(dlsym(g_python_handle, "PyEval_SetTrace"));
+    g_add_pending_call = reinterpret_cast<PyAddPendingCallFn>(dlsym(g_python_handle, "Py_AddPendingCall"));
 
     if (g_get_version == nullptr || g_initialize == nullptr || g_is_initialized == nullptr ||
         g_run_string == nullptr || g_finalize == nullptr || g_save_thread == nullptr ||
-        g_gil_ensure == nullptr || g_gil_release == nullptr || g_set_interrupt == nullptr) {
+        g_gil_ensure == nullptr || g_gil_release == nullptr || g_set_interrupt == nullptr ||
+        g_eval_set_trace == nullptr || g_add_pending_call == nullptr) {
         throwIllegalState(env, "Official CPython is missing required embedding or GIL symbols");
         return nullptr;
     }
@@ -327,10 +362,12 @@ Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_runSimpleString(
     PyRunSimpleStringFlagsFn runString = nullptr;
     PyGILStateEnsureFn gilEnsure = nullptr;
     PyGILStateReleaseFn gilRelease = nullptr;
+    PyEvalSetTraceFn setTrace = nullptr;
     {
         std::lock_guard<std::mutex> guard(g_mutex);
         if (!g_python_initialized || g_run_string == nullptr ||
-            g_gil_ensure == nullptr || g_gil_release == nullptr) {
+            g_gil_ensure == nullptr || g_gil_release == nullptr ||
+            g_eval_set_trace == nullptr) {
             env->ReleaseStringUTFChars(codeValue, code);
             throwIllegalState(env, "Official CPython has not been initialized");
             return -1;
@@ -338,13 +375,55 @@ Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_runSimpleString(
         runString = g_run_string;
         gilEnsure = g_gil_ensure;
         gilRelease = g_gil_release;
+        setTrace = g_eval_set_trace;
+        g_pause_requested.store(false, std::memory_order_release);
+        g_pause_trace_installed.store(false, std::memory_order_release);
+        g_execution_active.store(true, std::memory_order_release);
     }
 
     const int gilState = gilEnsure();
     const int result = runString(code, nullptr);
+    // Remove only DroidPy's temporary trace hook; ordinary Python tracing remains untouched.
+    if (g_pause_trace_installed.exchange(false, std::memory_order_acq_rel)) {
+        setTrace(nullptr, nullptr);
+    }
     gilRelease(gilState);
+    g_pause_requested.store(false, std::memory_order_release);
+    g_execution_active.store(false, std::memory_order_release);
+    g_pause_cv.notify_all();
     env->ReleaseStringUTFChars(codeValue, code);
     return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_setExecutionPaused(
+        JNIEnv*, jclass, jboolean paused) {
+    PyAddPendingCallFn addPendingCall = nullptr;
+    {
+        std::lock_guard<std::mutex> guard(g_mutex);
+        if (!g_python_initialized || !g_execution_active.load(std::memory_order_acquire)) {
+            return JNI_FALSE;
+        }
+        addPendingCall = g_add_pending_call;
+    }
+
+    if (paused == JNI_TRUE) {
+        bool expected = false;
+        if (!g_pause_requested.compare_exchange_strong(
+                expected, true, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            return JNI_TRUE;
+        }
+        if (addPendingCall == nullptr || addPendingCall(installPauseTrace, nullptr) != 0) {
+            g_pause_requested.store(false, std::memory_order_release);
+            g_pause_cv.notify_all();
+            return JNI_FALSE;
+        }
+        return JNI_TRUE;
+    }
+
+    g_pause_requested.store(false, std::memory_order_release);
+    g_pause_cv.notify_all();
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -359,6 +438,9 @@ Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_requestInterrupt(
         }
         setInterrupt = g_set_interrupt;
     }
+    // A Stop request must also release a paused interpreter before delivering KeyboardInterrupt.
+    g_pause_requested.store(false, std::memory_order_release);
+    g_pause_cv.notify_all();
     // PyErr_SetInterrupt is specifically designed to be called from a signal
     // handler or another thread; CPython raises KeyboardInterrupt at its next
     // bytecode evaluation opportunity.
