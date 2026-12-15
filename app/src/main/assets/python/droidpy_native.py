@@ -343,17 +343,20 @@ def _stream_command(command: list[str]) -> tuple[int, str]:
         raise
 
 
-def _parse_official_pip_install_arguments(pip_arguments: list[str]) -> tuple[str, str]:
-    """Accept one package requirement and a deliberately small safe option set."""
+def _parse_official_pip_install_arguments(pip_arguments: list[str]) -> tuple[str, str, bool]:
+    """Accept one package requirement and the supported safe install options."""
     upgrade = False
+    prefer_binary = False
     packages: list[str] = []
     index = 0
     while index < len(pip_arguments):
         argument = pip_arguments[index]
         if argument in ("--upgrade", "-U"):
             upgrade = True
-        elif argument in ("--prefer-binary", "--no-cache-dir"):
-            # These options are already enforced by the official package manager.
+        elif argument == "--prefer-binary":
+            prefer_binary = True
+        elif argument == "--no-cache-dir":
+            # The official package manager always disables its pip download cache.
             pass
         elif argument.startswith("-"):
             raise ValueError(
@@ -378,7 +381,7 @@ def _parse_official_pip_install_arguments(pip_arguments: list[str]) -> tuple[str
             "官方 Python 終端 pip 目前只接受套件名稱與簡單版本條件；"
             "需求檔、Git URL、editable 與直接 URL 安裝尚未接線。"
         )
-    return ("upgrade" if upgrade else "install"), package
+    return ("upgrade" if upgrade else "install"), package, prefer_binary
 
 
 def _run_official_pip_install(
@@ -418,13 +421,18 @@ def _run_official_pip_install(
         return 1
 
     try:
-        operation, package = _parse_official_pip_install_arguments(pip_arguments)
+        operation, package, prefer_binary = _parse_official_pip_install_arguments(pip_arguments)
     except ValueError as error:
         print(f"DroidPy：{error}", file=sys.stderr)
         return 2
 
     request_body = json.dumps(
-        {"operation": operation, "package": package, "trustedHost": False},
+        {
+            "operation": operation,
+            "package": package,
+            "trustedHost": False,
+            "preferBinary": prefer_binary,
+        },
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode("utf-8")

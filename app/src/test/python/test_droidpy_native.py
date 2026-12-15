@@ -98,7 +98,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
     def test_official_requirement_accepts_extras_and_version_constraints(self):
         self.assertEqual(
             droidpy_native._parse_official_pip_install_arguments(["httpx[socks]>=0.27"]),
-            ("install", "httpx[socks]>=0.27"),
+            ("install", "httpx[socks]>=0.27", False),
         )
 
     def test_official_provider_streams_terminal_install_through_local_bridge(self):
@@ -129,7 +129,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
         stderr = io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
             status = droidpy_native.pip_install_without_toolchain(
-                ["--upgrade", "sample-package>=1.2"],
+                ["--upgrade", "--prefer-binary", "sample-package>=1.2"],
                 environ={
                     "DROIDPY_PYTHON_PROVIDER": "official-jni",
                     "DROIDPY_BRIDGE_URL": "http://127.0.0.1:8767",
@@ -145,6 +145,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
             "operation": "upgrade",
             "package": "sample-package>=1.2",
             "trustedHost": False,
+            "preferBinary": True,
         })
         self.assertIn("Collecting sample-package", stdout.getvalue())
         self.assertIn("warning", stderr.getvalue())

@@ -4840,13 +4840,14 @@ def clipboard_set(text):
                     val transaction = OfficialPythonPackageTransaction(
                         runtimeSitePackages = directories.runtimeSitePackages,
                         stagingRoot = File(appContext.cacheDir, "python-package-staging"),
-                        installToStaging = { name, staging, isUpgrade, allowTrustedHost, output ->
+                        installToStaging = { name, staging, isUpgrade, allowTrustedHost, preferBinary, output ->
                             manager.installToStaging(
                                 packageName = name,
                                 stagingDirectory = staging,
                                 upgrade = isUpgrade,
                                 trustedHost = allowTrustedHost,
-                                onOutput = output
+                                onOutput = output,
+                                preferBinary = preferBinary
                             )
                         },
                         discover = { staging ->
@@ -4895,7 +4896,8 @@ def clipboard_set(text):
                         packageName = packageName,
                         upgrade = operation == "upgrade",
                         trustedHost = trustedHost,
-                        onOutput = { sendEvent("stdout", it) }
+                        onOutput = { sendEvent("stdout", it) },
+                        preferBinary = request.optBoolean("preferBinary", false)
                     )
                     result.installedDistributions.forEach {
                         sendEvent("stdout", "DroidPy 已提交 $it 至執行環境。\n")

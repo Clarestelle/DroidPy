@@ -20,7 +20,7 @@ class OfficialPythonPackageTransactionTest {
             val transaction = OfficialPythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
-                installToStaging = { name, staging, _, _, _ ->
+                installToStaging = { name, staging, _, _, _, _ ->
                     requested += name
                     currentPackage = name
                     if (name == "beta") return@OfficialPythonPackageTransaction 19
@@ -78,7 +78,7 @@ class OfficialPythonPackageTransactionTest {
             val transaction = OfficialPythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
-                installToStaging = { _, staging, _, _, _ ->
+                installToStaging = { _, staging, _, _, _, _ ->
                     assertTrue(staging.isDirectory)
                     File(staging, "partial.py").writeText("partial = True")
                     23
@@ -112,7 +112,7 @@ class OfficialPythonPackageTransactionTest {
             val transaction = OfficialPythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
-                installToStaging = { _, _, _, _, _ -> 0 },
+                installToStaging = { _, _, _, _, _, _ -> 0 },
                 discover = { emptyList() },
                 publish = { _, _, _ -> published = true }
             )
@@ -138,7 +138,7 @@ class OfficialPythonPackageTransactionTest {
             val transaction = OfficialPythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
-                installToStaging = { _, _, _, _, _ -> error("must not run") },
+                installToStaging = { _, _, _, _, _, _ -> error("must not run") },
                 discover = { emptyList() }
             )
 

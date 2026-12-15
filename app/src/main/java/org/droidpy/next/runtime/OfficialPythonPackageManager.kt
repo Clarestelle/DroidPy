@@ -36,9 +36,12 @@ internal class OfficialPythonPackageManager(
         packageName: String,
         upgrade: Boolean = false,
         trustedHost: Boolean = false,
-        onOutput: (String) -> Unit
+        onOutput: (String) -> Unit,
+        preferBinary: Boolean = false
     ): Int = execute(
-        buildInstallArguments(listOf(packageName), upgrade, trustedHost, packageTarget),
+        buildInstallArguments(
+            listOf(packageName), upgrade, trustedHost, packageTarget, preferBinary
+        ),
         onOutput
     )
 
@@ -51,11 +54,14 @@ internal class OfficialPythonPackageManager(
         stagingDirectory: File,
         upgrade: Boolean = false,
         trustedHost: Boolean = false,
-        onOutput: (String) -> Unit
+        onOutput: (String) -> Unit,
+        preferBinary: Boolean = false
     ): Int {
         val stagingTarget = validateStagingDirectory(stagingDirectory, packageTarget)
         return execute(
-            buildInstallArguments(listOf(packageName), upgrade, trustedHost, stagingTarget),
+            buildInstallArguments(
+                listOf(packageName), upgrade, trustedHost, stagingTarget, preferBinary
+            ),
             onOutput
         )
     }
@@ -141,7 +147,11 @@ internal class OfficialPythonPackageManager(
         }
 
         private const val PYPI_INDEX_URL = "https://pypi.org/simple"
-        private val PACKAGE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.+:-]{0,127}")
+        private val PACKAGE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+        private val PACKAGE_REQUIREMENT = Regex(
+            "[A-Za-z0-9][A-Za-z0-9._+-]*(?:\\[[A-Za-z0-9._,-]+\\])?" +
+                "(?:===|==|~=|!=|<=|>=|<|>)?[A-Za-z0-9.*+!_-]*"
+        )
         private val PROTECTED_PACKAGES = setOf("pip", "setuptools", "wheel")
 
         /**
@@ -178,13 +188,15 @@ internal class OfficialPythonPackageManager(
             packageNames: List<String>,
             upgrade: Boolean,
             trustedHost: Boolean,
-            targetDirectory: File? = null
+            targetDirectory: File? = null,
+            preferBinary: Boolean = false
         ): List<String> {
             require(packageNames.isNotEmpty()) { "At least one package is required" }
-            packageNames.forEach(::requireValidPackageName)
+            packageNames.forEach(::requireValidPackageRequirement)
             return buildList {
                 add("install")
                 add("--no-cache-dir")
+                if (preferBinary) add("--prefer-binary")
                 add("--index-url")
                 add(PYPI_INDEX_URL)
                 if (upgrade) add("--upgrade")
@@ -273,6 +285,12 @@ internal class OfficialPythonPackageManager(
 
         private fun requireValidPackageName(packageName: String) {
             require(PACKAGE_NAME.matches(packageName)) { "Invalid Python package name" }
+        }
+
+        private fun requireValidPackageRequirement(requirement: String) {
+            require(PACKAGE_REQUIREMENT.matches(requirement)) {
+                "Invalid Python package requirement"
+            }
         }
 
         private fun normalizePackageName(packageName: String): String =

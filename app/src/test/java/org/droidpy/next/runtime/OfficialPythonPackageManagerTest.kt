@@ -6,6 +6,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfficialPythonPackageManagerTest {
+
+    @Test
+    fun acceptsExtrasAndVersionConstraintsAsSafePackageRequirements() {
+        val arguments = OfficialPythonPackageManager.buildInstallArguments(
+            packageNames = listOf("httpx[socks]>=0.27"),
+            upgrade = false,
+            trustedHost = false
+        )
+        assertEquals("httpx[socks]>=0.27", arguments.last())
+    }
+
+    @Test
+    fun forwardsPreferBinaryToPipInstallArguments() {
+        val arguments = OfficialPythonPackageManager.buildInstallArguments(
+            packageNames = listOf("sample-package"),
+            upgrade = false,
+            trustedHost = false,
+            preferBinary = true
+        )
+        assertTrue(arguments.contains("--prefer-binary"))
+    }
     @Test
     fun addsRuntimeOverlayAsThePipTarget() {
         val target = java.io.File("/data/user/0/org.droidpy/files/py_user/lib/python/runtimes/official-jni/3.15/cp315/android_aarch64/site-packages")

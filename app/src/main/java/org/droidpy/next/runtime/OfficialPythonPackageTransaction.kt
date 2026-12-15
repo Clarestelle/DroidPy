@@ -18,6 +18,7 @@ internal class OfficialPythonPackageTransaction(
         stagingDirectory: File,
         upgrade: Boolean,
         trustedHost: Boolean,
+        preferBinary: Boolean,
         onOutput: (String) -> Unit
     ) -> Int,
     private val discover: (File) -> List<PythonStagedDistributionPlanner.StagedDistribution>,
@@ -50,7 +51,8 @@ internal class OfficialPythonPackageTransaction(
         packageName: String,
         upgrade: Boolean,
         trustedHost: Boolean,
-        onOutput: (String) -> Unit
+        onOutput: (String) -> Unit,
+        preferBinary: Boolean = false
     ): Result {
         var staging: File? = null
         val published = mutableListOf<String>()
@@ -62,6 +64,7 @@ internal class OfficialPythonPackageTransaction(
                 stage,
                 upgrade,
                 trustedHost,
+                preferBinary,
                 onOutput
             )
             if (pipExitCode != 0) {
@@ -164,7 +167,8 @@ internal class OfficialPythonPackageTransaction(
                 packageName = packageName,
                 upgrade = true,
                 trustedHost = trustedHost,
-                onOutput = onOutput
+                onOutput = onOutput,
+                preferBinary = false
             )
             published += result.installedDistributions
             if (result.exitCode != 0) {
