@@ -79,7 +79,8 @@ internal object PythonInstalledDistributionRecord {
     private fun resolveSafeFile(root: File, candidate: File): File {
         val lexicalPath = candidate.absoluteFile.toPath().normalize()
         require(lexicalPath != root.toPath() && lexicalPath.startsWith(root.toPath())) {
-            "Distribution staging path escapes its isolated directory"
+            "Distribution staging path escapes its isolated directory " +
+                "(relative=${diagnosticRelativePath(root, candidate)})"
         }
         var current = root
         val relative = root.toPath().relativize(lexicalPath)
@@ -95,6 +96,13 @@ internal object PythonInstalledDistributionRecord {
         }
         return canonical
     }
+
+    private fun diagnosticRelativePath(root: File, candidate: File): String =
+        runCatching {
+            root.toPath().relativize(candidate.absoluteFile.toPath()).toString()
+        }.getOrDefault(candidate.name)
+            .replace(Regex("[\\p{Cntrl}]"), "?")
+            .take(160)
 
     /** Small strict CSV reader for RECORD's three-column format, including quoted commas. */
     private fun parseCsv(input: String): List<List<String>> {

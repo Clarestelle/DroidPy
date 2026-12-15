@@ -193,7 +193,12 @@ internal object PythonStagedDistributionPlanner {
     private fun resolveSafeFile(root: File, candidate: File): File {
         val lexical = candidate.absoluteFile.toPath().normalize()
         require(lexical != root.toPath() && lexical.startsWith(root.toPath())) {
-            "Distribution staging path escapes its isolated directory"
+            val relative = runCatching {
+                root.toPath().relativize(candidate.absoluteFile.toPath()).toString()
+            }.getOrDefault(candidate.name)
+                .replace(Regex("[\\p{Cntrl}]"), "?")
+                .take(160)
+            "Distribution manifest path escapes its isolated directory (relative=$relative)"
         }
         var current = root
         for (segment in root.toPath().relativize(lexical)) {

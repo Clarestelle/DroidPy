@@ -47,9 +47,10 @@ class PythonInstalledDistributionRecordTest {
         val outside = File(root.parentFile, "outside.py").apply { writeText("unsafe") }
         val record = createRecord(root, "../outside.py,,\n")
         try {
-            assertThrows(IllegalArgumentException::class.java) {
+            val error = assertThrows(IllegalArgumentException::class.java) {
                 PythonInstalledDistributionRecord.read(root, record)
             }
+            assertTrue(error.message.orEmpty().contains("../outside.py"))
         } finally {
             outside.delete()
         }
