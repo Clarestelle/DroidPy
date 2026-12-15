@@ -1893,7 +1893,7 @@ def clipboard_set(text):
      * A launcher file can survive an incomplete bootstrap or point to a broken runtime.
      * Only report Python as installed after the embedded interpreter actually starts.
      */
-    private fun probePythonVersion(): String? {
+    private fun probePythonRuntimeInfo(): PythonLegacyRuntimeInfo? {
         val binDir = File(usrDir, "bin")
         val pyBin = listOf(
             File(binDir, "python"),
@@ -1911,16 +1911,18 @@ def clipboard_set(text):
         var outputFile: File? = null
         return try {
             val tmpDir = File(workspaceDir.parentFile!!, "tmp").apply { mkdirs() }
-            val probeOutput = File.createTempFile("droidpy-python-health-", ".txt", tmpDir)
+            val probeOutput = File.createTempFile("droidpy-python-runtime-", ".json", tmpDir)
             outputFile = probeOutput
-            val pb = ProcessBuilder(
-                pyBin.absolutePath,
-                "-c",
-                "import sys; print('.'.join(str(part) for part in sys.version_info[:3]))"
-            )
+            val probeCode = "import json,sys,sysconfig; print(json.dumps({" +
+                "\"version\":\"%d.%d.%d\" % sys.version_info[:3]," +
+                "\"soabi\":sysconfig.get_config_var(\"SOABI\")," +
+                "\"platform\":sysconfig.get_platform()" +
+                "}, separators=(',',':')))"
+            val pb = ProcessBuilder(pyBin.absolutePath, "-c", probeCode)
             pb.directory(workspaceDir)
             pb.redirectErrorStream(true)
             pb.redirectOutput(probeOutput)
+            // Probe without shared-site additions: identity discovery must not depend on itself.
             pb.environment().putAll(buildEnv())
             val runningProcess = pb.start()
             process = runningProcess
@@ -1941,10 +1943,7 @@ def clipboard_set(text):
             } else if (runningProcess.exitValue() != 0 || !probeOutput.isFile) {
                 null
             } else {
-                probeOutput.readText(Charsets.UTF_8)
-                    .lineSequence()
-                    .map { it.trim() }
-                    .firstOrNull { it.matches(Regex("\\d+\\.\\d+\\.\\d+")) }
+                PythonLegacyRuntimeInfo.parse(probeOutput.readText(Charsets.UTF_8))
             }
         } catch (error: Exception) {
             appendNativeLog("Health", "Python runtime probe failed: ${error.javaClass.simpleName}: ${error.message}")
@@ -2975,7 +2974,7 @@ def clipboard_set(text):
                     val legacyPythonVersion = if (selectedOfficialRuntime == null) {
                         val pythonInitialized = isPythonEnvironmentInitialized()
                         val pythonPackageInstalled = pythonInitialized && isPythonPackageInstalled()
-                        if (pythonPackageInstalled) probePythonVersion() else null
+                        if (pythonPackageInstalled) probePythonRuntimeInfo()?.version else null
                     } else null
                     val pythonVersion = selectedOfficialRuntime?.version?.toString() ?: legacyPythonVersion
                     if (pythonVersion != null && lastLoggedPythonVersion != pythonVersion) {
@@ -4761,8 +4760,21 @@ def clipboard_set(text):
                     val requestingEnvironmentId = layout.environmentIdFor(runtimeIdentity)
                     runtimeVersionsByEnvironmentId[requestingEnvironmentId] =
                         (runtimeVersionsByEnvironmentId[requestingEnvironmentId].orEmpty() + runtime.version.toString())
+
+                    // Termux is a separate Python provider. Probe its live interpreter instead
+                    // of inferring ABI/platform from the Android device architecture.
+                    val legacyRuntimeInfo = if (isPythonPackageInstalled()) {
+                        probePythonRuntimeInfo()
+                    } else null
+                    val legacyRuntimeIdentity = legacyRuntimeInfo?.toPackageStoreIdentity()
+                    val legacyEnvironmentId = legacyRuntimeIdentity?.let(layout::environmentIdFor)
+                    if (legacyRuntimeInfo != null && legacyEnvironmentId != null) {
+                        runtimeVersionsByEnvironmentId[legacyEnvironmentId] =
+                            setOf(legacyRuntimeInfo.version)
+                    }
                     val runtimeOwnerIds = (
                         runtimeIdentities.values.map(layout::environmentIdFor).toSet() +
+                            listOfNotNull(legacyEnvironmentId) +
                             sharedRegistry.ownerEnvironmentIds()
                         )
                     val sharedRuntimeVersions = PythonSharedRuntimeOwnerVersionResolver.resolve(
@@ -4773,6 +4785,7 @@ def clipboard_set(text):
                     appendNativeLog(
                         "PythonPackage",
                         "Shared package compatibility inventory owners=${runtimeOwnerIds.size + 1} " +
+                            "termuxProbed=${legacyRuntimeInfo != null} " +
                             "resolvedVersions=${sharedRuntimeVersions.sorted().joinToString()} " +
                             "sharedEligible=${sharedRuntimeVersions.isNotEmpty()}"
                     )
