@@ -204,6 +204,76 @@ class PythonRuntimeOverlayRegistryTest {
     }
 
     @Test
+    fun replacementRejectsFilesOwnedByAnotherDistributionBeforeMutation() = withOverlay { overlay ->
+        val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
+        val otherModule = File(overlay, "other.py").apply { writeText("OTHER = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(oldModule), listOf("demo.py")), listOf(oldModule)
+        )
+        registry.registerInstalled(
+            plan("other", listOf(otherModule), listOf("other.py")), listOf(otherModule)
+        )
+
+        val staging = File(overlay.parentFile, "staging").apply { mkdirs() }
+        val replacement = File(staging, "other.py").apply { writeText("REPLACEMENT = True\\n") }
+        val replacementPlan = PythonStagedDistributionPlanner.DistributionPlan(
+            distribution = "demo",
+            version = "2.0",
+            placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+            reason = "Runtime-specific wheel",
+            files = listOf(
+                PythonStagedDistributionPlanner.PlannedFile(
+                    replacement, "other.py", sha256RecordHash(replacement), replacement.length()
+                )
+            )
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            registry.replaceInstalled(staging, replacementPlan)
+        }
+
+        assertEquals("OLD = True\\n", oldModule.readText())
+        assertEquals("OTHER = True\\n", otherModule.readText())
+        assertEquals(
+            listOf("demo", "other"),
+            registry.installedDistributions().map { it.name }
+        )
+    }
+
+    @Test
+    fun replacementRejectsUnownedExistingDestinationBeforeMutation() = withOverlay { overlay ->
+        val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
+        val unrelated = File(overlay, "unowned.py").apply { writeText("KEEP = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(oldModule), listOf("demo.py")), listOf(oldModule)
+        )
+
+        val staging = File(overlay.parentFile, "staging").apply { mkdirs() }
+        val replacement = File(staging, "unowned.py").apply { writeText("REPLACEMENT = True\\n") }
+        val replacementPlan = PythonStagedDistributionPlanner.DistributionPlan(
+            distribution = "demo",
+            version = "2.0",
+            placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+            reason = "Runtime-specific wheel",
+            files = listOf(
+                PythonStagedDistributionPlanner.PlannedFile(
+                    replacement, "unowned.py", sha256RecordHash(replacement), replacement.length()
+                )
+            )
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            registry.replaceInstalled(staging, replacementPlan)
+        }
+
+        assertEquals("OLD = True\\n", oldModule.readText())
+        assertEquals("KEEP = True\\n", unrelated.readText())
+        assertEquals("1.0", registry.installedDistributions().single().version)
+    }
+
+    @Test
     fun replacementRollbackFailurePreservesRecoveryBackup() = withOverlay { overlay ->
         val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
         val registry = PythonRuntimeOverlayRegistry(overlay)
