@@ -197,11 +197,9 @@ class TermuxRuntimeManager(context: Context) {
                             if (parts.size == 2) symlinks.add(parts[0] to parts[1])
                         }
                     } else {
-                        val outFile = File(tempDir, entry.name)
-                        if (!outFile.canonicalPath.startsWith(tempCanonical)) {
-                            zis.closeEntry()
-                            entry = zis.nextEntry
-                            continue
+                        val outFile = TermuxBootstrapPathGuard.resolveArchiveEntry(tempDir, entry.name)
+                        if (outFile == tempDir && !entry.isDirectory) {
+                            throw IllegalStateException("Termux bootstrap archive contains an invalid root file entry")
                         }
                         if (entry.isDirectory) {
                             outFile.mkdirs()
@@ -225,8 +223,9 @@ class TermuxRuntimeManager(context: Context) {
                                 usrDir.absolutePath
                             else -> target
                         }
-                        val link = File(tempDir, linkPath)
+                        val link = TermuxBootstrapPathGuard.resolveSymlinkPath(tempDir, linkPath)
                         link.parentFile?.mkdirs()
+                        TermuxBootstrapPathGuard.verifySymlinkParent(tempDir, link)
                         android.system.Os.symlink(fixedTarget, link.absolutePath)
                     } catch (_: Exception) {
                     }
