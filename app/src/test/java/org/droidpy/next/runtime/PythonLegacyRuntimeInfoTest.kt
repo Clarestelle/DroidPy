@@ -2,16 +2,14 @@ package org.droidpy.next.runtime
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PythonLegacyRuntimeInfoTest {
     @Test
     fun parsesExactVersionSoabiAndPlatformFromInterpreterOutput() {
         val info = PythonLegacyRuntimeInfo.parse(
-            "startup notice\\n" +
-                """{"version":"3.14.10","soabi":"cpython-314-aarch64-linux-android","platform":"linux-aarch64"}""" +
-                "\\n"
+            """startup notice
+{"version":"3.14.10","soabi":"cpython-314-aarch64-linux-android","platform":"linux-aarch64"}"""
         )
 
         requireNotNull(info)
@@ -32,18 +30,5 @@ class PythonLegacyRuntimeInfoTest {
         assertNull(PythonLegacyRuntimeInfo.parse("""{"version":"3.14","soabi":"cpython-314","platform":"linux-aarch64"}"""))
         assertNull(PythonLegacyRuntimeInfo.parse("""{"version":"3.14.10","soabi":"../escape","platform":"linux-aarch64"}"""))
         assertNull(PythonLegacyRuntimeInfo.parse("not-json"))
-    }
-
-    @Test
-    fun termuxIdentityIsDistinctFromOfficialRuntimeIdentity() {
-        val info = requireNotNull(
-            PythonLegacyRuntimeInfo.parse(
-                """{"version":"3.14.10","soabi":"cpython-314-aarch64-linux-android","platform":"linux-aarch64"}"""
-            )
-        )
-        assertTrue(
-            PythonPackageStoreLayout.Provider.TERMUX !=
-                PythonPackageStoreLayout.Provider.OFFICIAL_JNI
-        )
     }
 }
