@@ -2076,6 +2076,14 @@ def clipboard_set(text):
             "LC_ALL" to "en_US.UTF-8",
             "APT_CONFIG" to File(usrDir, "etc/apt/apt.conf").absolutePath
         )
+        val selectedOfficialRuntime = PythonRuntimeLaunchResolver(appContext.filesDir, usrDir)
+            .resolveOfficialRuntime()
+        env["DROIDPY_PYTHON_PROVIDER"] = if (selectedOfficialRuntime != null) "official-jni" else "termux"
+        if (selectedOfficialRuntime != null) {
+            // The token is inherited only by app-private terminal processes; never log it.
+            bridgeEndpoint?.url?.let { env["DROIDPY_BRIDGE_URL"] = it }
+            env["DROIDPY_BRIDGE_TOKEN"] = token
+        }
         val clangBin = listOf(File(usrDir, "bin/clang"), File(usrDir, "bin/aarch64-linux-android-clang")).firstOrNull { it.exists() }
         if (clangBin != null) {
             clangBin.setExecutable(true, false)
@@ -4425,7 +4433,15 @@ def clipboard_set(text):
         if (PythonPackageRoutingPolicy.isPipCommand(command) &&
             PythonRuntimeLaunchResolver(appContext.filesDir, usrDir).resolveOfficialRuntime() != null
         ) {
-            return "echo 'DroidPy: PyPI package operations are temporarily paused for the selected official CPython runtime. No Termux Python packages were changed.' >&2; exit 126"
+            // Terminal pip install is handled by the managed launcher, which forwards
+            // supported requests to /official-pip-stream. Do not route other pip actions
+            // to the Termux interpreter while the official runtime is selected.
+            val terminalPipInstall = Regex(
+                """^\\s*(?:pip3?|(?:[^\\s;&|]+/)?pip)\\s+install\\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(command)
+            if (terminalPipInstall) return command
+            return "echo 'DroidPy: official CPython terminal currently supports pip install PACKAGE [--upgrade]; no Termux Python package operation was run.' >&2; exit 126"
         }
         // Only rewrite a single, unambiguous pip install; preserve custom shell commands.
         // Match both short Python commands and DroidPy's absolute app-private interpreter path.
