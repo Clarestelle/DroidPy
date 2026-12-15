@@ -273,7 +273,8 @@ class OfficialPythonRuntimeSessionTest {
             assertTrue(source.startsWith("import runpy" + '\n' + "import sys" + '\n'))
             assertFalse(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
             assertTrue(Regex("""(?m)^finally:$""").containsMatchIn(source))
-            assertTrue(Regex("""(?m)^\s+sys\.meta_path\[:\] = _droidpy_original_meta_path$""").containsMatchIn(source))
+            assertTrue(Regex("""(?m)^\s+sys\.meta_path\[:\] = \[$""").containsMatchIn(source))
+            assertTrue(source.contains("finder for finder in sys.meta_path"))
 
             val nonInstallSource = session.buildModuleRunnerSource("pip", listOf("list", "--format=json"))
             assertTrue(nonInstallSource.contains("_droidpy_pip_main(sys.argv[1:])"))
