@@ -82,20 +82,18 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
     }
 
     /**
-     * Lists every file path already claimed by shared distributions, including records with no
-     * owners whose directories have not yet been cleaned up. Only the requesting runtime's
-     * sole-owned prior versions of packages being replaced are excluded.
+     * Lists file paths claimed by other shared distributions, including unowned directories
+     * awaiting cleanup. Every previous version of a package being replaced is excluded because
+     * the replacement will update the requesting compatible runtime owners atomically.
      */
     fun existingInstalledPaths(
         excludingEnvironmentId: String,
         replacingPackageNames: Set<String>
     ): Set<String> = withRegistryLock {
-        val environmentId = validateEnvironmentId(excludingEnvironmentId)
+        validateEnvironmentId(excludingEnvironmentId)
         val replacingNames = replacingPackageNames.map(::normalizePackageName).toSet()
         loadRecords()
-            .filterNot { record ->
-                record.name in replacingNames && record.owners == setOf(environmentId)
-            }
+            .filterNot { record -> record.name in replacingNames }
             .flatMap { record ->
                 val directory = record.toPublicPackage().directory
                 require(!Files.isSymbolicLink(directory.toPath()) && directory.isDirectory) {
@@ -199,10 +197,30 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         packageDirectory: File,
         environmentId: String,
         compatibilityKey: String
+    ): OwnerReplacementResult = replaceOwnerPackages(
+        packageName = packageName,
+        version = version,
+        packageDirectory = packageDirectory,
+        environmentIds = setOf(environmentId),
+        compatibilityKey = compatibilityKey
+    )
+
+    /**
+     * Atomically selects one compatible package version for every supplied runtime owner.
+     * Previous versions lose all selected owners in the same registry write; owners outside the
+     * supplied set keep their existing version and directory.
+     */
+    fun replaceOwnerPackages(
+        packageName: String,
+        version: String,
+        packageDirectory: File,
+        environmentIds: Set<String>,
+        compatibilityKey: String
     ): OwnerReplacementResult = withRegistryLock {
         val name = normalizePackageName(packageName)
         validateVersion(version)
-        val targetOwner = validateEnvironmentId(environmentId)
+        val targetOwners = environmentIds.map(::validateEnvironmentId).toSortedSet()
+        require(targetOwners.isNotEmpty()) { "At least one Python runtime owner is required" }
         validateCompatibilityKey(compatibilityKey)
         val directory = validatePackageDirectory(packageDirectory, mustExist = true)
         val relative = root.toPath().relativize(directory.toPath()).toString()
@@ -216,26 +234,29 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
             require(existing.relativeDirectory == relative) {
                 "A shared package identity cannot point to multiple directories"
             }
-            existing.copy(owners = existing.owners + targetOwner).also {
+            existing.copy(owners = existing.owners + targetOwners).also {
                 records[targetIndex] = it
             }
         } else {
-            Record(name, version, relative, compatibilityKey, setOf(targetOwner)).also(records::add)
+            Record(name, version, relative, compatibilityKey, targetOwners).also(records::add)
         }
         val installedIndex = if (targetIndex >= 0) targetIndex else records.lastIndex
 
         val released = mutableListOf<ReleaseResult>()
         records.indices.forEach { index ->
             val record = records[index]
-            if (index != installedIndex && record.name == name && targetOwner in record.owners) {
-                val updatedOwners = record.owners - targetOwner
-                records[index] = record.copy(owners = updatedOwners)
-                released += ReleaseResult(
-                    removedOwner = true,
-                    remainingOwners = updatedOwners,
-                    packageDirectory = record.toPublicPackage().directory,
-                    safeToDelete = updatedOwners.isEmpty()
-                )
+            if (index != installedIndex && record.name == name) {
+                val removedOwners = record.owners intersect targetOwners
+                if (removedOwners.isNotEmpty()) {
+                    val updatedOwners = record.owners - targetOwners
+                    records[index] = record.copy(owners = updatedOwners)
+                    released += ReleaseResult(
+                        removedOwner = true,
+                        remainingOwners = updatedOwners,
+                        packageDirectory = record.toPublicPackage().directory,
+                        safeToDelete = updatedOwners.isEmpty()
+                    )
+                }
             }
         }
         writeRecords(records)

@@ -176,22 +176,52 @@ class PythonStagedDistributionPlannerTest {
     }
 
     @Test
-    fun keepsConsoleScriptsOutOfSharedPackageStorage() = withStaging { root ->
+    fun sharesPurePythonFilesWhileKeepingConsoleScriptsRuntimeSpecific() = withStaging { root ->
+        val initial = createManifest(root, "httpx/__init__.py", "httpx-0.28.1.dist-info")
+        File(root, "bin/httpx").apply {
+            parentFile?.mkdirs()
+            writeText("#!/usr/bin/env python3\n")
+        }
+        initial.recordFile.appendText("\nbin/httpx,,")
+        val manifest = PythonInstalledDistributionRecord.read(root, initial.recordFile)
+        val result = PythonStagedDistributionPlanner.plan(
+            root, listOf(staged(manifest, "httpx", "0.28.1"))
+        ).single()
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON, result.placement)
+        assertEquals(
+            listOf("httpx-0.28.1.dist-info/RECORD", "httpx/__init__.py"),
+            result.files.map { it.relativePath }
+        )
+        assertEquals(listOf("bin/httpx"), result.runtimeSpecificFiles.map { it.relativePath })
+        assertNull(result.reason)
+    }
+
+    @Test
+    fun consoleScriptWithoutPortablePackageFilesStaysInRuntimeOverlay() = withStaging { root ->
         val manifest = createManifest(root, "bin/httpx")
         val result = plannerResult(root, manifest)
 
         assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
-        assertTrue(result.reason.orEmpty().contains("runtime-specific"))
+        assertTrue(result.reason.orEmpty().contains("portable package files"))
     }
 
     @Test
     fun derivesIntegrityForPipGeneratedRootConsoleScriptsWithBlankRecordFields() = withStaging { root ->
-        val manifest = createManifest(root, "bin/httpx")
-        val result = plannerResult(root, manifest)
+        val initial = createManifest(root, "httpx/__init__.py", "httpx-0.28.1.dist-info")
+        File(root, "bin/httpx").apply {
+            parentFile?.mkdirs()
+            writeText("#!/usr/bin/env python3\n")
+        }
+        initial.recordFile.appendText("\nbin/httpx,,")
+        val manifest = PythonInstalledDistributionRecord.read(root, initial.recordFile)
+        val result = PythonStagedDistributionPlanner.plan(
+            root, listOf(staged(manifest, "httpx", "0.28.1"))
+        ).single()
         val script = File(root, "bin/httpx")
-        val planned = result.files.single { it.relativePath == "bin/httpx" }
+        val planned = result.runtimeSpecificFiles.single { it.relativePath == "bin/httpx" }
 
-        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
+        assertEquals(PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON, result.placement)
         assertTrue(planned.expectedHash.orEmpty().startsWith("sha256="))
         assertEquals(script.length(), planned.expectedSize)
     }

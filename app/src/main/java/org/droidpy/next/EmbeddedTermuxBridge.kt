@@ -1157,11 +1157,13 @@ class EmbeddedTermuxBridge(
 import base64
 import importlib
 import importlib.abc
+import json
 import os
 import re
 import shutil
 import ssl
 import sys
+import sysconfig
 
 # Explicitly activate pip's configured user base so installed distributions remain importable.
 try:
@@ -1182,6 +1184,45 @@ try:
                 site.addsitedir(_droidpy_site)
 except Exception:
     pass
+
+# Resolve shared package directories from the live ownership registry on every Termux
+# interpreter start. This makes packages installed after the shell was opened immediately
+# visible to the native Termux Python without requiring a terminal restart.
+def _droidpy_add_shared_packages():
+    try:
+        user_base = os.environ.get("PYTHONUSERBASE")
+        if not user_base:
+            return
+        python_root = os.path.join(user_base, "lib", "python")
+        shared_root = os.path.realpath(os.path.join(python_root, "site-packages"))
+        registry_path = os.path.join(python_root, ".droidpy-shared-packages.json")
+        soabi = sysconfig.get_config_var("SOABI")
+        platform = sysconfig.get_platform()
+        if not soabi or not platform:
+            return
+        environment_id = "termux:%d.%d:%s:%s" % (
+            sys.version_info[0], sys.version_info[1], soabi, platform
+        )
+        with open(registry_path, "r", encoding="utf-8") as registry_file:
+            registry = json.load(registry_file)
+        for record in registry.get("packages", []):
+            if environment_id not in record.get("owners", []):
+                continue
+            relative = record.get("directory")
+            if not isinstance(relative, str) or relative.startswith(("/", "\\")):
+                continue
+            segments = relative.replace("\\", "/").split("/")
+            if any(segment in ("", ".", "..") for segment in segments):
+                continue
+            package_path = os.path.realpath(os.path.join(shared_root, *segments))
+            if os.path.commonpath((shared_root, package_path)) != shared_root:
+                continue
+            if os.path.isdir(package_path):
+                site.addsitedir(package_path)
+    except Exception:
+        pass
+
+_droidpy_add_shared_packages()
 
 _DROIDPY_CA_FILE = None
 _DROIDPY_CA_TEXT = None
@@ -4837,7 +4878,8 @@ def clipboard_set(text):
 
                     // Termux is a separate Python provider. Probe its live interpreter instead
                     // of inferring ABI/platform from the Android device architecture.
-                    val legacyRuntimeInfo = if (isPythonPackageInstalled()) {
+                    val termuxPythonInstalled = isPythonPackageInstalled()
+                    val legacyRuntimeInfo = if (termuxPythonInstalled) {
                         probePythonRuntimeInfo(forceRefresh = true)
                     } else null
                     val legacyRuntimeIdentity = legacyRuntimeInfo?.toPackageStoreIdentity()
@@ -4851,16 +4893,29 @@ def clipboard_set(text):
                             listOfNotNull(legacyEnvironmentId) +
                             sharedRegistry.ownerEnvironmentIds()
                         )
-                    val sharedRuntimeVersions = PythonSharedRuntimeOwnerVersionResolver.resolve(
+                    val resolvedRuntimeVersions = PythonSharedRuntimeOwnerVersionResolver.resolve(
                         ownerEnvironmentIds = runtimeOwnerIds,
                         requestingEnvironmentId = requestingEnvironmentId,
                         runtimeVersionsByEnvironmentId = runtimeVersionsByEnvironmentId
                     ).orEmpty()
+                    // If Termux Python is installed but its live ABI/platform probe failed,
+                    // do not publish a "shared" package that the Termux interpreter cannot own.
+                    val sharedRuntimeVersions = if (termuxPythonInstalled && legacyRuntimeInfo == null) {
+                        emptySet()
+                    } else {
+                        resolvedRuntimeVersions
+                    }
+                    val sharedOwnerEnvironmentIds = if (sharedRuntimeVersions.isNotEmpty()) {
+                        runtimeVersionsByEnvironmentId.keys.toSet()
+                    } else {
+                        setOf(requestingEnvironmentId)
+                    }
                     appendNativeLog(
                         "PythonPackage",
                         "Shared package compatibility inventory owners=${runtimeOwnerIds.size} " +
-                            "termuxProbed=${legacyRuntimeInfo != null} " +
+                            "termuxInstalled=$termuxPythonInstalled termuxProbed=${legacyRuntimeInfo != null} " +
                             "resolvedVersions=${sharedRuntimeVersions.sorted().joinToString()} " +
+                            "sharedOwners=${sharedOwnerEnvironmentIds.size} " +
                             "sharedEligible=${sharedRuntimeVersions.isNotEmpty()}"
                     )
                     val transaction = OfficialPythonPackageTransaction(
@@ -4888,6 +4943,9 @@ def clipboard_set(text):
                         evaluateRequiresPython = { specifier, versions ->
                             requiresPythonEvaluator.evaluate(specifier, versions)
                         },
+                        sharedOwnerPackageNames = {
+                            sharedRegistry.packagesFor(requestingEnvironmentId).map { it.name }.toSet()
+                        },
                         existingSharedPaths = { replacingPackageNames ->
                             sharedRegistry.existingInstalledPaths(
                                 excludingEnvironmentId = requestingEnvironmentId,
@@ -4900,7 +4958,40 @@ def clipboard_set(text):
                                 plan = plan,
                                 sharedSitePackages = directories.sharedPurePython,
                                 environmentId = requestingEnvironmentId,
-                                compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython()
+                                compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython(),
+                                additionalEnvironmentIds = sharedOwnerEnvironmentIds - requestingEnvironmentId
+                            )
+                            val overlayRegistry = PythonRuntimeOverlayRegistry(directories.runtimeSitePackages)
+                            val normalizedName = plan.distribution.lowercase().replace(Regex("[-_.]+"), "-")
+                            val existingOverlay = overlayRegistry.installedDistributions()
+                                .any { it.name == normalizedName }
+                            if (plan.runtimeSpecificFiles.isNotEmpty()) {
+                                val consoleScriptPlan = plan.copy(
+                                    placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+                                    reason = "Generated console scripts are runtime-specific",
+                                    files = plan.runtimeSpecificFiles,
+                                    runtimeSpecificFiles = emptyList()
+                                )
+                                if (existingOverlay) {
+                                    PythonRuntimeOverlayInstaller.upgrade(
+                                        stagingDirectory = staging,
+                                        plan = consoleScriptPlan,
+                                        runtimeSitePackages = directories.runtimeSitePackages
+                                    )
+                                } else {
+                                    PythonRuntimeOverlayInstaller.install(
+                                        stagingDirectory = staging,
+                                        plan = consoleScriptPlan,
+                                        runtimeSitePackages = directories.runtimeSitePackages
+                                    )
+                                }
+                            } else if (existingOverlay) {
+                                overlayRegistry.uninstall(plan.distribution)
+                            }
+                            appendNativeLog(
+                                "PythonPackage",
+                                "Shared package committed name=$normalizedName owners=${sharedResult.installedPackage.owners.size} " +
+                                    "runtimeScripts=${plan.runtimeSpecificFiles.size}"
                             )
                             if (sharedResult.cleanupPending.isNotEmpty()) {
                                 appendNativeLog(
@@ -4908,6 +4999,7 @@ def clipboard_set(text):
                                     "Shared package cleanup pending count=${sharedResult.cleanupPending.size}"
                                 )
                             }
+                        }
                         }
                     )
                 transaction

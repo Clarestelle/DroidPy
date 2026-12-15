@@ -62,6 +62,7 @@ jobs:
       - name: Validate crawler monitor Python tests
         run: |
           python3 -m py_compile app/src/main/assets/python/droidpy_crawler_monitor.py
+          python3 -c "import ast; from pathlib import Path; ast.parse(Path('app/src/main/assets/python/droidpy_python.py').read_text(encoding='utf-8'))"
           PYTHONPATH=app/src/main/assets/python python3 -m unittest discover -s app/src/test/python -v
 
       - name: Validate real HTTPX sync and async integration

@@ -44,6 +44,31 @@ class PythonSharedPackageInstallerTest {
     }
 
     @Test
+    fun installRegistersEveryCompatibleRuntimeOwnerInOneTransaction() {
+        withStore { staging, sharedRoot ->
+            val module = stagedModule(staging, "demo", "1.0")
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val installer = PythonSharedPackageInstaller(registry)
+
+            val result = installer.install(
+                stagingDirectory = staging,
+                plan = sharedPlan(module),
+                sharedSitePackages = sharedRoot,
+                environmentId = "official-jni:3.15",
+                compatibilityKey = compatibilityKey(),
+                additionalEnvironmentIds = setOf("termux:3.14", "official-jni:3.14")
+            )
+
+            assertEquals(
+                setOf("official-jni:3.15", "official-jni:3.14", "termux:3.14"),
+                result.installedPackage.owners
+            )
+            assertEquals(1, registry.packagesFor("termux:3.14").size)
+            assertEquals(1, registry.packagesFor("official-jni:3.14").size)
+        }
+    }
+
+    @Test
     fun replacingLastOwnedVersionDeletesOldDirectoryAfterRegistryUpdate() {
         withStore { staging, sharedRoot ->
             val registry = SharedPythonPackageRegistry(sharedRoot)

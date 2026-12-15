@@ -63,6 +63,7 @@ class SharedPythonPackageRegistryTest {
             File(unowned, "stale.py").writeText("value = 3")
 
             registry.register("alpha", "1.0", replacing, requesting, key)
+            registry.register("alpha", "1.0", replacing, other, key)
             registry.register("beta", "1.0", sharedByTwo, requesting, key)
             registry.register("beta", "1.0", sharedByTwo, other, key)
             registry.register("stale", "1.0", unowned, requesting, key)
@@ -208,6 +209,38 @@ class SharedPythonPackageRegistryTest {
             assertEquals(listOf("2.0"), registry.packagesFor("official-jni:3.14").map { it.version })
             assertEquals(listOf("1.0"), registry.packagesFor("termux:3.14").map { it.version })
             assertEquals(listOf("1.0"), registry.packagesFor("official-jni:3.15").map { it.version })
+        }
+    }
+
+    @Test
+    fun replacingMultipleRuntimeOwnersChangesTheirVersionInOneRegistryUpdate() {
+        withStore { sharedRoot ->
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val key = compatibilityKey()
+            val oldDirectory = File(sharedRoot, "httpx/0.27.0/key/site-packages").apply { mkdirs() }
+            val newDirectory = File(sharedRoot, "httpx/0.28.1/key/site-packages").apply { mkdirs() }
+            registry.register("httpx", "0.27.0", oldDirectory, "official-jni:3.15", key)
+            registry.register("httpx", "0.27.0", oldDirectory, "termux:3.14", key)
+            registry.register("httpx", "0.27.0", oldDirectory, "official-jni:3.13", key)
+
+            val result = registry.replaceOwnerPackages(
+                packageName = "httpx",
+                version = "0.28.1",
+                packageDirectory = newDirectory,
+                environmentIds = setOf("official-jni:3.15", "termux:3.14"),
+                compatibilityKey = key
+            )
+
+            assertEquals(
+                setOf("official-jni:3.15", "termux:3.14"),
+                result.installedPackage.owners
+            )
+            assertEquals(1, result.releasedPackages.size)
+            assertEquals(setOf("official-jni:3.13"), result.releasedPackages.single().remainingOwners)
+            assertFalse(result.releasedPackages.single().safeToDelete)
+            assertEquals(listOf("0.28.1"), registry.packagesFor("official-jni:3.15").map { it.version })
+            assertEquals(listOf("0.28.1"), registry.packagesFor("termux:3.14").map { it.version })
+            assertEquals(listOf("0.27.0"), registry.packagesFor("official-jni:3.13").map { it.version })
         }
     }
 

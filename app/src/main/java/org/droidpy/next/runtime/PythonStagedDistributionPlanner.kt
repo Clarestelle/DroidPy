@@ -37,13 +37,16 @@ internal object PythonStagedDistributionPlanner {
         val version: String,
         val placement: Placement,
         val reason: String?,
-        val files: List<PlannedFile>
+        val files: List<PlannedFile>,
+        val runtimeSpecificFiles: List<PlannedFile> = emptyList()
     )
 
     private data class Prepared(
         val name: String,
         val version: String,
         val files: List<PlannedFile>,
+        val sharedFiles: List<PlannedFile>,
+        val runtimeSpecificFiles: List<PlannedFile>,
         var reason: String?
     )
 
@@ -69,6 +72,15 @@ internal object PythonStagedDistributionPlanner {
             val identityValid = name != null && version.isNotEmpty() &&
                 '/' !in version && '\\' !in version && '\u0000' !in version
             val files = runCatching { resolveManifestFiles(root, staged.manifest) }.getOrNull()
+            val allFiles = files.orEmpty()
+            val consoleScripts = allFiles.filter { isGeneratedConsoleScript(it.relativePath) }
+            val sharedFiles = allFiles.filterNot {
+                isGeneratedConsoleScript(it.relativePath) || isRuntimeSpecificPath(it.relativePath)
+            }
+            val hasPortablePackageContent = sharedFiles.any { !isDistributionMetadataPath(it.relativePath) }
+            val hasOtherRuntimeSpecificFiles = allFiles.any {
+                isRuntimeSpecificPath(it.relativePath) && !isGeneratedConsoleScript(it.relativePath)
+            }
             val reason = when {
                 !identityValid -> "Distribution identity is invalid"
                 inspection.placement != PythonWheelCompatibilityInspector.Placement.SHARED_PURE_PYTHON_CANDIDATE ->
@@ -79,11 +91,20 @@ internal object PythonStagedDistributionPlanner {
                     runtimePythonVersions,
                     satisfiesRequiresPython
                 ) -> "Requires-Python is not satisfied by every runtime owner or cannot be evaluated"
-                files.any { isRuntimeSpecificPath(it.relativePath) } ->
+                hasOtherRuntimeSpecificFiles ->
                     "Installed distribution contains runtime-specific or startup-path files"
+                !hasPortablePackageContent ->
+                    "Distribution has no portable package files to share"
                 else -> null
             }
-            Prepared(name ?: inspection.distribution, version, files.orEmpty(), reason)
+            Prepared(
+                name ?: inspection.distribution,
+                version,
+                allFiles,
+                sharedFiles,
+                consoleScripts,
+                reason
+            )
         }
 
         // A duplicated distribution identity is ambiguous; do not choose a winner.
@@ -94,29 +115,38 @@ internal object PythonStagedDistributionPlanner {
 
         // Never let two distributions claim the same file, or overwrite a file already in shared storage.
         val candidateOwners = mutableMapOf<String, MutableList<Int>>()
+        val consoleScriptOwners = mutableMapOf<String, MutableList<Int>>()
         prepared.forEachIndexed { index, item ->
             if (item.reason == null) {
-                item.files.forEach { file ->
+                item.sharedFiles.forEach { file ->
                     candidateOwners.getOrPut(file.relativePath) { mutableListOf() }.add(index)
+                }
+                item.runtimeSpecificFiles.forEach { file ->
+                    consoleScriptOwners.getOrPut(file.relativePath) { mutableListOf() }.add(index)
                 }
             }
         }
         candidateOwners.filterValues { it.size > 1 }.values.flatten().distinct().forEach {
             prepared[it].reason = "Another staged distribution claims the same installed file"
         }
+        consoleScriptOwners.filterValues { it.size > 1 }.values.flatten().distinct().forEach {
+            prepared[it].reason = "Another staged distribution claims the same runtime console script"
+        }
         prepared.forEach { item ->
-            if (item.reason == null && item.files.any { it.relativePath in existingPaths }) {
+            if (item.reason == null && item.sharedFiles.any { it.relativePath in existingPaths }) {
                 item.reason = "An installed file already exists in shared storage"
             }
         }
 
         return prepared.map { item ->
+            val shared = item.reason == null
             DistributionPlan(
                 distribution = item.name,
                 version = item.version,
-                placement = if (item.reason == null) Placement.SHARED_PURE_PYTHON else Placement.RUNTIME_OVERLAY,
+                placement = if (shared) Placement.SHARED_PURE_PYTHON else Placement.RUNTIME_OVERLAY,
                 reason = item.reason,
-                files = item.files
+                files = if (shared) item.sharedFiles else item.files,
+                runtimeSpecificFiles = if (shared) item.runtimeSpecificFiles else emptyList()
             )
         }
     }
@@ -192,10 +222,9 @@ internal object PythonStagedDistributionPlanner {
             // with empty hash and size fields. They are runtime-specific and never shared.
             // Derive integrity metadata from the isolated staged bytes so promotion still
             // verifies both the source and the published copy without trusting blank RECORD data.
-            val generatedConsoleScript = isGeneratedConsoleScript(relative) &&
-                entry.hash.isNullOrBlank() && entry.size == null
-            val expectedHash = if (generatedConsoleScript) sha256(source) else entry.hash
-            val expectedSize = if (generatedConsoleScript) Files.size(source.toPath()) else entry.size
+            val generatedConsoleScript = isGeneratedConsoleScript(relative)
+            val expectedHash = if (generatedConsoleScript && entry.hash.isNullOrBlank()) sha256(source) else entry.hash
+            val expectedSize = if (generatedConsoleScript && entry.size == null) Files.size(source.toPath()) else entry.size
             PlannedFile(source, relative, expectedHash, expectedSize)
         }.sortedBy { it.relativePath }
     }
@@ -248,6 +277,9 @@ internal object PythonStagedDistributionPlanner {
     }
 
     private fun identityKey(name: String, version: String): String = "$name\u0000$version"
+
+    private fun isDistributionMetadataPath(relativePath: String): Boolean =
+        relativePath.split('/').any { it.endsWith(".dist-info") || it.endsWith(".egg-info") }
 
     private fun isRuntimeSpecificPath(relativePath: String): Boolean {
         val path = relativePath.lowercase()

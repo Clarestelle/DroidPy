@@ -25,6 +25,7 @@ internal class OfficialPythonPackageTransaction(
     private val runtimePythonVersions: Set<String> = emptySet(),
     private val evaluateRequiresPython: ((specifier: String, versions: Set<String>) -> Map<String, Boolean>)? = null,
     private val existingSharedPaths: ((replacingPackageNames: Set<String>) -> Set<String>)? = null,
+    private val sharedOwnerPackageNames: (() -> Set<String>)? = null,
     private val publishShared: ((
         stagingDirectory: File,
         plan: PythonStagedDistributionPlanner.DistributionPlan
@@ -78,42 +79,61 @@ internal class OfficialPythonPackageTransaction(
 
             val replacingPackageNames = discovered.map { normalizeName(it.inspection.distribution) }.toSet()
             val installedSharedPaths = existingSharedPaths?.invoke(replacingPackageNames).orEmpty()
-            val plans = if (
-                runtimePythonVersions.isNotEmpty() && evaluateRequiresPython != null
-            ) {
+            val sharedPublishingAvailable =
+                runtimePythonVersions.isNotEmpty() &&
+                    evaluateRequiresPython != null &&
+                    publishShared != null
+            val plans = if (sharedPublishingAvailable) {
                 PythonStagedDistributionPlanner.planWithRequiresPythonEvaluator(
                     stagingDirectory = stage,
                     distributions = discovered,
                     existingSharedPaths = installedSharedPaths,
                     runtimePythonVersions = runtimePythonVersions,
-                    evaluateRequiresPython = evaluateRequiresPython
+                    evaluateRequiresPython = requireNotNull(evaluateRequiresPython)
                 )
             } else {
-                // Missing owner inventory or PEP 440 evaluator fails closed to runtime overlays.
+                // Missing owner inventory, evaluator, or shared publisher must fail closed,
+                // including distributions without an explicit Requires-Python field.
                 PythonStagedDistributionPlanner.plan(
                     stagingDirectory = stage,
                     distributions = discovered,
                     existingSharedPaths = installedSharedPaths,
                     runtimePythonVersions = emptySet()
-                )
+                ).map { plan ->
+                    if (plan.placement == PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON) {
+                        plan.copy(
+                            placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+                            reason = "Complete shared runtime inventory or publisher is unavailable",
+                            files = plan.files + plan.runtimeSpecificFiles,
+                            runtimeSpecificFiles = emptyList()
+                        )
+                    } else plan
+                }
             }
             require(plans.isNotEmpty()) { "No installable distributions were discovered" }
 
             val registry = PythonRuntimeOverlayRegistry(runtimeSitePackages)
-            val registeredNames = registry.installedDistributions()
+            val sharedOwnedNames = sharedOwnerPackageNames?.invoke()
+                .orEmpty()
+                .map(::normalizeName)
+                .toSet()
+            val overlayRegisteredNames = registry.installedDistributions()
                 .map { normalizeName(it.name) }
                 .toSet()
+            val blockingRegisteredNames = overlayRegisteredNames - sharedOwnedNames
 
             plans.forEach { originalPlan ->
                 // Keep an existing overlay package in that overlay. Moving it to shared storage
                 // before safely releasing its old RECORD-owned files could shadow the new copy.
                 val plan = if (
                     originalPlan.placement == PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON &&
-                    normalizeName(originalPlan.distribution) in registeredNames
+                    normalizeName(originalPlan.distribution) in blockingRegisteredNames
                 ) {
                     originalPlan.copy(
                         placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
-                        reason = "Existing runtime overlay retained to prevent stale import shadowing"
+                        reason = "Existing runtime overlay retained to prevent stale import shadowing",
+                        files = originalPlan.files + originalPlan.runtimeSpecificFiles,
+                        runtimeSpecificFiles = emptyList()
                     )
                 } else originalPlan
 
@@ -126,7 +146,7 @@ internal class OfficialPythonPackageTransaction(
                     publish(
                         stage,
                         plan,
-                        normalizeName(plan.distribution) in registeredNames
+                        normalizeName(plan.distribution) in overlayRegisteredNames
                     )
                 }
                 published += "${plan.distribution}==${plan.version}"

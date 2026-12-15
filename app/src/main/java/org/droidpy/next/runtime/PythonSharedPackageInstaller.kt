@@ -24,7 +24,8 @@ internal class PythonSharedPackageInstaller(
         plan: PythonStagedDistributionPlanner.DistributionPlan,
         sharedSitePackages: File,
         environmentId: String,
-        compatibilityKey: String
+        compatibilityKey: String,
+        additionalEnvironmentIds: Set<String> = emptySet()
     ): InstallResult {
         require(plan.placement == PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON) {
             "Runtime-overlay distributions cannot be installed in shared storage"
@@ -49,11 +50,11 @@ internal class PythonSharedPackageInstaller(
         )
 
         val replacement = try {
-            registry.replaceOwnerPackage(
+            registry.replaceOwnerPackages(
                 packageName = plan.distribution,
                 version = plan.version,
                 packageDirectory = promotedDirectory,
-                environmentId = environmentId,
+                environmentIds = additionalEnvironmentIds + environmentId,
                 compatibilityKey = compatibilityKey
             )
         } catch (error: Exception) {

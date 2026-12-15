@@ -130,6 +130,141 @@ class OfficialPythonPackageTransactionTest {
     }
 
     @Test
+    fun missingSharedRuntimeInventoryFailsClosedEvenWhenRequiresPythonIsAbsent() {
+        val root = Files.createTempDirectory("droidpy-package-fail-closed").toFile()
+        try {
+            val overlay = File(root, "overlay").apply { mkdirs() }
+            val stagingRoot = File(root, "staging").apply { mkdirs() }
+            var publishedPlan: PythonStagedDistributionPlanner.DistributionPlan? = null
+            val transaction = OfficialPythonPackageTransaction(
+                runtimeSitePackages = overlay,
+                stagingRoot = stagingRoot,
+                installToStaging = { _, staging, _, _, _, _ ->
+                    File(staging, "sample_pkg/__init__.py").apply {
+                        parentFile?.mkdirs()
+                        writeText("value = 1")
+                    }
+                    File(staging, "sample-1.0.dist-info/RECORD").apply {
+                        parentFile?.mkdirs()
+                        writeText("sample_pkg/__init__.py,,\nsample-1.0.dist-info/RECORD,,")
+                    }
+                    0
+                },
+                discover = { staging ->
+                    val record = File(staging, "sample-1.0.dist-info/RECORD")
+                    listOf(
+                        PythonStagedDistributionPlanner.StagedDistribution(
+                            PythonWheelCompatibilityInspector.Inspection(
+                                "sample", "1.0", null,
+                                PythonWheelCompatibilityInspector.Placement.SHARED_PURE_PYTHON_CANDIDATE,
+                                null
+                            ),
+                            PythonInstalledDistributionRecord.read(staging, record)
+                        )
+                    )
+                },
+                publish = { _, plan, _ -> publishedPlan = plan }
+            )
+
+            val result = transaction.install("sample", false, false, {})
+
+            assertEquals(0, result.exitCode)
+            assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, publishedPlan?.placement)
+            assertTrue(publishedPlan?.reason.orEmpty().contains("inventory or publisher"))
+            assertTrue(publishedPlan?.runtimeSpecificFiles.orEmpty().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sharedOwnedPackageWithConsoleScriptRemainsSharedOnUpgrade() {
+        val root = Files.createTempDirectory("droidpy-package-shared-console-script").toFile()
+        try {
+            val overlay = File(root, "overlay").apply { mkdirs() }
+            val existingStage = File(root, "existing-stage").apply { mkdirs() }
+            val oldScript = File(existingStage, "bin/httpx").apply {
+                parentFile?.mkdirs()
+                writeText("#!/system/bin/sh\n")
+            }
+            val oldScriptHash = "sha256=" + java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(oldScript.readBytes()))
+            PythonRuntimeOverlayInstaller.install(
+                stagingDirectory = existingStage,
+                plan = PythonStagedDistributionPlanner.DistributionPlan(
+                    distribution = "httpx",
+                    version = "0.27.0",
+                    placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+                    reason = "legacy console script",
+                    files = listOf(
+                        PythonStagedDistributionPlanner.PlannedFile(
+                            oldScript, "bin/httpx", oldScriptHash, oldScript.length()
+                        )
+                    )
+                ),
+                runtimeSitePackages = overlay
+            )
+
+            val stagingRoot = File(root, "staging").apply { mkdirs() }
+            var sharedPlan: PythonStagedDistributionPlanner.DistributionPlan? = null
+            var overlayPlan: PythonStagedDistributionPlanner.DistributionPlan? = null
+            val transaction = OfficialPythonPackageTransaction(
+                runtimeSitePackages = overlay,
+                stagingRoot = stagingRoot,
+                installToStaging = { _, staging, _, _, _, _ ->
+                    File(staging, "httpx/__init__.py").apply {
+                        parentFile?.mkdirs()
+                        writeText("__version__ = '0.28.1'\n")
+                    }
+                    File(staging, "bin/httpx").apply {
+                        parentFile?.mkdirs()
+                        writeText("#!/system/bin/sh\n")
+                    }
+                    File(staging, "httpx-0.28.1.dist-info/RECORD").apply {
+                        parentFile?.mkdirs()
+                        writeText(
+                            "httpx/__init__.py,,\nbin/httpx,,\nhttpx-0.28.1.dist-info/RECORD,,"
+                        )
+                    }
+                    0
+                },
+                discover = { staging ->
+                    listOf(
+                        PythonStagedDistributionPlanner.StagedDistribution(
+                            PythonWheelCompatibilityInspector.Inspection(
+                                "httpx", "0.28.1", null,
+                                PythonWheelCompatibilityInspector.Placement.SHARED_PURE_PYTHON_CANDIDATE,
+                                null
+                            ),
+                            PythonInstalledDistributionRecord.read(
+                                staging, File(staging, "httpx-0.28.1.dist-info/RECORD")
+                            )
+                        )
+                    )
+                },
+                runtimePythonVersions = setOf("3.14.10", "3.15.3"),
+                evaluateRequiresPython = { _, versions -> versions.associateWith { true } },
+                sharedOwnerPackageNames = { setOf("httpx") },
+                publishShared = { _, plan -> sharedPlan = plan },
+                publish = { _, plan, _ -> overlayPlan = plan }
+            )
+
+            val result = transaction.install("httpx", true, false, {})
+
+            assertEquals(0, result.exitCode)
+            assertEquals(PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON, sharedPlan?.placement)
+            assertEquals(
+                listOf("httpx-0.28.1.dist-info/RECORD", "httpx/__init__.py"),
+                sharedPlan?.files?.map { it.relativePath }
+            )
+            assertEquals(listOf("bin/httpx"), sharedPlan?.runtimeSpecificFiles?.map { it.relativePath })
+            assertEquals(null, overlayPlan)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsStagingRootInsideRuntimeOverlay() {
         val root = Files.createTempDirectory("droidpy-package-transaction").toFile()
         try {
