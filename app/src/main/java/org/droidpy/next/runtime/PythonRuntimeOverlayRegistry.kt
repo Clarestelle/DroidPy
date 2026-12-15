@@ -112,8 +112,9 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
             }
             writeRecords(records.filterNot { it.name == normalizedName })
         } catch (error: Exception) {
+            val rollbackFailures = mutableListOf<Exception>()
             moved.asReversed().forEach { (original, backup) ->
-                runCatching {
+                try {
                     require(!Files.exists(original.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                         "Cannot restore runtime package over a newly-created file"
                     }
@@ -121,10 +122,23 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                         "Cannot recreate runtime package directory during rollback"
                     }
                     Files.move(backup.toPath(), original.toPath())
+                } catch (rollbackError: Exception) {
+                    rollbackFailures += rollbackError
                 }
             }
-            quarantine.deleteRecursively()
-            throw error
+            if (rollbackFailures.isEmpty()) {
+                quarantine.deleteRecursively()
+                throw error
+            }
+
+            // Never delete the only remaining copy of package files when rollback is incomplete.
+            val rollbackError = IllegalStateException(
+                "Runtime overlay uninstall rollback was incomplete; recovery files remain at " +
+                    quarantine.absolutePath,
+                error
+            )
+            rollbackFailures.forEach(rollbackError::addSuppressed)
+            throw rollbackError
         }
 
         // Inventory ownership is now committed. A failed cleanup leaves only quarantined files,

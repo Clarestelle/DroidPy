@@ -93,6 +93,31 @@ class PythonRuntimeOverlayRegistryTest {
     }
 
     @Test
+    fun uninstallRestoresOwnedFilesWhenInventoryCommitFails() = withOverlay { overlay ->
+        val module = File(overlay, "demo.py").apply { writeText("DEMO = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(module), listOf("demo.py")), listOf(module)
+        )
+        val outside = Files.createTempFile("droidpy-overlay-registry-target", ".tmp")
+        val temporaryRegistry = File(
+            overlay.parentFile,
+            ".droidpy-runtime-overlay-packages.json.tmp"
+        )
+        try {
+            Files.createSymbolicLink(temporaryRegistry.toPath(), outside)
+            assertThrows(IllegalArgumentException::class.java) {
+                registry.uninstall("demo")
+            }
+            assertTrue(module.isFile)
+            assertEquals(listOf("demo"), registry.installedDistributions().map { it.name })
+        } finally {
+            Files.deleteIfExists(temporaryRegistry.toPath())
+            Files.deleteIfExists(outside)
+        }
+    }
+
+    @Test
     fun uninstallOfUnknownDistributionDoesNotChangeInventory() = withOverlay { overlay ->
         val module = File(overlay, "demo.py").apply { writeText("DEMO = True\\n") }
         val registry = PythonRuntimeOverlayRegistry(overlay)
