@@ -4921,19 +4921,19 @@ def clipboard_set(text):
                         .filterNot { it.lowercase().replace(Regex("[-_.]+"), "-") in protectedPackages }
                         .distinctBy { it.lowercase().replace(Regex("[-_.]+"), "-") }
                     if (upgradeTargets.isEmpty()) {
-                        sendEvent("stdout", "所有可管理的套件均為最新版本。\\n")
+                        sendEvent("stdout", "所有可管理的套件均為最新版本。\n")
                         0
                     } else {
-                        sendEvent("stdout", "準備逐一安全升級 ${upgradeTargets.size} 個套件。\\n")
+                        sendEvent("stdout", "準備逐一安全升級 ${upgradeTargets.size} 個套件。\n")
                         val result = createPackageTransaction().upgradeAll(
                             packageNames = upgradeTargets,
                             trustedHost = trustedHost,
                             onOutput = { sendEvent("stdout", it) }
                         )
                         result.installedDistributions.forEach {
-                            sendEvent("stdout", "DroidPy 已提交 $it 至執行環境。\\n")
+                            sendEvent("stdout", "DroidPy 已提交 $it 至執行環境。\n")
                         }
-                        result.failure?.let { sendEvent("stderr", "$it\\n") }
+                        result.failure?.let { sendEvent("stderr", "$it\n") }
                         result.exitCode
                     }
                 }
