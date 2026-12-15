@@ -13,6 +13,12 @@ This is a responsibility boundary, not a requirement to collapse the code into t
 
 ## 1. Interface System
 
+The official CPython provider runs in a dedicated Android `:python` service process. The
+Interface System continues to communicate only through `RuntimeGateway`; process identity,
+Binder/Messenger transport and native interpreter state remain inside the Native Runtime System.
+The existing loopback HTTP bridge remains a compatibility facade during migration, and the
+interactive terminal continues to use its real PTY.
+
 Owns:
 - Jetpack Compose workspace, editor, terminal presentation, settings, browser presentation, and navigation.
 - Theme, layout adaptation, gestures, dialogs, and Android IME presentation.
