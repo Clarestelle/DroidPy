@@ -309,15 +309,25 @@ internal class OfficialPythonRuntimeSession(
                 _droidpy_pip_install._prevent_further_imports = (
                     lambda **_kwargs: contextlib.nullcontext()
                 )
-                _droidpy_original_meta_path = list(sys.meta_path)
                 try:
                     from pip._internal.cli.main import main as _droidpy_pip_main
                     raise SystemExit(_droidpy_pip_main(sys.argv[1:]))
                 finally:
+                    # pip 26.3 installs a process-wide audit hook that cannot be
+                    # unregistered. Its policy is controlled by this active-token
+                    # set, so always release tokens before returning to user code.
+                    _droidpy_pip_install._ACTIVE_INSTALLATIONS.clear()
+                    _droidpy_import_blocker = getattr(
+                        _droidpy_pip_install, "_IMPORT_BLOCKER", None
+                    )
+                    if _droidpy_import_blocker is not None:
+                        sys.meta_path[:] = [
+                            finder for finder in sys.meta_path
+                            if finder is not _droidpy_import_blocker
+                        ]
                     _droidpy_pip_install._prevent_further_imports = (
                         _droidpy_original_prevent_further_imports
                     )
-                    sys.meta_path[:] = _droidpy_original_meta_path
                 """.trimIndent()
             } else {
                 """
