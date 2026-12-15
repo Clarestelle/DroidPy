@@ -450,6 +450,157 @@ class PythonRuntimeOverlayRegistryTest {
     }
 
     @Test
+    fun upgradeRecoveryCanResumeAfterAnEarlierRecoveryWasInterrupted() = withOverlay { overlay ->
+        val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
+        val oldHelper = File(overlay, "demo/helper.py").apply {
+            parentFile?.mkdirs()
+            writeText("HELPER = True\\n")
+        }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        val previous = registry.registerInstalled(
+            plan("demo", listOf(oldModule, oldHelper), listOf("demo.py", "demo/helper.py")),
+            listOf(oldModule, oldHelper)
+        )
+        val transaction = Files.createTempDirectory(
+            overlay.toPath(), ".droidpy-overlay-upgrade-"
+        ).toFile()
+        val backupHelper = File(transaction, "backup/demo/helper.py").apply {
+            parentFile?.mkdirs()
+        }
+        Files.move(oldHelper.toPath(), backupHelper.toPath())
+
+        val replacementSource = File(overlay.parentFile, "replacement-source.py").apply {
+            writeText("NEW = True\\n")
+        }
+        val extraSource = File(overlay.parentFile, "replacement-extra.py").apply {
+            writeText("EXTRA = True\\n")
+        }
+        val replacement = PythonRuntimeOverlayRegistry.InstalledDistribution(
+            "demo", "2.0", listOf("demo.py", "demo_extra.py")
+        )
+        val journal = JSONObject()
+            .put("schema_version", 2)
+            .put("operation", "replace")
+            .put(
+                "previous",
+                JSONObject()
+                    .put("name", previous.name)
+                    .put("version", previous.version)
+                    .put("files", JSONArray().put("demo.py").put("demo/helper.py"))
+            )
+            .put(
+                "replacement",
+                JSONObject()
+                    .put("name", replacement.name)
+                    .put("version", replacement.version)
+                    .put("files", JSONArray().put("demo.py").put("demo_extra.py"))
+            )
+            .put(
+                "replacement_files",
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("path", "demo.py")
+                            .put("size", replacementSource.length())
+                            .put("sha256", sha256RecordHash(replacementSource).substringAfter('='))
+                    )
+                    .put(
+                        JSONObject()
+                            .put("path", "demo_extra.py")
+                            .put("size", extraSource.length())
+                            .put("sha256", sha256RecordHash(extraSource).substringAfter('='))
+                    )
+            )
+        File(transaction, "journal.json").writeText(journal.toString(), Charsets.UTF_8)
+
+        // Model a crash halfway through recovery: one previous file is already restored,
+        // while another still resides in the transaction backup.
+        assertTrue(oldModule.isFile)
+        assertTrue(backupHelper.isFile)
+        assertFalse(File(overlay, "demo_extra.py").exists())
+
+        val recovered = PythonRuntimeOverlayRegistry(overlay)
+
+        assertEquals("OLD = True\\n", oldModule.readText())
+        assertEquals("HELPER = True\\n", File(overlay, "demo/helper.py").readText())
+        assertEquals(listOf(previous), recovered.installedDistributions())
+        assertFalse(transaction.exists())
+    }
+
+    @Test
+    fun upgradeRecoveryCleansBackupsAfterInventoryCommit() = withOverlay { overlay ->
+        val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        val previous = registry.registerInstalled(
+            plan("demo", listOf(oldModule), listOf("demo.py")), listOf(oldModule)
+        )
+        val transaction = Files.createTempDirectory(
+            overlay.toPath(), ".droidpy-overlay-upgrade-"
+        ).toFile()
+        val oldBackup = File(transaction, "backup/demo.py").apply {
+            parentFile?.mkdirs()
+        }
+        Files.move(oldModule.toPath(), oldBackup.toPath())
+        val newModule = File(overlay, "demo.py").apply { writeText("NEW = True\\n") }
+        val newExtra = File(overlay, "demo_extra.py").apply { writeText("EXTRA = True\\n") }
+        val replacement = PythonRuntimeOverlayRegistry.InstalledDistribution(
+            "demo", "2.0", listOf("demo.py", "demo_extra.py")
+        )
+        val journal = JSONObject()
+            .put("schema_version", 2)
+            .put("operation", "replace")
+            .put(
+                "previous",
+                JSONObject()
+                    .put("name", previous.name)
+                    .put("version", previous.version)
+                    .put("files", JSONArray().put("demo.py"))
+            )
+            .put(
+                "replacement",
+                JSONObject()
+                    .put("name", replacement.name)
+                    .put("version", replacement.version)
+                    .put("files", JSONArray().put("demo.py").put("demo_extra.py"))
+            )
+            .put(
+                "replacement_files",
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("path", "demo.py")
+                            .put("size", newModule.length())
+                            .put("sha256", sha256RecordHash(newModule).substringAfter('='))
+                    )
+                    .put(
+                        JSONObject()
+                            .put("path", "demo_extra.py")
+                            .put("size", newExtra.length())
+                            .put("sha256", sha256RecordHash(newExtra).substringAfter('='))
+                    )
+            )
+        File(transaction, "journal.json").writeText(journal.toString(), Charsets.UTF_8)
+        val registryRows = JSONArray().put(
+            JSONObject()
+                .put("name", replacement.name)
+                .put("version", replacement.version)
+                .put("files", JSONArray().put("demo.py").put("demo_extra.py"))
+        )
+        File(overlay.parentFile, ".droidpy-runtime-overlay-packages.json").writeText(
+            JSONObject().put("schema_version", 1).put("packages", registryRows).toString(),
+            Charsets.UTF_8
+        )
+
+        val recovered = PythonRuntimeOverlayRegistry(overlay)
+
+        assertEquals("NEW = True\\n", newModule.readText())
+        assertEquals("EXTRA = True\\n", newExtra.readText())
+        assertFalse(oldBackup.exists())
+        assertFalse(transaction.exists())
+        assertEquals(listOf(replacement), recovered.installedDistributions())
+    }
+
+    @Test
     fun recoversInterruptedUninstallAfterProcessRestart() = withOverlay { overlay ->
         val module = File(overlay, "demo.py").apply { writeText("DEMO = True\\n") }
         val metadata = File(overlay, "demo.dist-info/RECORD").apply {
