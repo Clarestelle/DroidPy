@@ -49,10 +49,11 @@ internal class OfficialPythonPackageTransaction(
         var staging: File? = null
         val published = mutableListOf<String>()
         try {
-            staging = createStagingDirectory()
+            val stage = createStagingDirectory()
+            staging = stage
             val pipExitCode = installToStaging(
                 packageName,
-                staging,
+                stage,
                 upgrade,
                 trustedHost,
                 onOutput
@@ -61,14 +62,14 @@ internal class OfficialPythonPackageTransaction(
                 return Result(pipExitCode, emptyList(), "pip staging failed (exit=$pipExitCode)")
             }
 
-            val discovered = discover(staging)
+            val discovered = discover(stage)
             require(discovered.isNotEmpty()) {
                 "pip completed without producing any installed distribution metadata"
             }
 
             // An empty runtime set deliberately makes every shared candidate fail closed.
             val plans = PythonStagedDistributionPlanner.plan(
-                stagingDirectory = staging,
+                stagingDirectory = stage,
                 distributions = discovered,
                 runtimePythonVersions = emptySet()
             )
@@ -81,7 +82,7 @@ internal class OfficialPythonPackageTransaction(
 
             plans.forEach { plan ->
                 publish(
-                    staging,
+                    stage,
                     plan,
                     replacingRegisteredPackage = normalizeName(plan.distribution) in registeredNames
                 )
