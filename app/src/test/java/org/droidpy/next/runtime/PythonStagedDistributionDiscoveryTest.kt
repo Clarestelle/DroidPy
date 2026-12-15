@@ -145,7 +145,7 @@ class PythonStagedDistributionDiscoveryTest {
         }
         File(root, "$distInfo/RECORD").apply {
             parentFile?.mkdirs()
-            writeText((files.keys + extraRecordEntries + "$distInfo/RECORD").joinToString("\n") { "$it,," })
+            writeText((files.keys.filterNot { it == "bin/httpx" } + extraRecordEntries + "$distInfo/RECORD").joinToString("\n") { "$it,," })
         }
     }
 
