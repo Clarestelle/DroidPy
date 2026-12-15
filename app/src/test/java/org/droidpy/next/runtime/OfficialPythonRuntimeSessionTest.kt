@@ -256,6 +256,11 @@ class OfficialPythonRuntimeSessionTest {
             assertTrue(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
             assertTrue(source.contains("_droidpy_original_meta_path = list(sys.meta_path)"))
             assertTrue(source.contains("sys.meta_path[:] = _droidpy_original_meta_path"))
+            assertTrue(source.startsWith("import runpy" + '\n' + "import sys" + '\n'))
+            assertTrue(Regex("""(?m)^_droidpy_original_meta_path = list\(sys\.meta_path\)$""").containsMatchIn(source))
+            assertTrue(Regex("""(?m)^    runpy\.run_module\('pip', run_name="__main__"\)$""").containsMatchIn(source))
+            assertTrue(Regex("""(?m)^finally:$""").containsMatchIn(source))
+            assertTrue(Regex("""(?m)^    sys\.meta_path\[:\] = _droidpy_original_meta_path$""").containsMatchIn(source))
             assertTrue(source.contains("finally:"))
             var rejected = false
             try {

@@ -35,7 +35,7 @@ class PythonInstalledDistributionRecordTest {
     @Test
     fun normalizesHarmlessDotSegmentsWhileKeepingResolvedPathsInsideStaging() = withStaging { root ->
         File(root, "present.py").writeText("safe")
-        val record = createRecord(root, "nested/../present.py,,4\\n")
+        val record = createRecord(root, "nested/../present.py,,4\n")
 
         val manifest = PythonInstalledDistributionRecord.read(root, record)
 

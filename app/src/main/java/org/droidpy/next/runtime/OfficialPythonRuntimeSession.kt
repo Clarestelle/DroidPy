@@ -290,14 +290,14 @@ internal class OfficialPythonRuntimeSession(
         } else {
             "runpy.run_module(${pythonLiteral(module)}, run_name=\"__main__\")"
         }
-        return """
+        val runnerPrefix = """
             import runpy
             import sys
 
             sys.path[:0] = [$searchPaths]
             sys.argv = [$argv]
-            $moduleExecution
         """.trimIndent()
+        return "$runnerPrefix\n$moduleExecution"
     }
 
     fun writeInput(data: String) {
