@@ -66,7 +66,9 @@ class OfficialPythonPackageManagerTest {
         )
 
         assertTrue(source.contains("sys.path[:0] = ['${target.canonicalPath}']"))
-        assertTrue(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
+        assertTrue(source.contains("from pip._internal.cli.main import main as _droidpy_pip_main"))
+        assertTrue(source.contains("_droidpy_pip_main(sys.argv[1:])"))
+        assertFalse(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
         session.close()
     }
 
