@@ -170,7 +170,7 @@ internal object PythonRuntimeOverlayPromoter {
     }
 
     private fun normalizeRelativePath(raw: String): String {
-        require(raw.isNotBlank() && '\\\\' !in raw && '\u0000' !in raw) {
+        require(raw.isNotBlank() && '\\' !in raw && raw.none { it.code == 0 }) {
             "Runtime-overlay manifest contains an unsafe path"
         }
         val path = java.nio.file.Paths.get(raw)
