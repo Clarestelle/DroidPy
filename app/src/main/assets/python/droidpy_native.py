@@ -369,7 +369,7 @@ def _parse_official_pip_install_arguments(pip_arguments: list[str]) -> tuple[str
     package = packages[0]
     requirement_pattern = (
         r"[A-Za-z0-9][A-Za-z0-9._+-]*"
-        r"(?:\[A-Za-z0-9._,-]+\])?"
+        r"(?:\[[A-Za-z0-9._,-]+\])?"
         r"(?:===|==|~=|!=|<=|>=|<|>)?"
         r"[A-Za-z0-9.*+!_-]*"
     )
