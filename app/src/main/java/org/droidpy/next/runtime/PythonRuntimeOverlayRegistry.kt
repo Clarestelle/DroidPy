@@ -94,7 +94,14 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
      */
     fun replaceInstalled(
         stagingDirectory: File,
-        plan: PythonStagedDistributionPlanner.DistributionPlan
+        plan: PythonStagedDistributionPlanner.DistributionPlan,
+        publish: (
+            File,
+            PythonStagedDistributionPlanner.DistributionPlan,
+            File
+        ) -> List<File> = { source, distribution, destination ->
+            PythonRuntimeOverlayPromoter.promote(source, distribution, destination)
+        }
     ): InstalledDistribution = withRegistryLock {
         require(plan.placement == PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY) {
             "Only runtime-overlay distributions can be replaced here"
@@ -140,11 +147,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                 movedBackups += original to backup
             }
 
-            promotedFiles = PythonRuntimeOverlayPromoter.promote(
-                stagingDirectory = stagingDirectory,
-                plan = plan,
-                runtimeSitePackages = root
-            )
+            promotedFiles = publish(stagingDirectory, plan, root)
             val promotedPaths = promotedFiles.map(::relativePathForExistingFile).sorted()
             require(promotedPaths == nextPaths) {
                 "Promoted replacement files do not match the validated distribution RECORD"
@@ -157,9 +160,19 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         } catch (error: Exception) {
             val rollbackFailures = mutableListOf<Exception>()
 
-            promotedFiles.asReversed().forEach { file ->
+            val failedPublicationFiles = (
+                promotedFiles +
+                    (error as? PythonRuntimeOverlayPromotionException)?.residualFiles.orEmpty()
+                ).distinct()
+            failedPublicationFiles.asReversed().forEach { file ->
                 try {
-                    Files.deleteIfExists(file.toPath())
+                    if (Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        val relative = relativePathForExistingFile(file)
+                        require(relative in nextPaths) {
+                            "Failed publisher reported a file outside the replacement RECORD"
+                        }
+                        Files.deleteIfExists(file.toPath())
+                    }
                 } catch (rollbackError: Exception) {
                     rollbackFailures += rollbackError
                 }

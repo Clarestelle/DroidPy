@@ -13,6 +13,12 @@ import java.util.Base64
  * overwritten: replacement and uninstall require a separate ownership-aware transaction.
  * If a move fails, files already moved by this call are removed on a best-effort basis.
  */
+internal class PythonRuntimeOverlayPromotionException(
+    message: String,
+    val residualFiles: List<File>,
+    cause: Throwable
+) : IllegalStateException(message, cause)
+
 internal object PythonRuntimeOverlayPromoter {
     private data class PreparedFile(
         val source: File,
@@ -97,9 +103,29 @@ internal object PythonRuntimeOverlayPromoter {
             }
             return movedFiles.toList()
         } catch (error: Exception) {
-            movedFiles.asReversed().forEach { it.delete() }
+            val rollbackFailures = mutableListOf<Exception>()
+            movedFiles.asReversed().forEach { file ->
+                try {
+                    Files.deleteIfExists(file.toPath())
+                } catch (rollbackError: Exception) {
+                    rollbackFailures += rollbackError
+                }
+            }
             createdDirectories.asReversed().forEach { directory ->
                 runCatching { Files.deleteIfExists(directory.toPath()) }
+            }
+            if (rollbackFailures.isNotEmpty()) {
+                val residualFiles = movedFiles.filter {
+                    Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS)
+                }
+                val rollbackError = PythonRuntimeOverlayPromotionException(
+                    message = "Runtime overlay promotion rollback was incomplete; " +
+                        "recovery is required for ${residualFiles.size} published file(s)",
+                    residualFiles = residualFiles,
+                    cause = error
+                )
+                rollbackFailures.forEach(rollbackError::addSuppressed)
+                throw rollbackError
             }
             throw error
         } finally {

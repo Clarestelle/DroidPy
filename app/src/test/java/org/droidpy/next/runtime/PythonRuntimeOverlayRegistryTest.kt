@@ -163,6 +163,47 @@ class PythonRuntimeOverlayRegistryTest {
     }
 
     @Test
+    fun replacementPublisherPartialFailureRemovesResidualFilesAndRestoresPreviousFiles() = withOverlay { overlay ->
+        val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(oldModule), listOf("demo.py")), listOf(oldModule)
+        )
+
+        val staging = File(overlay.parentFile, "staging").apply { mkdirs() }
+        val newModule = File(staging, "demo.py").apply { writeText("NEW = True\\n") }
+        val newPlan = PythonStagedDistributionPlanner.DistributionPlan(
+            distribution = "demo",
+            version = "2.0",
+            placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+            reason = "Runtime-specific wheel",
+            files = listOf(
+                PythonStagedDistributionPlanner.PlannedFile(
+                    newModule, "demo.py", sha256RecordHash(newModule), newModule.length()
+                )
+            )
+        )
+
+        var residualFile: File? = null
+        assertThrows(PythonRuntimeOverlayPromotionException::class.java) {
+            registry.replaceInstalled(staging, newPlan) { _, _, runtimeRoot ->
+                residualFile = File(runtimeRoot, "demo.py").apply {
+                    writeText("PARTIAL = True\\n")
+                }
+                throw PythonRuntimeOverlayPromotionException(
+                    message = "Simulated partial publisher rollback failure",
+                    residualFiles = listOf(residualFile!!),
+                    cause = IllegalStateException("Simulated publish failure")
+                )
+            }
+        }
+
+        assertFalse(residualFile!!.exists())
+        assertEquals("OLD = True\\n", oldModule.readText())
+        assertEquals("1.0", registry.installedDistributions().single().version)
+    }
+
+    @Test
     fun replacementInventoryFailureRestoresPreviousFiles() = withOverlay { overlay ->
         val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
         val oldRecord = File(overlay, "demo-1.0.dist-info/RECORD").apply {
