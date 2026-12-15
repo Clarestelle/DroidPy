@@ -48,12 +48,16 @@ internal object PythonInstalledDistributionRecord {
             require(rawPath.isNotBlank()) { "Distribution RECORD contains an empty path" }
             val path = Paths.get(rawPath)
             require(!path.isAbsolute && path.nameCount > 0 &&
-                path.none { it.toString().isEmpty() || it.toString() == "." || it.toString() == ".." } &&
                 '\\' !in rawPath && '\u0000' !in rawPath
             ) { "Distribution RECORD contains an unsafe relative path" }
 
+            // PEP 376 RECORD entries can contain harmless in-root dot segments (for
+            // example package/../bin/tool). Normalize first, then enforce the staging
+            // root boundary and symlink checks in resolveSafeFile below.
             val normalized = path.normalize()
-            require(normalized == path) { "Distribution RECORD path is not normalized" }
+            require(normalized.nameCount > 0 && normalized.toString().isNotBlank()) {
+                "Distribution RECORD contains an empty normalized path"
+            }
             val relative = normalized.toString().replace(File.separatorChar, '/')
             require(seen.add(relative)) { "Distribution RECORD contains a duplicate path" }
             val file = resolveSafeFile(root, File(root, relative))

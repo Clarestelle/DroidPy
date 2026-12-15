@@ -277,13 +277,26 @@ internal class OfficialPythonRuntimeSession(
         val searchPaths = moduleSearchPaths.joinToString(", ") {
             pythonLiteral(it.canonicalPath)
         }
+        val moduleExecution = if (module == "pip") {
+            """
+            _droidpy_original_meta_path = list(sys.meta_path)
+            try:
+                runpy.run_module(${pythonLiteral(module)}, run_name="__main__")
+            finally:
+                # pip installs a process-exit import blocker; DroidPy keeps this
+                # CPython interpreter alive, so restore its prior import finders.
+                sys.meta_path[:] = _droidpy_original_meta_path
+            """.trimIndent()
+        } else {
+            "runpy.run_module(${pythonLiteral(module)}, run_name=\"__main__\")"
+        }
         return """
             import runpy
             import sys
 
             sys.path[:0] = [$searchPaths]
             sys.argv = [$argv]
-            runpy.run_module(${pythonLiteral(module)}, run_name="__main__")
+            $moduleExecution
         """.trimIndent()
     }
 

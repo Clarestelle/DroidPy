@@ -33,6 +33,16 @@ class PythonInstalledDistributionRecordTest {
     }
 
     @Test
+    fun normalizesHarmlessDotSegmentsWhileKeepingResolvedPathsInsideStaging() = withStaging { root ->
+        File(root, "present.py").writeText("safe")
+        val record = createRecord(root, "nested/../present.py,,4\\n")
+
+        val manifest = PythonInstalledDistributionRecord.read(root, record)
+
+        assertTrue(manifest.entries.any { it.relativePath == "present.py" })
+    }
+
+    @Test
     fun rejectsParentTraversal() = withStaging { root ->
         val outside = File(root.parentFile, "outside.py").apply { writeText("unsafe") }
         val record = createRecord(root, "../outside.py,,\n")

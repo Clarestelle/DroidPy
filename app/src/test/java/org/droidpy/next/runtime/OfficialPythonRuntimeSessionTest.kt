@@ -254,6 +254,9 @@ class OfficialPythonRuntimeSessionTest {
             )
             assertTrue(source.contains("sys.argv = ['pip', 'install', 'package with spaces', 'two\\'s', 'C:\\\\temp\\\\wheel.whl']"))
             assertTrue(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
+            assertTrue(source.contains("_droidpy_original_meta_path = list(sys.meta_path)"))
+            assertTrue(source.contains("sys.meta_path[:] = _droidpy_original_meta_path"))
+            assertTrue(source.contains("finally:"))
             var rejected = false
             try {
                 session.buildModuleRunnerSource("../pip", emptyList())
