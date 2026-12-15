@@ -4720,10 +4720,15 @@ def clipboard_set(text):
             if (activeProcessStopRequested) session.interrupt(closeInput = true)
 
             val layout = PythonPackageStoreLayout(appContext.filesDir)
-            val directories = layout.directoriesFor(
-                officialPythonPackageIdentityFor(runtime)
+            val runtimeIdentity = officialPythonPackageIdentityFor(runtime)
+            val directories = layout.directoriesFor(runtimeIdentity)
+            val sharedImportPaths = layout.importPathsFor(runtimeIdentity).drop(1)
+            val manager = OfficialPythonPackageManager(
+                session = session,
+                workingDirectory = workspaceDir,
+                targetDirectory = directories.runtimeSitePackages,
+                additionalModuleSearchPaths = sharedImportPaths
             )
-            val manager = OfficialPythonPackageManager(session, workspaceDir, directories.runtimeSitePackages)
             val trustedHost = request.optBoolean("trustedHost", false)
             val operation = request.optString("operation").trim().lowercase()
             appendNativeLog("PythonPackage", "Official pip operation started operation=$operation runtime=${runtime.version}")

@@ -51,6 +51,35 @@ class OfficialPythonPackageManagerTest {
 
 
     @Test
+    fun keepsRuntimeOverlayAheadOfRegisteredSharedPathsForPip() {
+        val root = java.nio.file.Files.createTempDirectory("droidpy-pip-paths").toFile()
+        try {
+            val overlay = java.io.File(root, "overlay").apply { mkdirs() }
+            val sharedA = java.io.File(root, "shared-a").apply { mkdirs() }
+            val sharedB = java.io.File(root, "shared-b").apply { mkdirs() }
+            val session = OfficialPythonRuntimeSession(
+                initializeRuntime = { "3.15.3" },
+                executeCode = { 0 },
+                interruptRuntime = {}
+            )
+            val manager = OfficialPythonPackageManager(
+                session = session,
+                workingDirectory = root,
+                targetDirectory = overlay,
+                additionalModuleSearchPaths = listOf(sharedA, overlay, sharedB)
+            )
+
+            assertEquals(
+                listOf(overlay.canonicalFile, sharedA.canonicalFile, sharedB.canonicalFile),
+                manager.moduleSearchPathsForPip()
+            )
+            session.close()
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun validatesAnEmptyStagingDirectorySeparateFromTheRuntimeOverlay() {
         val root = java.nio.file.Files.createTempDirectory("droidpy-pip-stage").toFile()
         try {

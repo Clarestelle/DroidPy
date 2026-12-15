@@ -12,9 +12,15 @@ import org.json.JSONArray
 internal class OfficialPythonPackageManager(
     private val session: OfficialPythonRuntimeSession,
     private val workingDirectory: File,
-    private val targetDirectory: File? = null
+    private val targetDirectory: File? = null,
+    private val additionalModuleSearchPaths: List<File> = emptyList()
 ) {
     private val packageTarget = targetDirectory?.canonicalFile
+    private val pipModuleSearchPaths = (
+        listOfNotNull(packageTarget) + additionalModuleSearchPaths
+    ).distinctBy { it.canonicalPath }
+
+    internal fun moduleSearchPathsForPip(): List<File> = pipModuleSearchPaths
 
     init {
         packageTarget?.let {
@@ -103,7 +109,7 @@ internal class OfficialPythonPackageManager(
             module = "pip",
             arguments = arguments,
             workingDirectory = workingDirectory,
-            moduleSearchPaths = listOfNotNull(packageTarget),
+            moduleSearchPaths = pipModuleSearchPaths,
             onOutput = onOutput
         )
     }
