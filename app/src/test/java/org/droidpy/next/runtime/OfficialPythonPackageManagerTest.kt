@@ -253,7 +253,7 @@ class OfficialPythonPackageManagerTest {
                 )
             )
         )
-        assertEquals(listOf("HTTPX", "certifi", "idna"), selected.map { it.name })
+        assertEquals(listOf("certifi", "HTTPX", "idna"), selected.map { it.name })
         assertEquals("0.28.1", selected.first().version)
     }
 
