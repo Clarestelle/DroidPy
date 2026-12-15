@@ -58,7 +58,22 @@ internal object PythonInstalledDistributionRecord {
             require(normalized.nameCount > 0 && normalized.toString().isNotBlank()) {
                 "Distribution RECORD contains an empty normalized path"
             }
-            val relative = normalized.toString().replace(File.separatorChar, '/')
+            // pip --target writes console entry points under <target>/bin but records
+            // them relative to its purelib scheme as ../../bin/<script>. Accept only
+            // this exact pip layout and map it back to the verified staging/bin tree.
+            val stagingRelative = when {
+                normalized.nameCount >= 4 &&
+                    normalized.getName(0).toString() == ".." &&
+                    normalized.getName(1).toString() == ".." &&
+                    normalized.getName(2).toString() == "bin" ->
+                    Paths.get("bin").resolve(normalized.subpath(3, normalized.nameCount))
+                normalized.nameCount > 0 && normalized.getName(0).toString() == ".." ->
+                    throw IllegalArgumentException(
+                        "Distribution RECORD contains an unsupported parent-relative path"
+                    )
+                else -> normalized
+            }
+            val relative = stagingRelative.toString().replace(File.separatorChar, '/')
             require(seen.add(relative)) { "Distribution RECORD contains a duplicate path" }
             val file = resolveSafeFile(root, File(root, relative))
             require(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
