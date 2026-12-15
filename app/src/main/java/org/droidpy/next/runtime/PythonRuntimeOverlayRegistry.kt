@@ -295,7 +295,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         previous: InstalledDistribution
     ) {
         val payload = JSONObject()
-            .put("schema_version", UPGRADE_JOURNAL_SCHEMA)
+            .put("schema_version", UNINSTALL_JOURNAL_SCHEMA)
             .put("operation", "uninstall")
             .put("previous", distributionToJson(previous))
         val temporary = File(transaction, "journal.json.tmp")
@@ -551,7 +551,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                 "Runtime overlay uninstall journal is unsafe"
             }
             val payload = JSONObject(journal.readText(Charsets.UTF_8))
-            require(payload.optInt("schema_version") == UPGRADE_JOURNAL_SCHEMA &&
+            require(payload.optInt("schema_version") == UNINSTALL_JOURNAL_SCHEMA &&
                 payload.optString("operation") == "uninstall"
             ) { "Unsupported runtime overlay uninstall journal" }
             val previous = distributionFromJson(payload.getJSONObject("previous"))
@@ -833,6 +833,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
     private companion object {
         const val SCHEMA_VERSION = 1
         const val UPGRADE_JOURNAL_SCHEMA = 2
+        const val UNINSTALL_JOURNAL_SCHEMA = 1
         const val UPGRADE_TRANSACTION_PREFIX = ".droidpy-overlay-upgrade-"
         const val UNINSTALL_TRANSACTION_PREFIX = ".droidpy-overlay-uninstall-"
         const val REGISTRY_FILE_NAME = ".droidpy-runtime-overlay-packages.json"
