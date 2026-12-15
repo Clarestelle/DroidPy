@@ -170,7 +170,8 @@ internal object PythonStagedDistributionDiscovery {
     private fun isRuntimeSpecificPath(value: String): Boolean {
         val path = value.lowercase()
         val segments = path.split('/')
-        return path.endsWith(".pth") ||
+        return segments.firstOrNull() == "bin" ||
+            path.endsWith(".pth") ||
             NATIVE_SUFFIXES.any(path::endsWith) ||
             segments.any { it == "__pycache__" || it.endsWith(".data") }
     }
