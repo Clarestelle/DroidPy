@@ -10,6 +10,7 @@ import org.droidpy.next.runtime.OfficialPythonPackageEnvironment
 import org.droidpy.next.runtime.OfficialPythonRuntimeSession
 import org.droidpy.next.runtime.PythonRuntimeSlotRegistry
 import org.droidpy.next.runtime.OfficialPythonPackageManager
+import org.droidpy.next.runtime.OfficialPythonPackageTransaction
 import org.droidpy.next.runtime.PythonPackageStoreLayout
 
 import android.Manifest
@@ -4734,28 +4735,56 @@ def clipboard_set(text):
             appendNativeLog("PythonPackage", "Official pip operation started operation=$operation runtime=${runtime.version}")
 
             val exitCode = when (operation) {
-                "install" -> {
+                "install", "upgrade" -> {
                     val packageName = request.optString("package").trim()
-                    manager.install(packageName, upgrade = false, trustedHost = trustedHost) {
-                        sendEvent("stdout", it)
+                    val pythonVersion = session.initialize()
+                    val requiresPythonEvaluator = PythonRequiresPythonEvaluator(session, workspaceDir)
+                    val transaction = OfficialPythonPackageTransaction(
+                        runtimeSitePackages = directories.runtimeSitePackages,
+                        stagingRoot = File(appContext.cacheDir, "python-package-staging"),
+                        installToStaging = { name, staging, isUpgrade, allowTrustedHost, output ->
+                            manager.installToStaging(
+                                packageName = name,
+                                stagingDirectory = staging,
+                                upgrade = isUpgrade,
+                                trustedHost = allowTrustedHost,
+                                onOutput = output
+                            )
+                        },
+                        discover = { staging ->
+                            PythonStagedDistributionDiscovery.discover(
+                                stagingDirectory = staging,
+                                runtimePythonVersion = pythonVersion
+                            ) { specifier, version ->
+                                requiresPythonEvaluator.evaluate(specifier, setOf(version))[version] == true
+                            }
+                        }
+                    )
+                    val result = transaction.install(
+                        packageName = packageName,
+                        upgrade = operation == "upgrade",
+                        trustedHost = trustedHost,
+                        onOutput = { sendEvent("stdout", it) }
+                    )
+                    result.installedDistributions.forEach {
+                        sendEvent("stdout", "DroidPy 已提交 $it 至執行環境。\\n")
                     }
-                }
-                "upgrade" -> {
-                    val packageName = request.optString("package").trim()
-                    manager.install(packageName, upgrade = true, trustedHost = trustedHost) {
-                        sendEvent("stdout", it)
-                    }
+                    result.failure?.let { sendEvent("stderr", "$it\\n") }
+                    result.exitCode
                 }
                 "uninstall" -> {
-                    val packageName = request.optString("package").trim()
-                    manager.uninstall(packageName) { sendEvent("stdout", it) }
+                    sendEvent(
+                        "stderr",
+                        "安全卸載尚未接入套件所有權交易；為避免移除其他執行環境共用的檔案，本次未執行卸載。\\n"
+                    )
+                    1
                 }
                 "upgrade_all" -> {
-                    val packages = request.optJSONArray("packages") ?: JSONArray()
-                    val names = (0 until packages.length()).mapNotNull { index ->
-                        packages.optString(index).takeIf { it.isNotBlank() }
-                    }
-                    manager.upgradeAll(names, trustedHost) { sendEvent("stdout", it) }
+                    sendEvent(
+                        "stderr",
+                        "批次升級尚未接入套件所有權交易；為避免直接改寫執行中的套件目錄，本次未執行升級。\\n"
+                    )
+                    1
                 }
                 "list" -> {
                     manager.listInstalled().forEach { item ->
