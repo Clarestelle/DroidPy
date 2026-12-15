@@ -215,19 +215,25 @@ class TermuxRuntimeManager(context: Context) {
                     entry = zis.nextEntry
                 }
                 symlinks.forEach { (target, linkPath) ->
+                    val fixedTarget = when {
+                        target.startsWith("/data/data/com.termux/files/usr/") ->
+                            usrDir.absolutePath + target.removePrefix("/data/data/com.termux/files/usr")
+                        target == "/data/data/com.termux/files/usr" ->
+                            usrDir.absolutePath
+                        else -> target
+                    }
+                    val link = TermuxBootstrapPathGuard.resolveSymlinkPath(tempDir, linkPath)
+                    require(link.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
+                        "Unable to prepare Termux bootstrap symlink parent: $linkPath"
+                    }
+                    TermuxBootstrapPathGuard.verifySymlinkParent(tempDir, link)
                     try {
-                        val fixedTarget = when {
-                            target.startsWith("/data/data/com.termux/files/usr/") ->
-                                usrDir.absolutePath + target.removePrefix("/data/data/com.termux/files/usr")
-                            target == "/data/data/com.termux/files/usr" ->
-                                usrDir.absolutePath
-                            else -> target
-                        }
-                        val link = TermuxBootstrapPathGuard.resolveSymlinkPath(tempDir, linkPath)
-                        link.parentFile?.mkdirs()
-                        TermuxBootstrapPathGuard.verifySymlinkParent(tempDir, link)
                         android.system.Os.symlink(fixedTarget, link.absolutePath)
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
+                        throw IllegalStateException(
+                            "Unable to create Termux bootstrap symlink $linkPath -> $fixedTarget",
+                            error
+                        )
                     }
                 }
             }
