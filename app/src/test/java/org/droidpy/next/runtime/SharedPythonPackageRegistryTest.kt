@@ -12,6 +12,23 @@ import org.junit.Test
 
 class SharedPythonPackageRegistryTest {
     @Test
+    fun enumeratesEveryEnvironmentThatOwnsARegisteredSharedPackage() {
+        withStore { sharedRoot ->
+            val packageDirectory = File(sharedRoot, "shared/1.0/pure-python").apply { mkdirs() }
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val key = compatibilityKey()
+
+            registry.register("shared", "1.0", packageDirectory, "official-jni:3.14.10", key)
+            registry.register("shared", "1.0", packageDirectory, "termux:3.14.12", key)
+
+            assertEquals(
+                setOf("official-jni:3.14.10", "termux:3.14.12"),
+                registry.ownerEnvironmentIds()
+            )
+        }
+    }
+
+    @Test
     fun oneVerifiedCopyCanBeOwnedByMultipleEnvironments() {
         withStore { sharedRoot ->
             val packageDirectory = File(sharedRoot, "httpx/0.28.1/pure-python").apply { mkdirs() }

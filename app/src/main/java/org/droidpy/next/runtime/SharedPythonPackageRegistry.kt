@@ -75,6 +75,12 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         }?.toPublicPackage()
     }
 
+    /** Returns every environment that currently owns at least one shared package. */
+    fun ownerEnvironmentIds(): Set<String> = withRegistryLock {
+        loadRecords()
+            .flatMapTo(sortedSetOf()) { it.owners }
+    }
+
     fun packagesFor(environmentId: String): List<SharedPackage> = withRegistryLock {
         validateEnvironmentId(environmentId)
         loadRecords()
