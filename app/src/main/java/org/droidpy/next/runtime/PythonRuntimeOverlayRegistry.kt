@@ -41,7 +41,10 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         require(!Files.isSymbolicLink(stateFile.toPath())) {
             "Runtime overlay registry cannot be a symbolic link"
         }
-        withRegistryLock { recoverInterruptedUpgradeTransactions() }
+        withRegistryLock {
+            recoverInterruptedUpgradeTransactions()
+            recoverInterruptedUninstallTransactions()
+        }
     }
 
     fun installedDistributions(): List<InstalledDistribution> = withRegistryLock {
@@ -224,16 +227,22 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         val installed = records.firstOrNull { it.name == normalizedName }
             ?: return@withRegistryLock null
         val ownedFiles = installed.files.map(::resolveOwnedFile)
-        val quarantine = Files.createTempDirectory(
-            root.toPath(), ".droidpy-overlay-uninstall-"
+        val transaction = Files.createTempDirectory(
+            root.toPath(), UNINSTALL_TRANSACTION_PREFIX
         ).toFile()
+        val backupRoot = File(transaction, "backup")
         val moved = mutableListOf<Pair<File, File>>()
 
         try {
+            // Persist intent before moving owned files so startup can finish rollback or cleanup.
+            writeUninstallJournal(transaction, installed)
+            require(backupRoot.mkdir()) {
+                "Unable to prepare runtime overlay uninstall transaction"
+            }
             ownedFiles.forEach { original ->
                 val relative = root.toPath().relativize(original.toPath()).toString()
                     .replace(File.separatorChar, '/')
-                val backup = File(quarantine, relative)
+                val backup = File(backupRoot, relative)
                 require(backup.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
                     "Unable to prepare runtime overlay uninstall transaction"
                 }
@@ -245,6 +254,9 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
             val rollbackFailures = mutableListOf<Exception>()
             moved.asReversed().forEach { (original, backup) ->
                 try {
+                    require(Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        "Runtime overlay uninstall backup is missing"
+                    }
                     require(!Files.exists(original.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                         "Cannot restore runtime package over a newly-created file"
                     }
@@ -257,24 +269,44 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                 }
             }
             if (rollbackFailures.isEmpty()) {
-                quarantine.deleteRecursively()
+                transaction.deleteRecursively()
                 throw error
             }
 
             // Never delete the only remaining copy of package files when rollback is incomplete.
             val rollbackError = IllegalStateException(
                 "Runtime overlay uninstall rollback was incomplete; recovery files remain at " +
-                    quarantine.absolutePath,
+                    transaction.absolutePath,
                 error
             )
             rollbackFailures.forEach(rollbackError::addSuppressed)
             throw rollbackError
         }
 
-        // Inventory ownership is now committed. A failed cleanup leaves only quarantined files,
-        // never importable package paths or files still claimed by the registry.
-        runCatching { quarantine.deleteRecursively() }
+        // Inventory ownership is committed. A failed cleanup leaves only quarantined files.
+        runCatching { transaction.deleteRecursively() }
         installed
+    }
+
+    private fun writeUninstallJournal(
+        transaction: File,
+        previous: InstalledDistribution
+    ) {
+        val payload = JSONObject()
+            .put("schema_version", UPGRADE_JOURNAL_SCHEMA)
+            .put("operation", "uninstall")
+            .put("previous", distributionToJson(previous))
+        val temporary = File(transaction, "journal.json.tmp")
+        val journal = File(transaction, "journal.json")
+        require(!Files.isSymbolicLink(temporary.toPath()) && !Files.isSymbolicLink(journal.toPath())) {
+            "Runtime overlay uninstall journal cannot be a symbolic link"
+        }
+        temporary.writeText(payload.toString(2), Charsets.UTF_8)
+        try {
+            Files.move(temporary.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temporary.toPath(), journal.toPath())
+        }
     }
 
 
@@ -389,6 +421,68 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                 } else {
                     require(Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                         "Interrupted runtime overlay upgrade is missing both an original file and its backup"
+                    }
+                }
+            }
+            transaction.deleteRecursively()
+        }
+    }
+
+    /**
+     * Reconciles interrupted uninstalls. If inventory still owns the package, restore any
+     * quarantined files; if ownership was removed, the uninstall committed and quarantine
+     * contents can be discarded.
+     */
+    private fun recoverInterruptedUninstallTransactions() {
+        val transactions = root.listFiles()
+            ?.filter { it.name.startsWith(UNINSTALL_TRANSACTION_PREFIX) }
+            .orEmpty()
+        transactions.forEach { transaction ->
+            require(!Files.isSymbolicLink(transaction.toPath()) && transaction.isDirectory) {
+                "Runtime overlay uninstall transaction path is unsafe"
+            }
+            val journal = File(transaction, "journal.json")
+            if (!journal.exists()) {
+                val backup = File(transaction, "backup")
+                require(!backup.exists() || (backup.isDirectory && backup.list().isNullOrEmpty())) {
+                    "Runtime overlay uninstall has an incomplete journal; recovery data was preserved"
+                }
+                transaction.deleteRecursively()
+                return@forEach
+            }
+            require(!Files.isSymbolicLink(journal.toPath()) && journal.isFile) {
+                "Runtime overlay uninstall journal is unsafe"
+            }
+            val payload = JSONObject(journal.readText(Charsets.UTF_8))
+            require(payload.optInt("schema_version") == UPGRADE_JOURNAL_SCHEMA &&
+                payload.optString("operation") == "uninstall"
+            ) { "Unsupported runtime overlay uninstall journal" }
+            val previous = distributionFromJson(payload.getJSONObject("previous"))
+            val current = loadRecords().firstOrNull { it.name == previous.name }
+            if (current == null) {
+                // The inventory commit is the uninstall commit point.
+                transaction.deleteRecursively()
+                return@forEach
+            }
+            require(current == previous) {
+                "Runtime overlay inventory does not match an interrupted uninstall"
+            }
+
+            previous.files.forEach { relative ->
+                val backup = resolveTransactionPath(File(transaction, "backup"), relative)
+                val target = resolveTransactionPath(root, relative)
+                if (Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    require(Files.isRegularFile(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        "Runtime overlay uninstall backup is not a regular file"
+                    }
+                    require(!Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        "Cannot restore an uninstalled package over an existing file"
+                    }
+                    ensureRecoveryParentDirectories(relative)
+                    Files.move(backup.toPath(), target.toPath())
+                } else {
+                    require(Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        "Interrupted runtime overlay uninstall is missing both an original file and its backup"
                     }
                 }
             }
@@ -630,6 +724,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         const val SCHEMA_VERSION = 1
         const val UPGRADE_JOURNAL_SCHEMA = 1
         const val UPGRADE_TRANSACTION_PREFIX = ".droidpy-overlay-upgrade-"
+        const val UNINSTALL_TRANSACTION_PREFIX = ".droidpy-overlay-uninstall-"
         const val REGISTRY_FILE_NAME = ".droidpy-runtime-overlay-packages.json"
         val PACKAGE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
         val VERSION = Regex("[A-Za-z0-9][A-Za-z0-9.+!_-]{0,127}")

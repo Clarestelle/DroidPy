@@ -6,6 +6,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Test
 
 class PythonRuntimeOverlayRegistryTest {
@@ -404,6 +406,86 @@ class PythonRuntimeOverlayRegistryTest {
             Files.deleteIfExists(temporaryRegistry.toPath())
             Files.deleteIfExists(outside)
         }
+    }
+
+    @Test
+    fun recoversInterruptedUninstallAfterProcessRestart() = withOverlay { overlay ->
+        val module = File(overlay, "demo.py").apply { writeText("DEMO = True\\n") }
+        val metadata = File(overlay, "demo.dist-info/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText("demo.py,,\\n")
+        }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        val installed = registry.registerInstalled(
+            plan("demo", listOf(module, metadata), listOf("demo.py", "demo.dist-info/RECORD")),
+            listOf(module, metadata)
+        )
+
+        val transaction = Files.createTempDirectory(
+            overlay.toPath(), ".droidpy-overlay-uninstall-"
+        ).toFile()
+        val backup = File(transaction, "backup/demo.py").apply {
+            parentFile?.mkdirs()
+        }
+        Files.move(module.toPath(), backup.toPath())
+        val journal = JSONObject()
+            .put("schema_version", 1)
+            .put("operation", "uninstall")
+            .put(
+                "previous",
+                JSONObject()
+                    .put("name", installed.name)
+                    .put("version", installed.version)
+                    .put("files", JSONArray().put("demo.py").put("demo.dist-info/RECORD"))
+            )
+        File(transaction, "journal.json").writeText(journal.toString(), Charsets.UTF_8)
+
+        val recovered = PythonRuntimeOverlayRegistry(overlay)
+
+        assertTrue(module.isFile)
+        assertTrue(metadata.isFile)
+        assertEquals("DEMO = True\\n", module.readText())
+        assertEquals(listOf(installed), recovered.installedDistributions())
+        assertTrue(overlay.listFiles().orEmpty().none {
+            it.name.startsWith(".droidpy-overlay-uninstall-")
+        })
+    }
+
+    @Test
+    fun removesQuarantineWhenUninstallInventoryWasAlreadyCommitted() = withOverlay { overlay ->
+        val module = File(overlay, "demo.py").apply { writeText("DEMO = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        val installed = registry.registerInstalled(
+            plan("demo", listOf(module), listOf("demo.py")), listOf(module)
+        )
+        val transaction = Files.createTempDirectory(
+            overlay.toPath(), ".droidpy-overlay-uninstall-"
+        ).toFile()
+        val backup = File(transaction, "backup/demo.py").apply {
+            parentFile?.mkdirs()
+        }
+        Files.move(module.toPath(), backup.toPath())
+        val journal = JSONObject()
+            .put("schema_version", 1)
+            .put("operation", "uninstall")
+            .put(
+                "previous",
+                JSONObject()
+                    .put("name", installed.name)
+                    .put("version", installed.version)
+                    .put("files", JSONArray().put("demo.py"))
+            )
+        File(transaction, "journal.json").writeText(journal.toString(), Charsets.UTF_8)
+        File(overlay.parentFile, ".droidpy-runtime-overlay-packages.json").writeText(
+            JSONObject().put("schema_version", 1).put("packages", JSONArray()).toString(),
+            Charsets.UTF_8
+        )
+
+        val recovered = PythonRuntimeOverlayRegistry(overlay)
+
+        assertTrue(!module.exists())
+        assertTrue(!transaction.exists())
+        assertTrue(recovered.installedDistributions().isEmpty())
     }
 
     private fun sha256RecordHash(file: File): String {
