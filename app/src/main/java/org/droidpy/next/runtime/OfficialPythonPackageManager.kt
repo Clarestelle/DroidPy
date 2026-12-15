@@ -81,16 +81,25 @@ internal class OfficialPythonPackageManager(
     }
 
     fun listInstalled(): List<InstalledPackage> {
-        val result = executeCaptured(buildListInstalledArguments(pipModuleSearchPaths))
-        check(result.exitCode == 0) { "pip inventory failed (exit=${result.exitCode}): ${result.output.take(1200)}" }
-        return parseInstalledPackages(result.output)
+        val packagesBySearchPath = pipModuleSearchPaths.map { path ->
+            val result = executeCaptured(buildListInstalledArguments(listOf(path)))
+            check(result.exitCode == 0) {
+                "pip inventory failed for ${path.name} (exit=${result.exitCode}): ${result.output.take(1200)}"
+            }
+            parseInstalledPackages(result.output)
+        }
+        return prioritizeInstalledPackagesBySearchPath(packagesBySearchPath)
     }
 
     fun listOutdated(trustedHost: Boolean = false): List<OutdatedPackage> {
-        val arguments = buildListOutdatedArguments(pipModuleSearchPaths, trustedHost)
-        val result = executeCaptured(arguments)
-        check(result.exitCode == 0) { "pip update check failed (exit=${result.exitCode}): ${result.output.take(1200)}" }
-        return parseOutdatedPackages(result.output)
+        val outdatedBySearchPath = pipModuleSearchPaths.map { path ->
+            val result = executeCaptured(buildListOutdatedArguments(listOf(path), trustedHost))
+            check(result.exitCode == 0) {
+                "pip update check failed for ${path.name} (exit=${result.exitCode}): ${result.output.take(1200)}"
+            }
+            parseOutdatedPackages(result.output)
+        }
+        return prioritizeOutdatedPackagesBySearchPath(outdatedBySearchPath)
     }
 
     private fun execute(arguments: List<String>, onOutput: (String) -> Unit): Int {
@@ -212,6 +221,22 @@ internal class OfficialPythonPackageManager(
                 targetDirectory = targetDirectory
             )
         }
+
+        /** Earlier import paths win when a normalized distribution exists in multiple roots. */
+        internal fun prioritizeInstalledPackagesBySearchPath(
+            packagesBySearchPath: List<List<InstalledPackage>>
+        ): List<InstalledPackage> = packagesBySearchPath
+            .flatten()
+            .distinctBy { normalizePackageName(it.name) }
+            .sortedBy { it.name.lowercase() }
+
+        /** Outdated status follows the package copy Python imports first. */
+        internal fun prioritizeOutdatedPackagesBySearchPath(
+            outdatedBySearchPath: List<List<OutdatedPackage>>
+        ): List<OutdatedPackage> = outdatedBySearchPath
+            .flatten()
+            .distinctBy { normalizePackageName(it.name) }
+            .sortedBy { it.name.lowercase() }
 
         internal fun parseInstalledPackages(output: String): List<InstalledPackage> {
             val array = parsePackageArray(output)

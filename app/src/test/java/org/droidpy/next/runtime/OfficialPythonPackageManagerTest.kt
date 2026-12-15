@@ -240,6 +240,36 @@ class OfficialPythonPackageManagerTest {
     }
 
     @Test
+    fun packageInventoryPrefersRuntimeOverlayWhenSharedCopyHasSameName() {
+        val selected = OfficialPythonPackageManager.prioritizeInstalledPackagesBySearchPath(
+            listOf(
+                listOf(
+                    OfficialPythonPackageManager.InstalledPackage("HTTPX", "0.28.1"),
+                    OfficialPythonPackageManager.InstalledPackage("idna", "3.10")
+                ),
+                listOf(
+                    OfficialPythonPackageManager.InstalledPackage("httpx", "0.27.0"),
+                    OfficialPythonPackageManager.InstalledPackage("certifi", "2025.1.1")
+                )
+            )
+        )
+        assertEquals(listOf("HTTPX", "certifi", "idna"), selected.map { it.name })
+        assertEquals("0.28.1", selected.first().version)
+    }
+
+    @Test
+    fun outdatedInventoryUsesTheVersionFromTheFirstImportPath() {
+        val selected = OfficialPythonPackageManager.prioritizeOutdatedPackagesBySearchPath(
+            listOf(
+                listOf(OfficialPythonPackageManager.OutdatedPackage("HTTPX", "0.28.1", "0.28.2")),
+                listOf(OfficialPythonPackageManager.OutdatedPackage("httpx", "0.27.0", "0.28.2"))
+            )
+        )
+        assertEquals(1, selected.size)
+        assertEquals("0.28.1", selected.single().currentVersion)
+    }
+
+    @Test
     fun parsesAndSortsInstalledPackageInventory() {
         val packages = OfficialPythonPackageManager.parseInstalledPackages(
             """
