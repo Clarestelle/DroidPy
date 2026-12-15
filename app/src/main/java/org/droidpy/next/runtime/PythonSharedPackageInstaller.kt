@@ -24,7 +24,8 @@ internal class PythonSharedPackageInstaller(
         plan: PythonStagedDistributionPlanner.DistributionPlan,
         sharedSitePackages: File,
         environmentId: String,
-        compatibilityKey: String
+        compatibilityKey: String,
+        additionalOwnerEnvironmentIds: Set<String> = emptySet()
     ): InstallResult {
         require(plan.placement == PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON) {
             "Runtime-overlay distributions cannot be installed in shared storage"
@@ -54,7 +55,8 @@ internal class PythonSharedPackageInstaller(
                 version = plan.version,
                 packageDirectory = promotedDirectory,
                 environmentId = environmentId,
-                compatibilityKey = compatibilityKey
+                compatibilityKey = compatibilityKey,
+                additionalOwnerEnvironmentIds = additionalOwnerEnvironmentIds
             )
         } catch (error: Exception) {
             // A failed registry write must not leave an unowned directory created by this call.

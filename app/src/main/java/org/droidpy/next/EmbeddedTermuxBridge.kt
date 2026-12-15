@@ -91,6 +91,9 @@ class EmbeddedTermuxBridge(
     @Volatile private var activeProcessStarting: Boolean = false
     private val activeProcessLock = Any()
     private val officialPythonSessionLock = Any()
+    private val legacyRuntimeProbeLock = Any()
+    @Volatile private var legacyRuntimeProbeCompleted = false
+    @Volatile private var cachedLegacyRuntimeInfo: PythonLegacyRuntimeInfo? = null
     @Volatile private var officialPythonSession: OfficialPythonRuntimeSession? = null
     @Volatile private var officialPythonSessionKey: String? = null
     @Volatile private var activeOfficialPythonSession: OfficialPythonRuntimeSession? = null
@@ -1894,7 +1897,16 @@ def clipboard_set(text):
      * A launcher file can survive an incomplete bootstrap or point to a broken runtime.
      * Only report Python as installed after the embedded interpreter actually starts.
      */
-    private fun probePythonRuntimeInfo(): PythonLegacyRuntimeInfo? {
+    private fun probePythonRuntimeInfo(forceRefresh: Boolean = false): PythonLegacyRuntimeInfo? =
+        synchronized(legacyRuntimeProbeLock) {
+            if (!forceRefresh && legacyRuntimeProbeCompleted) return@synchronized cachedLegacyRuntimeInfo
+            val info = probePythonRuntimeInfoUncached()
+            cachedLegacyRuntimeInfo = info
+            legacyRuntimeProbeCompleted = true
+            info
+        }
+
+    private fun probePythonRuntimeInfoUncached(): PythonLegacyRuntimeInfo? {
         val binDir = File(usrDir, "bin")
         val pyBin = listOf(
             File(binDir, "python"),
@@ -1924,7 +1936,7 @@ def clipboard_set(text):
             pb.redirectErrorStream(true)
             pb.redirectOutput(probeOutput)
             // Probe without shared-site additions: identity discovery must not depend on itself.
-            pb.environment().putAll(buildEnv())
+            pb.environment().putAll(buildEnv(includeSharedPackagePaths = false))
             val runningProcess = pb.start()
             process = runningProcess
             val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1955,7 +1967,7 @@ def clipboard_set(text):
         }
     }
 
-    private fun buildEnv(): Map<String, String> {
+    private fun buildEnv(includeSharedPackagePaths: Boolean = true): Map<String, String> {
         val homeDir = workspaceDir.parentFile!!
         val wrapperBin = ensurePrefixWrappers().absolutePath
         val droidLib = File(homeDir, ".droidpy_lib").absolutePath
@@ -2001,10 +2013,29 @@ def clipboard_set(text):
             .map { File(it, "site-packages") }
             .filter { it.isDirectory }
             .map { it.absolutePath }
+        // Only compatibility-verified shared packages owned by this exact Termux
+        // interpreter are exposed. Keep user and PREFIX packages ahead of shared paths.
+        val termuxSharedSitePackages = if (includeSharedPackagePaths) {
+            probePythonRuntimeInfo()?.let { runtimeInfo ->
+                runCatching {
+                    PythonPackageStoreLayout(appContext.filesDir)
+                        .importPathsFor(runtimeInfo.toPackageStoreIdentity())
+                        .drop(1)
+                        .filter { it.isDirectory }
+                        .map { it.absolutePath }
+                }.onFailure { failure ->
+                    appendNativeLog(
+                        "PythonPackage",
+                        "Termux shared import paths unavailable: ${failure.javaClass.simpleName}"
+                    )
+                }.getOrDefault(emptyList())
+            } ?: emptyList()
+        } else emptyList()
         val pythonPath = (
             listOf(droidLib, workspaceDir.absolutePath) +
                 pythonUserSitePackages +
-                termuxSystemSitePackages
+                termuxSystemSitePackages +
+                termuxSharedSitePackages
             )
             .distinct()
             .joinToString(File.pathSeparator)
@@ -4765,7 +4796,7 @@ def clipboard_set(text):
                     // Termux is a separate Python provider. Probe its live interpreter instead
                     // of inferring ABI/platform from the Android device architecture.
                     val legacyRuntimeInfo = if (isPythonPackageInstalled()) {
-                        probePythonRuntimeInfo()
+                        probePythonRuntimeInfo(forceRefresh = true)
                     } else null
                     val legacyRuntimeIdentity = legacyRuntimeInfo?.toPackageStoreIdentity()
                     val legacyEnvironmentId = legacyRuntimeIdentity?.let(layout::environmentIdFor)
@@ -4785,7 +4816,7 @@ def clipboard_set(text):
                     ).orEmpty()
                     appendNativeLog(
                         "PythonPackage",
-                        "Shared package compatibility inventory owners=${runtimeOwnerIds.size + 1} " +
+                        "Shared package compatibility inventory owners=${runtimeOwnerIds.size} " +
                             "termuxProbed=${legacyRuntimeInfo != null} " +
                             "resolvedVersions=${sharedRuntimeVersions.sorted().joinToString()} " +
                             "sharedEligible=${sharedRuntimeVersions.isNotEmpty()}"
@@ -4826,7 +4857,8 @@ def clipboard_set(text):
                                 plan = plan,
                                 sharedSitePackages = directories.sharedPurePython,
                                 environmentId = requestingEnvironmentId,
-                                compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython()
+                                compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython(),
+                                additionalOwnerEnvironmentIds = runtimeOwnerIds - requestingEnvironmentId
                             )
                             if (sharedResult.cleanupPending.isNotEmpty()) {
                                 appendNativeLog(

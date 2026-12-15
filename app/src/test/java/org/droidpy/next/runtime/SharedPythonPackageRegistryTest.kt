@@ -180,6 +180,35 @@ class SharedPythonPackageRegistryTest {
     }
 
     @Test
+    fun replacingMultipleCompatibleOwnersMovesThemTogetherAndPreservesOtherOwners() {
+        withStore { sharedRoot ->
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val key = compatibilityKey()
+            val oldDirectory = File(sharedRoot, "demo/1.0/key/site-packages").apply { mkdirs() }
+            val newDirectory = File(sharedRoot, "demo/2.0/key/site-packages").apply { mkdirs() }
+            registry.register("demo", "1.0", oldDirectory, "official-jni:3.14", key)
+            registry.register("demo", "1.0", oldDirectory, "termux:3.14", key)
+            registry.register("demo", "1.0", oldDirectory, "official-jni:3.15", key)
+
+            val result = registry.replaceOwnerPackage(
+                packageName = "demo",
+                version = "2.0",
+                packageDirectory = newDirectory,
+                environmentId = "official-jni:3.14",
+                compatibilityKey = key,
+                additionalOwnerEnvironmentIds = setOf("termux:3.14")
+            )
+
+            assertEquals(setOf("official-jni:3.14", "termux:3.14"), result.installedPackage.owners)
+            assertEquals(1, result.releasedPackages.size)
+            assertFalse(result.releasedPackages.single().safeToDelete)
+            assertEquals(setOf("official-jni:3.15"), result.releasedPackages.single().remainingOwners)
+            assertEquals(listOf("2.0"), registry.packagesFor("termux:3.14").map { it.version })
+            assertEquals(listOf("1.0"), registry.packagesFor("official-jni:3.15").map { it.version })
+        }
+    }
+
+    @Test
     fun replacingOwnerWithSameVersionIsIdempotent() {
         withStore { sharedRoot ->
             val registry = SharedPythonPackageRegistry(sharedRoot)
