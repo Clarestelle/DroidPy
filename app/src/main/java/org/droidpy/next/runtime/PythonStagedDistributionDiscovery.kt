@@ -83,9 +83,20 @@ internal object PythonStagedDistributionDiscovery {
             PythonStagedDistributionPlanner.StagedDistribution(inspection, manifest)
         }
 
-        val claimedPaths = discovered.flatMap { staged ->
-            staged.manifest.entries.map { it.relativePath }
-        }.toSet()
+        // One physical file must have exactly one distribution owner. A set union alone would
+        // hide overlapping RECORD claims and could let an overlay copy overwrite a shared copy.
+        val claimOwners = mutableMapOf<String, MutableSet<String>>()
+        discovered.forEachIndexed { index, staged ->
+            val owner = distInfoDirectories[index].name
+            staged.manifest.entries.forEach { entry ->
+                claimOwners.getOrPut(entry.relativePath) { linkedSetOf() }.add(owner)
+            }
+        }
+        require(claimOwners.values.none { it.size > 1 }) {
+            "Pip staging directory contains files claimed by multiple distribution RECORDs"
+        }
+
+        val claimedPaths = claimOwners.keys
         val actualFiles = collectRegularFiles(root)
         require(actualFiles.all { it in claimedPaths }) {
             "Pip staging directory contains files not claimed by any distribution RECORD"

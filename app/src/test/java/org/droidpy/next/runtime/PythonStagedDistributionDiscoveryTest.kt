@@ -68,12 +68,42 @@ class PythonStagedDistributionDiscoveryTest {
     }
 
     @Test
+    fun rejectsFilesClaimedByMultipleDistributionRecords() = withStaging { root ->
+        createDistribution(root)
+        createSecondDistributionClaimingSharedModule(root)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonStagedDistributionDiscovery.discover(root, "3.14") { _, _ -> true }
+        }
+    }
+
+    @Test
     fun rejectsMissingOrAmbiguousDistributionMetadata() = withStaging { root ->
         createDistribution(root)
         File(root, "sample-1.2.0.dist-info/METADATA").appendText("\nName: duplicate\n")
 
         assertThrows(IllegalArgumentException::class.java) {
             PythonStagedDistributionDiscovery.discover(root, "3.14") { _, _ -> true }
+        }
+    }
+
+    private fun createSecondDistributionClaimingSharedModule(root: File) {
+        val distInfo = "other-2.0.dist-info"
+        val files = linkedMapOf(
+            "other_pkg/__init__.py" to "VALUE = 2",
+            "$distInfo/WHEEL" to "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+            "$distInfo/METADATA" to "Metadata-Version: 2.1\nName: other\nVersion: 2.0\n"
+        )
+        files.forEach { (relative, content) ->
+            File(root, relative).apply {
+                parentFile?.mkdirs()
+                writeText(content)
+            }
+        }
+        File(root, "$distInfo/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText((files.keys + "sample_pkg/__init__.py" + "$distInfo/RECORD")
+                .joinToString("\n") { "$it,," })
         }
     }
 
@@ -94,7 +124,7 @@ class PythonStagedDistributionDiscoveryTest {
                 writeText(content)
             }
         }
-        val record = File(root, "$distInfo/RECORD").apply {
+        File(root, "$distInfo/RECORD").apply {
             parentFile?.mkdirs()
             writeText((files.keys + "$distInfo/RECORD").joinToString("\n") { "$it,," })
         }
