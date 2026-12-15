@@ -150,6 +150,41 @@ class OfficialPythonPackageManagerTest {
     }
 
     @Test
+    fun listsPackagesFromRuntimeOverlayAndEveryOwnedSharedDirectory() {
+        val root = java.nio.file.Files.createTempDirectory("droidpy-package-list-paths").toFile()
+        try {
+            val overlay = java.io.File(root, "overlay").apply { mkdirs() }
+            val sharedA = java.io.File(root, "shared-a").apply { mkdirs() }
+            val sharedB = java.io.File(root, "shared-b").apply { mkdirs() }
+
+            assertEquals(
+                listOf(
+                    "list", "--format=json",
+                    "--path", overlay.canonicalPath,
+                    "--path", sharedA.canonicalPath,
+                    "--path", sharedB.canonicalPath
+                ),
+                OfficialPythonPackageManager.buildListInstalledArguments(listOf(overlay, sharedA, sharedB))
+            )
+            assertEquals(
+                listOf(
+                    "list", "--outdated", "--format=json",
+                    "--path", overlay.canonicalPath,
+                    "--path", sharedA.canonicalPath,
+                    "--path", sharedB.canonicalPath,
+                    "--trusted-host", "pypi.org",
+                    "--trusted-host", "files.pythonhosted.org"
+                ),
+                OfficialPythonPackageManager.buildListOutdatedArguments(
+                    listOf(overlay, sharedA, sharedB), trustedHost = true
+                )
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsShellSyntaxInPackageNames() {
         assertThrows(IllegalArgumentException::class.java) {
             OfficialPythonPackageManager.buildInstallArguments(

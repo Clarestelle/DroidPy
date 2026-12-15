@@ -49,6 +49,7 @@ internal object PythonSharedPackagePromoter {
         require(plan.files.isNotEmpty()) { "Shared distribution has no installed files" }
 
         val temporary = Files.createTempDirectory(packageRoot.toPath(), ".site-packages-stage-").toFile()
+        var destinationPublished = false
         try {
             val claimed = mutableSetOf<String>()
             plan.files.forEach { planned ->
@@ -76,9 +77,15 @@ internal object PythonSharedPackagePromoter {
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(temporary.toPath(), destination.toPath())
             }
+            destinationPublished = true
+            SharedPythonPackageFileAccess.sealReadOnly(destination)
             return destination.canonicalFile
         } catch (error: Exception) {
-            temporary.deleteRecursively()
+            if (destinationPublished) {
+                runCatching { SharedPythonPackageFileAccess.deleteRecursively(destination) }
+            } else {
+                temporary.deleteRecursively()
+            }
             throw error
         }
     }

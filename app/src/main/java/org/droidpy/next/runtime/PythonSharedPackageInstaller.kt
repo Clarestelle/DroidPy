@@ -65,7 +65,7 @@ internal class PythonSharedPackageInstaller(
                     registry.find(plan.distribution, plan.version, compatibilityKey)
                 }.getOrNull()
                 if (registered?.directory?.canonicalFile != promotedDirectory.canonicalFile) {
-                    promotedDirectory.deleteRecursively()
+                    SharedPythonPackageFileAccess.deleteRecursively(promotedDirectory)
                 }
             }
             throw error

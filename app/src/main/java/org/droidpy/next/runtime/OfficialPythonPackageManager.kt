@@ -81,23 +81,13 @@ internal class OfficialPythonPackageManager(
     }
 
     fun listInstalled(): List<InstalledPackage> {
-        val result = executeCaptured(buildList {
-            add("list")
-            add("--format=json")
-            packageTarget?.let { addAll(listOf("--path", it.absolutePath)) }
-        })
+        val result = executeCaptured(buildListInstalledArguments(pipModuleSearchPaths))
         check(result.exitCode == 0) { "pip inventory failed (exit=${result.exitCode}): ${result.output.take(1200)}" }
         return parseInstalledPackages(result.output)
     }
 
     fun listOutdated(trustedHost: Boolean = false): List<OutdatedPackage> {
-        val arguments = buildList {
-            add("list")
-            add("--outdated")
-            add("--format=json")
-            packageTarget?.let { addAll(listOf("--path", it.absolutePath)) }
-            if (trustedHost) addTrustedHosts(this)
-        }
+        val arguments = buildListOutdatedArguments(pipModuleSearchPaths, trustedHost)
         val result = executeCaptured(arguments)
         check(result.exitCode == 0) { "pip update check failed (exit=${result.exitCode}): ${result.output.take(1200)}" }
         return parseOutdatedPackages(result.output)
@@ -123,6 +113,24 @@ internal class OfficialPythonPackageManager(
     private data class CommandResult(val exitCode: Int, val output: String)
 
     companion object {
+        internal fun buildListInstalledArguments(paths: List<File>): List<String> = buildList {
+            add("list")
+            add("--format=json")
+            paths.distinctBy { it.canonicalPath }.forEach { path ->
+                addAll(listOf("--path", path.canonicalPath))
+            }
+        }
+
+        internal fun buildListOutdatedArguments(paths: List<File>, trustedHost: Boolean): List<String> = buildList {
+            add("list")
+            add("--outdated")
+            add("--format=json")
+            paths.distinctBy { it.canonicalPath }.forEach { path ->
+                addAll(listOf("--path", path.canonicalPath))
+            }
+            if (trustedHost) addTrustedHosts(this)
+        }
+
         private const val PYPI_INDEX_URL = "https://pypi.org/simple"
         private val PACKAGE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.+:-]{0,127}")
         private val PROTECTED_PACKAGES = setOf("pip", "setuptools", "wheel")

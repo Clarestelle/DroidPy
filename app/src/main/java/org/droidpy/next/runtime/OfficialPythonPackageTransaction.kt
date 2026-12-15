@@ -6,10 +6,9 @@ import java.nio.file.Files
 /**
  * Publishes one pip install/upgrade only after the complete pip target has been inspected.
  *
- * Shared placement is intentionally disabled here: until the coordinator can enumerate every
- * installed runtime owner's exact Python version, every staged distribution is routed to the
- * requesting runtime overlay. This is conservative but prevents an incomplete owner check from
- * creating an unsafe shared package.
+ * Shared placement is enabled only when the coordinator supplies a complete runtime-owner
+ * version inventory and a PEP 440 evaluator. Missing or unresolved owner context fails closed
+ * to the requesting runtime overlay.
  */
 internal class OfficialPythonPackageTransaction(
     private val runtimeSitePackages: File,

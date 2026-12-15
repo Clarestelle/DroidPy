@@ -37,6 +37,8 @@ class PythonSharedPackagePromoterTest {
             assertEquals("0.28.1", promoted.parentFile.parentFile.name)
             assertEquals("VERSION = '0.28.1'\n", File(promoted, "httpx/__init__.py").readText())
             assertTrue(File(promoted, "httpx-0.28.1.dist-info/METADATA").isFile)
+            assertFalse(java.nio.file.Files.isWritable(promoted.toPath()))
+            assertFalse(java.nio.file.Files.isWritable(File(promoted, "httpx/__init__.py").toPath()))
             assertFalse(File(promoted, unrelated.name).exists())
             assertTrue(unrelated.isFile)
         }

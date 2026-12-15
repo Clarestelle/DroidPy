@@ -4767,6 +4767,8 @@ def clipboard_set(text):
                 targetDirectory = directories.runtimeSitePackages,
                 additionalModuleSearchPaths = sharedImportPaths
             )
+            val sharedRegistry = SharedPythonPackageRegistry(directories.sharedPurePython)
+            val requestingEnvironmentId = layout.environmentIdFor(runtimeIdentity)
             val trustedHost = request.optBoolean("trustedHost", false)
             val operation = request.optString("operation").trim().lowercase()
             appendNativeLog("PythonPackage", "Official pip operation started operation=$operation runtime=${runtime.version}")
@@ -4776,7 +4778,6 @@ def clipboard_set(text):
                     val packageName = request.optString("package").trim()
                     val pythonVersion = session.initialize()
                     val requiresPythonEvaluator = PythonRequiresPythonEvaluator(session, workspaceDir)
-                    val sharedRegistry = SharedPythonPackageRegistry(directories.sharedPurePython)
                     val installedRuntimeSnapshot = PythonRuntimeSlotRegistry(appContext.filesDir).snapshot()
                     val runtimeIdentities = installedRuntimeSnapshot.installed.associateWith(
                         ::officialPythonPackageIdentityFor
@@ -4789,7 +4790,6 @@ def clipboard_set(text):
                         .toMutableMap()
                     // Include the selected runtime even if its slot was activated before the
                     // current registry snapshot was refreshed.
-                    val requestingEnvironmentId = layout.environmentIdFor(runtimeIdentity)
                     runtimeVersionsByEnvironmentId[requestingEnvironmentId] =
                         (runtimeVersionsByEnvironmentId[requestingEnvironmentId].orEmpty() + runtime.version.toString())
 
@@ -4881,11 +4881,31 @@ def clipboard_set(text):
                     result.exitCode
                 }
                 "uninstall" -> {
-                    sendEvent(
-                        "stderr",
-                        "安全卸載尚未接入套件所有權交易；為避免移除其他執行環境共用的檔案，本次未執行卸載。\n"
+                    val packageName = request.optString("package").trim()
+                    OfficialPythonPackageManager.buildUninstallArguments(packageName)
+                    val overlayRemoved = PythonRuntimeOverlayRegistry(directories.runtimeSitePackages)
+                        .uninstall(packageName)
+                    val sharedResult = PythonSharedPackageUninstaller(sharedRegistry).uninstall(
+                        packageName = packageName,
+                        environmentId = requestingEnvironmentId
                     )
-                    1
+                    val removedCount = (if (overlayRemoved != null) 1 else 0) +
+                        sharedResult.releasedPackageCount
+                    if (removedCount == 0) {
+                        sendEvent("stderr", "此執行環境沒有由 DroidPy 管理的 $packageName 套件。\n")
+                        1
+                    } else {
+                        sendEvent("stdout", "已從此執行環境卸載 $packageName。\n")
+                        if (sharedResult.cleanupPending.isNotEmpty()) {
+                            sendEvent(
+                                "stderr",
+                                "共享套件已解除目前執行環境的使用權，但有 " +
+                                    sharedResult.cleanupPending.size +
+                                    " 個目錄待清理。\n"
+                            )
+                            1
+                        } else 0
+                    }
                 }
                 "upgrade_all" -> {
                     sendEvent(
