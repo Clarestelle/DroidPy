@@ -48,6 +48,10 @@ class OfficialPythonRuntimeInstrumentedTest {
         assertTrue("Python did not write its execution result", resultFile.isFile)
         val result = resultFile.readText()
         assertTrue(result.contains("\"version\": \"3.14.11"))
+        assertTrue(
+            "Android CPython must load its OpenSSL-backed ssl module",
+            result.contains("\"ssl\": \"OpenSSL ")
+        )
 
         val pool = Executors.newFixedThreadPool(4)
         try {
