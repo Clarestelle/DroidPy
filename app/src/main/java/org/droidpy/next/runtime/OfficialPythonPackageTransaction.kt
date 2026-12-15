@@ -84,7 +84,7 @@ internal class OfficialPythonPackageTransaction(
                 publish(
                     stage,
                     plan,
-                    replacingRegisteredPackage = normalizeName(plan.distribution) in registeredNames
+                    normalizeName(plan.distribution) in registeredNames
                 )
                 published += "${plan.distribution}==${plan.version}"
             }
