@@ -1010,8 +1010,10 @@ class EmbeddedTermuxBridge(
             "pkg() { /system/bin/sh \"\$HOME/.droidpy_bin/pkg\" \"\$@\"; }",
             "pip() { /system/bin/sh \"\$HOME/.droidpy_bin/pip\" \"\$@\"; }",
             "pip3() { /system/bin/sh \"\$HOME/.droidpy_bin/pip3\" \"\$@\"; }",
+            "python() { if [ \"\${DROIDPY_PYTHON_PROVIDER:-termux}\" = \"official-jni\" ]; then \"\$PREFIX/bin/python3\" \"\$HOME/.droidpy_lib/droidpy_python.py\" \"\$@\"; else \"\$PREFIX/bin/python\" \"\$@\"; fi; }",
+            "python3() { python \"\$@\"; }",
             "make() { /system/bin/sh \"\$HOME/.droidpy_bin/make\" \"\$@\"; }",
-            "droidpy_native() { python \"\$HOME/.droidpy_lib/droidpy_native.py\" \"\$@\"; }",
+            "droidpy_native() { \"\$PREFIX/bin/python\" \"\$HOME/.droidpy_lib/droidpy_native.py\" \"\$@\"; }",
         ).joinToString("\n") + "\n"
         if (!shellRc.isFile || runCatching { shellRc.readText(Charsets.UTF_8) }.getOrNull() != rcText) {
             shellRc.writeText(rcText, Charsets.UTF_8)
@@ -1048,6 +1050,15 @@ class EmbeddedTermuxBridge(
             File(droidLibDir, "droidpy_native.py").setReadable(true, false)
         } catch (error: Exception) {
             appendNativeLog("NativeBuild", "Native toolchain helper asset unavailable: ${error.javaClass.simpleName}")
+        }
+
+        try {
+            appContext.assets.open("python/droidpy_python.py").use { input ->
+                File(droidLibDir, "droidpy_python.py").outputStream().use { output -> input.copyTo(output) }
+            }
+            File(droidLibDir, "droidpy_python.py").setReadable(true, false)
+        } catch (error: Exception) {
+            appendNativeLog("PythonRuntime", "Official Python terminal launcher asset unavailable: ${error.javaClass.simpleName}")
         }
 
         // Seed the local Frostwork provider ahead of site-packages so w3lib 2.6+
