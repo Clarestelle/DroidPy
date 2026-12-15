@@ -175,6 +175,15 @@ class PythonStagedDistributionPlannerTest {
     }
 
     @Test
+    fun keepsConsoleScriptsOutOfSharedPackageStorage() = withStaging { root ->
+        val manifest = createManifest(root, "bin/httpx")
+        val result = plannerResult(root, manifest)
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
+        assertTrue(result.reason.orEmpty().contains("runtime-specific"))
+    }
+
+    @Test
     fun duplicateDistributionIdentitiesAreNotPromoted() = withStaging { root ->
         val first = createManifest(root, "first.py")
         val second = createManifest(root, "second.py", "sample-1.0.dist-info")
