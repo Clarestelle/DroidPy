@@ -198,14 +198,11 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
         version: String,
         packageDirectory: File,
         environmentId: String,
-        compatibilityKey: String,
-        additionalOwnerEnvironmentIds: Set<String> = emptySet()
+        compatibilityKey: String
     ): OwnerReplacementResult = withRegistryLock {
         val name = normalizePackageName(packageName)
         validateVersion(version)
-        val targetOwners = (additionalOwnerEnvironmentIds + environmentId)
-            .map(::validateEnvironmentId)
-            .toSet()
+        val targetOwner = validateEnvironmentId(environmentId)
         validateCompatibilityKey(compatibilityKey)
         val directory = validatePackageDirectory(packageDirectory, mustExist = true)
         val relative = root.toPath().relativize(directory.toPath()).toString()
@@ -219,19 +216,19 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
             require(existing.relativeDirectory == relative) {
                 "A shared package identity cannot point to multiple directories"
             }
-            existing.copy(owners = existing.owners + targetOwners).also {
+            existing.copy(owners = existing.owners + targetOwner).also {
                 records[targetIndex] = it
             }
         } else {
-            Record(name, version, relative, compatibilityKey, targetOwners).also(records::add)
+            Record(name, version, relative, compatibilityKey, setOf(targetOwner)).also(records::add)
         }
         val installedIndex = if (targetIndex >= 0) targetIndex else records.lastIndex
 
         val released = mutableListOf<ReleaseResult>()
         records.indices.forEach { index ->
             val record = records[index]
-            if (index != installedIndex && record.name == name && record.owners.any { it in targetOwners }) {
-                val updatedOwners = record.owners - targetOwners
+            if (index != installedIndex && record.name == name && targetOwner in record.owners) {
+                val updatedOwners = record.owners - targetOwner
                 records[index] = record.copy(owners = updatedOwners)
                 released += ReleaseResult(
                     removedOwner = true,

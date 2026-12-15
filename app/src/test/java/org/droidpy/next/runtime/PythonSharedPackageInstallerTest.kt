@@ -44,27 +44,6 @@ class PythonSharedPackageInstallerTest {
     }
 
     @Test
-    fun installsOneSharedCopyForAllCompatibleRuntimeOwners() {
-        withStore { staging, sharedRoot ->
-            val module = stagedModule(staging, "demo", "1.0")
-            val installer = PythonSharedPackageInstaller(SharedPythonPackageRegistry(sharedRoot))
-            val result = installer.install(
-                staging,
-                sharedPlan(module),
-                sharedRoot,
-                "official-jni:3.14",
-                compatibilityKey(),
-                additionalOwnerEnvironmentIds = setOf("official-jni:3.15", "termux:3.14")
-            )
-
-            assertEquals(
-                setOf("official-jni:3.14", "official-jni:3.15", "termux:3.14"),
-                result.installedPackage.owners
-            )
-        }
-    }
-
-    @Test
     fun replacingLastOwnedVersionDeletesOldDirectoryAfterRegistryUpdate() {
         withStore { staging, sharedRoot ->
             val registry = SharedPythonPackageRegistry(sharedRoot)
@@ -90,7 +69,8 @@ class PythonSharedPackageInstallerTest {
     @Test
     fun replacingVersionDoesNotDeleteDirectoryStillOwnedByAnotherRuntime() {
         withStore { staging, sharedRoot ->
-            val installer = PythonSharedPackageInstaller(SharedPythonPackageRegistry(sharedRoot))
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val installer = PythonSharedPackageInstaller(registry)
             val first = stagedModule(staging, "demo", "1.0")
             val old = installer.install(
                 staging, sharedPlan(first, "1.0"), sharedRoot, "official:3.14", compatibilityKey()
@@ -107,6 +87,9 @@ class PythonSharedPackageInstallerTest {
             assertTrue(old.installedPackage.directory.isDirectory)
             assertTrue(updated.deletedDirectories.isEmpty())
             assertTrue(updated.cleanupPending.isEmpty())
+            assertEquals(listOf("2.0"), registry.packagesFor("official:3.14").map { it.version })
+            assertEquals(listOf("1.0"), registry.packagesFor("termux:3.14").map { it.version })
+            assertEquals(setOf("termux:3.14"), registry.find("demo", "1.0", compatibilityKey())!!.owners)
         }
     }
 

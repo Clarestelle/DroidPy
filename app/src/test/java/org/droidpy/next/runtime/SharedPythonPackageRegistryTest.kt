@@ -179,8 +179,8 @@ class SharedPythonPackageRegistryTest {
         }
     }
 
-    @Test
-    fun replacingMultipleCompatibleOwnersMovesThemTogetherAndPreservesOtherOwners() {
+        @Test
+    fun replacingOneOwnerVersionLeavesOtherRuntimeSelectionsUnchanged() {
         withStore { sharedRoot ->
             val registry = SharedPythonPackageRegistry(sharedRoot)
             val key = compatibilityKey()
@@ -195,15 +195,18 @@ class SharedPythonPackageRegistryTest {
                 version = "2.0",
                 packageDirectory = newDirectory,
                 environmentId = "official-jni:3.14",
-                compatibilityKey = key,
-                additionalOwnerEnvironmentIds = setOf("termux:3.14")
+                compatibilityKey = key
             )
 
-            assertEquals(setOf("official-jni:3.14", "termux:3.14"), result.installedPackage.owners)
+            assertEquals(setOf("official-jni:3.14"), result.installedPackage.owners)
             assertEquals(1, result.releasedPackages.size)
             assertFalse(result.releasedPackages.single().safeToDelete)
-            assertEquals(setOf("official-jni:3.15"), result.releasedPackages.single().remainingOwners)
-            assertEquals(listOf("2.0"), registry.packagesFor("termux:3.14").map { it.version })
+            assertEquals(
+                setOf("termux:3.14", "official-jni:3.15"),
+                result.releasedPackages.single().remainingOwners
+            )
+            assertEquals(listOf("2.0"), registry.packagesFor("official-jni:3.14").map { it.version })
+            assertEquals(listOf("1.0"), registry.packagesFor("termux:3.14").map { it.version })
             assertEquals(listOf("1.0"), registry.packagesFor("official-jni:3.15").map { it.version })
         }
     }

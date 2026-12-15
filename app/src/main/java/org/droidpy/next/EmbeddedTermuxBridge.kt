@@ -4888,8 +4888,7 @@ def clipboard_set(text):
                                 plan = plan,
                                 sharedSitePackages = directories.sharedPurePython,
                                 environmentId = requestingEnvironmentId,
-                                compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython(),
-                                additionalOwnerEnvironmentIds = runtimeOwnerIds - requestingEnvironmentId
+                                compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython()
                             )
                             if (sharedResult.cleanupPending.isNotEmpty()) {
                                 appendNativeLog(
