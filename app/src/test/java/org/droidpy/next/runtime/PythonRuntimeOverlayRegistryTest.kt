@@ -198,7 +198,7 @@ class PythonRuntimeOverlayRegistryTest {
             }
         }
 
-        assertFalse(residualFile!!.exists())
+        assertEquals("OLD = True\\n", residualFile!!.readText())
         assertEquals("OLD = True\\n", oldModule.readText())
         assertEquals("1.0", registry.installedDistributions().single().version)
     }
