@@ -232,7 +232,8 @@ internal object PythonStagedDistributionPlanner {
     private fun isRuntimeSpecificPath(relativePath: String): Boolean {
         val path = relativePath.lowercase()
         val segments = path.split('/')
-        return path.endsWith(".pth") ||
+        return segments.firstOrNull() == "bin" ||
+            path.endsWith(".pth") ||
             setOf(".so", ".pyd", ".dll", ".dylib", ".a", ".o", ".pyc", ".pyo").any(path::endsWith) ||
             segments.any { it == "__pycache__" || it.endsWith(".data") }
     }
