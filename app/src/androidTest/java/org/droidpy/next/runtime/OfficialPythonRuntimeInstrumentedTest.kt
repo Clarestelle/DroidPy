@@ -160,7 +160,7 @@ class OfficialPythonRuntimeInstrumentedTest {
 
     
     @Test
-    fun embeddedSessionCanPauseAndResumePythonAtSafeLineBoundaries() {
+    fun embeddedSessionCanPauseResumeAndStopWhilePausedAtSafeLineBoundaries() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val stagedPrefixPath = requireNotNull(InstrumentationRegistry.getArguments().getString("droidpy.cpython.source"))
         val targetContext = instrumentation.targetContext
@@ -179,10 +179,13 @@ class OfficialPythonRuntimeInstrumentedTest {
         val script = File(targetContext.filesDir, "cpython-pause-smoke.py")
         script.writeText(
             "import pathlib, time\n" +
+                "counter_path = pathlib.Path(${pythonString(counterFile.absolutePath)})\n" +
+                "temporary_path = counter_path.with_suffix('.tmp')\n" +
                 "counter = 0\n" +
                 "while True:\n" +
                 "    counter += 1\n" +
-                "    pathlib.Path(${pythonString(counterFile.absolutePath)}).write_text(str(counter), encoding='utf-8')\n" +
+                "    temporary_path.write_text(str(counter), encoding='utf-8')\n" +
+                "    temporary_path.replace(counter_path)\n" +
                 "    time.sleep(0.02)\n"
         )
         val executor = Executors.newSingleThreadExecutor()
@@ -214,10 +217,24 @@ class OfficialPythonRuntimeInstrumentedTest {
 
             assertTrue("CPython rejected resume request", session.setPaused(false))
             val resumeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (counterFile.readText() == pausedValue && System.nanoTime() < resumeDeadline) {
-                Thread.sleep(40)
+            var resumedValue = pausedValue.toLong()
+            while (resumedValue <= pausedValue.toLong() && System.nanoTime() < resumeDeadline) {
+                resumedValue = counterFile.readText().toLongOrNull() ?: pausedValue.toLong()
+                if (resumedValue <= pausedValue.toLong()) Thread.sleep(40)
             }
-            assertTrue("Python loop did not continue after resume", counterFile.readText().toLong() > pausedValue.toLong())
+            assertTrue("Python loop did not continue after resume", resumedValue > pausedValue.toLong())
+
+            assertTrue("CPython rejected second pause request", session.setPaused(true))
+            var stopPauseStableReads = 0
+            var stopPausePrevious = counterFile.readText()
+            val stopPauseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+            while (stopPauseStableReads < 3 && System.nanoTime() < stopPauseDeadline) {
+                Thread.sleep(120)
+                val current = counterFile.readText()
+                if (current == stopPausePrevious) stopPauseStableReads++ else stopPauseStableReads = 0
+                stopPausePrevious = current
+            }
+            assertTrue("Python did not pause before Stop", stopPauseStableReads >= 3)
             session.interrupt(closeInput = true)
             assertEquals(130, result.get(15, TimeUnit.SECONDS))
         } finally {

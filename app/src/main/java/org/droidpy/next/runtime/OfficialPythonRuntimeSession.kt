@@ -306,8 +306,11 @@ internal class OfficialPythonRuntimeSession(
     }
 
     /** Interrupt the running script; optionally close stdin for a Stop request. */
-    fun interrupt(closeInput: Boolean = false): Boolean {
-        if (closed.get()) return false
+    fun interrupt(closeInput: Boolean = false): Boolean =
+        if (closed.get()) false else interruptActive(closeInput)
+
+    /** Internal variant also used by close() after it has atomically marked the session closed. */
+    private fun interruptActive(closeInput: Boolean): Boolean {
         if (!executionActive) {
             if (initializedVersion == null) {
                 pendingInterrupt.set(true)
@@ -338,7 +341,7 @@ internal class OfficialPythonRuntimeSession(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        interrupt(closeInput = true)
+        interruptActive(closeInput = true)
         try { activeSocket?.close() } catch (_: Exception) {}
         runtimeExecutor.shutdown()
         if (!runtimeExecutor.awaitTermination(3, TimeUnit.SECONDS)) runtimeExecutor.shutdownNow()

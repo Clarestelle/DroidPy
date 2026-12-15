@@ -17,6 +17,45 @@ import org.junit.Test
 
 class OfficialPythonRuntimeSessionTest {
     
+    
+    @Test
+    fun closeInterruptsAnActiveExecutionBeforeClosingItsSocket() {
+        val root = Files.createTempDirectory("droidpy-python-session-close").toFile()
+        val script = File(root, "close.py").apply { writeText("pass") }
+        val nativeStarted = CountDownLatch(1)
+        val interruptDelivered = CountDownLatch(1)
+        val session = fakeSession(
+            interruptRuntime = { interruptDelivered.countDown() }
+        ) { source ->
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                nativeStarted.countDown()
+                socket.getInputStream().readBytes()
+            }
+            0
+        }
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val result = executor.submit<Int> {
+                session.execute(script, root, onOutput = {})
+            }
+            assertTrue(nativeStarted.await(5, TimeUnit.SECONDS))
+            val inputDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!session.isInputReady && System.nanoTime() < inputDeadline) Thread.sleep(10)
+            assertTrue(session.isInputReady)
+
+            session.close()
+            assertTrue("Closing the session must deliver a Python interrupt", interruptDelivered.await(2, TimeUnit.SECONDS))
+            val finishDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!result.isDone && System.nanoTime() < finishDeadline) Thread.sleep(10)
+            assertTrue("Closing the socket must release the execution worker", result.isDone)
+        } finally {
+            session.close()
+            executor.shutdownNow()
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun forwardsPauseAndResumeOnlyWhileAnEmbeddedExecutionIsActive() {
         val root = Files.createTempDirectory("droidpy-python-pause").toFile()
@@ -333,11 +372,12 @@ class OfficialPythonRuntimeSessionTest {
 
     private fun fakeSession(
         setPausedRuntime: (Boolean) -> Boolean = { false },
+        interruptRuntime: () -> Unit = {},
         execute: (String) -> Int
     ) = OfficialPythonRuntimeSession(
         initializeRuntime = { "3.14.11" },
         executeCode = execute,
-        interruptRuntime = {},
+        interruptRuntime = interruptRuntime,
         setPausedRuntime = setPausedRuntime
     )
 
