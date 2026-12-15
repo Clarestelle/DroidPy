@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.machinery
+import json
 import os
 import platform
 import re
@@ -342,15 +343,168 @@ def _stream_command(command: list[str]) -> tuple[int, str]:
         raise
 
 
+def _parse_official_pip_install_arguments(pip_arguments: list[str]) -> tuple[str, str, bool]:
+    """Accept one package requirement and the supported safe install options."""
+    upgrade = False
+    prefer_binary = False
+    packages: list[str] = []
+    index = 0
+    while index < len(pip_arguments):
+        argument = pip_arguments[index]
+        if argument in ("--upgrade", "-U"):
+            upgrade = True
+        elif argument == "--prefer-binary":
+            prefer_binary = True
+        elif argument == "--no-cache-dir":
+            # The official package manager always disables its pip download cache.
+            pass
+        elif argument.startswith("-"):
+            raise ValueError(
+                f"官方 Python 終端 pip 暫不支援參數：{argument}。"
+                "目前支援單一套件名稱、版本條件及 --upgrade/-U。"
+            )
+        else:
+            packages.append(argument)
+        index += 1
+
+    if len(packages) != 1:
+        raise ValueError("官方 Python 終端 pip 目前一次只接受一個套件；不支援空安裝或多套件安裝。")
+    package = packages[0]
+    requirement_pattern = (
+        r"[A-Za-z0-9][A-Za-z0-9._+-]*"
+        r"(?:\[[A-Za-z0-9._,-]+\])?"
+        r"(?:===|==|~=|!=|<=|>=|<|>)?"
+        r"[A-Za-z0-9.*+!_-]*"
+    )
+    if not re.fullmatch(requirement_pattern, package):
+        raise ValueError(
+            "官方 Python 終端 pip 目前只接受套件名稱與簡單版本條件；"
+            "需求檔、Git URL、editable 與直接 URL 安裝尚未接線。"
+        )
+    return ("upgrade" if upgrade else "install"), package, prefer_binary
+
+
+def _run_official_pip_install(
+    pip_arguments: list[str],
+    *,
+    environ=None,
+    urlopen=None,
+) -> int:
+    """Forward a supported terminal pip install to the authenticated local bridge."""
+    environment = os.environ if environ is None else environ
+    bridge_url = environment.get("DROIDPY_BRIDGE_URL", "").strip()
+    bridge_token = environment.get("DROIDPY_BRIDGE_TOKEN", "").strip()
+    if not bridge_url or not bridge_token:
+        print(
+            "DroidPy：官方 CPython 已選定，但本機套件橋接尚未就緒；"
+            "未改用 Termux Python，也未執行安裝。",
+            file=sys.stderr,
+        )
+        return 1
+
+    from urllib.parse import urlsplit
+    import urllib.error
+    import urllib.request
+
+    parsed_url = urlsplit(bridge_url)
+    if (
+        parsed_url.scheme != "http"
+        or parsed_url.hostname not in ("127.0.0.1", "localhost")
+        or parsed_url.port is None
+        or parsed_url.path not in ("", "/")
+        or parsed_url.query
+        or parsed_url.fragment
+        or parsed_url.username
+        or parsed_url.password
+    ):
+        print("DroidPy：拒絕不安全的本機套件橋接位址。", file=sys.stderr)
+        return 1
+
+    try:
+        operation, package, prefer_binary = _parse_official_pip_install_arguments(pip_arguments)
+    except ValueError as error:
+        print(f"DroidPy：{error}", file=sys.stderr)
+        return 2
+
+    request_body = json.dumps(
+        {
+            "operation": operation,
+            "package": package,
+            "trustedHost": False,
+            "preferBinary": prefer_binary,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        bridge_url.rstrip("/") + "/official-pip-stream",
+        data=request_body,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "X-DroidPy-Token": bridge_token,
+        },
+        method="POST",
+    )
+    opener = urlopen or urllib.request.urlopen
+    done_exit_code: int | None = None
+    try:
+        with opener(request, timeout=300) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8", "replace") if isinstance(raw_line, bytes) else str(raw_line)
+                if not line.strip():
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    sys.stderr.write("DroidPy：官方套件橋接回傳無法辨識的事件。\n")
+                    sys.stderr.flush()
+                    continue
+                event_type = event.get("type")
+                data = event.get("data", "")
+                if event_type == "stdout":
+                    sys.stdout.write(data)
+                    sys.stdout.flush()
+                elif event_type == "stderr":
+                    sys.stderr.write(data)
+                    sys.stderr.flush()
+                elif event_type == "done":
+                    done_exit_code = int(event.get("exitCode", 1))
+        if done_exit_code is None:
+            print("DroidPy：官方套件橋接中斷，未收到完成狀態。", file=sys.stderr)
+            return 1
+        return done_exit_code
+    except urllib.error.HTTPError as error:
+        detail = error.read(2048).decode("utf-8", "replace")
+        print(f"DroidPy：官方套件橋接拒絕請求（HTTP {error.code}）。{detail}", file=sys.stderr)
+        return 1
+    except (OSError, urllib.error.URLError, TimeoutError) as error:
+        print(
+            f"DroidPy：無法連接官方套件橋接（{error.__class__.__name__}）。"
+            "未改用 Termux Python。",
+            file=sys.stderr,
+        )
+        return 1
+
+
 def pip_install_without_toolchain(
     pip_arguments: list[str],
     *,
     run_command=None,
+    environ=None,
+    urlopen=None,
 ) -> int:
-    """Run pip once without installing C/C++/Rust build tools."""
+    """Install through the selected provider without installing native toolchains."""
     if not pip_arguments:
         print("用法：droidpy_native.py pip-install <pip install arguments>", file=sys.stderr)
         return 2
+
+    environment = os.environ if environ is None else environ
+    if environment.get("DROIDPY_PYTHON_PROVIDER") == "official-jni":
+        return _run_official_pip_install(
+            pip_arguments,
+            environ=environment,
+            urlopen=urlopen,
+        )
 
     command = [sys.executable, "-m", "pip", "install", *pip_arguments]
     runner = run_command or _stream_command

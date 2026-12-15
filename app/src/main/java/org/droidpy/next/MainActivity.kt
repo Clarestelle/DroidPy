@@ -2023,6 +2023,7 @@ private fun WorkspaceFoundation(
             )
             "about" -> NativeAboutScreen(
                 versionName = org.droidpy.next.BuildConfig.VERSION_NAME,
+                internalVersionCode = org.droidpy.next.BuildConfig.VERSION_CODE.toLong(),
                 locale = "zh-TW",
                 onClose = { settingsTool = null },
                 onOpenUpdater = { settingsTool = "updater" },

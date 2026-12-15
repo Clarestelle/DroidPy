@@ -10,7 +10,19 @@ import org.droidpy.next.runtime.OfficialPythonPackageEnvironment
 import org.droidpy.next.runtime.OfficialPythonRuntimeSession
 import org.droidpy.next.runtime.PythonRuntimeSlotRegistry
 import org.droidpy.next.runtime.OfficialPythonPackageManager
+import org.droidpy.next.runtime.OfficialPythonPackageTransaction
+import org.droidpy.next.runtime.PythonRequiresPythonEvaluator
+import org.droidpy.next.runtime.PythonStagedDistributionDiscovery
 import org.droidpy.next.runtime.PythonPackageStoreLayout
+import org.droidpy.next.runtime.SharedPythonPackageRegistry
+import org.droidpy.next.runtime.PythonSharedRuntimeOwnerVersionResolver
+import org.droidpy.next.runtime.PythonSharedPackageInstaller
+import org.droidpy.next.runtime.PythonSharedPackageCompatibilityKey
+import org.droidpy.next.runtime.PythonLegacyRuntimeInfo
+import org.droidpy.next.runtime.PythonRuntimeOverlayRegistry
+import org.droidpy.next.runtime.PythonRuntimeOverlayInstaller
+import org.droidpy.next.runtime.PythonStagedDistributionPlanner
+import org.droidpy.next.runtime.PythonSharedPackageUninstaller
 
 import android.Manifest
 import android.content.Context
@@ -83,6 +95,9 @@ class EmbeddedTermuxBridge(
     @Volatile private var activeProcessStarting: Boolean = false
     private val activeProcessLock = Any()
     private val officialPythonSessionLock = Any()
+    private val legacyRuntimeProbeLock = Any()
+    @Volatile private var legacyRuntimeProbeCompleted = false
+    @Volatile private var cachedLegacyRuntimeInfo: PythonLegacyRuntimeInfo? = null
     @Volatile private var officialPythonSession: OfficialPythonRuntimeSession? = null
     @Volatile private var officialPythonSessionKey: String? = null
     @Volatile private var activeOfficialPythonSession: OfficialPythonRuntimeSession? = null
@@ -821,16 +836,16 @@ class EmbeddedTermuxBridge(
             "record_dpkg_status() {",
             "  deb_file=\"${d}1\"",
             "  CTRL=\"${d}(\"${d}PREFIX/bin/dpkg-deb\" -f \"${d}deb_file\" 2>/dev/null)\"",
-            "  PKG_NAME=\"${d}(printf '%s\\n' \"${d}CTRL\" | sed -n 's/^Package: *//p' | head -n1)\"",
+            "  PKG_NAME=\"${d}(printf '%s\n' \"${d}CTRL\" | sed -n 's/^Package: *//p' | head -n1)\"",
             "  [ -z \"${d}PKG_NAME\" ] && return 1",
             "  STATUS_FILE=\"${d}PREFIX/var/lib/dpkg/status\"",
             "  STATUS_TMP=\"${d}STATUS_FILE.droidpy-tmp\"",
             "  if [ -f \"${d}STATUS_FILE\" ]; then",
-            "    awk -v pkg=\"${d}PKG_NAME\" 'BEGIN { RS=\"\"; ORS=\"\\n\\n\" } { name=\"\"; n=split(${d}0, lines, \"\\n\"); for (i=1; i<=n; i++) if (lines[i] ~ /^Package: /) { name=substr(lines[i], 10); break } if (name != pkg) print ${d}0 }' \"${d}STATUS_FILE\" > \"${d}STATUS_TMP\" || return 1",
+            "    awk -v pkg=\"${d}PKG_NAME\" 'BEGIN { RS=\"\"; ORS=\"\n\n\" } { name=\"\"; n=split(${d}0, lines, \"\n\"); for (i=1; i<=n; i++) if (lines[i] ~ /^Package: /) { name=substr(lines[i], 10); break } if (name != pkg) print ${d}0 }' \"${d}STATUS_FILE\" > \"${d}STATUS_TMP\" || return 1",
             "  else",
             "    : > \"${d}STATUS_TMP\" || return 1",
             "  fi",
-            "  printf '%s\\nStatus: install ok installed\\n\\n' \"${d}CTRL\" >> \"${d}STATUS_TMP\" || return 1",
+            "  printf '%s\nStatus: install ok installed\n\n' \"${d}CTRL\" >> \"${d}STATUS_TMP\" || return 1",
             "  mv -f \"${d}STATUS_TMP\" \"${d}STATUS_FILE\" || return 1",
             "}",
             "relocate_debs() {",
@@ -933,7 +948,7 @@ class EmbeddedTermuxBridge(
             "          if [ -z \"${d}line\" ]; then",
             "            if [ \"${d}SKIP_BLK\" -eq 0 ] && [ -s \"${d}BLK_ST\" ]; then",
             "              cat \"${d}BLK_ST\" >> \"${d}TMP_ST\"",
-            "              printf '\\n' >> \"${d}TMP_ST\"",
+            "              printf '\n' >> \"${d}TMP_ST\"",
             "            fi",
             "            SKIP_BLK=0",
             "            : > \"${d}BLK_ST\"",
@@ -942,11 +957,11 @@ class EmbeddedTermuxBridge(
             "          case \"${d}line\" in",
             "            \"Package: ${d}rpkg\") SKIP_BLK=1 ;;",
             "          esac",
-            "          printf '%s\\n' \"${d}line\" >> \"${d}BLK_ST\"",
+            "          printf '%s\n' \"${d}line\" >> \"${d}BLK_ST\"",
             "        done < \"${d}ST\"",
             "        if [ \"${d}SKIP_BLK\" -eq 0 ] && [ -s \"${d}BLK_ST\" ]; then",
             "          cat \"${d}BLK_ST\" >> \"${d}TMP_ST\"",
-            "          printf '\\n' >> \"${d}TMP_ST\"",
+            "          printf '\n' >> \"${d}TMP_ST\"",
             "        fi",
             "        rm -f \"${d}BLK_ST\"",
             "        mv -f \"${d}TMP_ST\" \"${d}ST\"",
@@ -997,8 +1012,10 @@ class EmbeddedTermuxBridge(
             "pkg() { /system/bin/sh \"\$HOME/.droidpy_bin/pkg\" \"\$@\"; }",
             "pip() { /system/bin/sh \"\$HOME/.droidpy_bin/pip\" \"\$@\"; }",
             "pip3() { /system/bin/sh \"\$HOME/.droidpy_bin/pip3\" \"\$@\"; }",
+            "python() { if [ \"\${DROIDPY_PYTHON_PROVIDER:-termux}\" = \"official-jni\" ]; then \"\$PREFIX/bin/python3\" \"\$HOME/.droidpy_lib/droidpy_python.py\" \"\$@\"; else \"\$PREFIX/bin/python\" \"\$@\"; fi; }",
+            "python3() { python \"\$@\"; }",
             "make() { /system/bin/sh \"\$HOME/.droidpy_bin/make\" \"\$@\"; }",
-            "droidpy_native() { python \"\$HOME/.droidpy_lib/droidpy_native.py\" \"\$@\"; }",
+            "droidpy_native() { \"\$PREFIX/bin/python\" \"\$HOME/.droidpy_lib/droidpy_native.py\" \"\$@\"; }",
         ).joinToString("\n") + "\n"
         if (!shellRc.isFile || runCatching { shellRc.readText(Charsets.UTF_8) }.getOrNull() != rcText) {
             shellRc.writeText(rcText, Charsets.UTF_8)
@@ -1035,6 +1052,15 @@ class EmbeddedTermuxBridge(
             File(droidLibDir, "droidpy_native.py").setReadable(true, false)
         } catch (error: Exception) {
             appendNativeLog("NativeBuild", "Native toolchain helper asset unavailable: ${error.javaClass.simpleName}")
+        }
+
+        try {
+            appContext.assets.open("python/droidpy_python.py").use { input ->
+                File(droidLibDir, "droidpy_python.py").outputStream().use { output -> input.copyTo(output) }
+            }
+            File(droidLibDir, "droidpy_python.py").setReadable(true, false)
+        } catch (error: Exception) {
+            appendNativeLog("PythonRuntime", "Official Python terminal launcher asset unavailable: ${error.javaClass.simpleName}")
         }
 
         // Seed the local Frostwork provider ahead of site-packages so w3lib 2.6+
@@ -1133,11 +1159,13 @@ class EmbeddedTermuxBridge(
 import base64
 import importlib
 import importlib.abc
+import json
 import os
 import re
 import shutil
 import ssl
 import sys
+import sysconfig
 
 # Explicitly activate pip's configured user base so installed distributions remain importable.
 try:
@@ -1158,6 +1186,45 @@ try:
                 site.addsitedir(_droidpy_site)
 except Exception:
     pass
+
+# Resolve shared package directories from the live ownership registry on every Termux
+# interpreter start. This makes packages installed after the shell was opened immediately
+# visible to the native Termux Python without requiring a terminal restart.
+def _droidpy_add_shared_packages():
+    try:
+        user_base = os.environ.get("PYTHONUSERBASE")
+        if not user_base:
+            return
+        python_root = os.path.join(user_base, "lib", "python")
+        shared_root = os.path.realpath(os.path.join(python_root, "site-packages"))
+        registry_path = os.path.join(python_root, ".droidpy-shared-packages.json")
+        soabi = sysconfig.get_config_var("SOABI")
+        platform = sysconfig.get_platform()
+        if not soabi or not platform:
+            return
+        environment_id = "termux:%d.%d:%s:%s" % (
+            sys.version_info[0], sys.version_info[1], soabi, platform
+        )
+        with open(registry_path, "r", encoding="utf-8") as registry_file:
+            registry = json.load(registry_file)
+        for record in registry.get("packages", []):
+            if environment_id not in record.get("owners", []):
+                continue
+            relative = record.get("directory")
+            if not isinstance(relative, str) or relative.startswith(("/", "\\")):
+                continue
+            segments = relative.replace("\\", "/").split("/")
+            if any(segment in ("", ".", "..") for segment in segments):
+                continue
+            package_path = os.path.realpath(os.path.join(shared_root, *segments))
+            if os.path.commonpath((shared_root, package_path)) != shared_root:
+                continue
+            if os.path.isdir(package_path):
+                site.addsitedir(package_path)
+    except Exception:
+        pass
+
+_droidpy_add_shared_packages()
 
 _DROIDPY_CA_FILE = None
 _DROIDPY_CA_TEXT = None
@@ -1863,7 +1930,7 @@ def clipboard_set(text):
         if (!statusFile.isFile || !statusFile.canRead()) return false
         return try {
             statusFile.readText(Charsets.UTF_8)
-                .split(Regex("\\n\\s*\\n"))
+                .split(Regex("\n\\s*\n"))
                 .any { stanza ->
                     var packageName: String? = null
                     var packageStatus: String? = null
@@ -1886,7 +1953,16 @@ def clipboard_set(text):
      * A launcher file can survive an incomplete bootstrap or point to a broken runtime.
      * Only report Python as installed after the embedded interpreter actually starts.
      */
-    private fun probePythonVersion(): String? {
+    private fun probePythonRuntimeInfo(forceRefresh: Boolean = false): PythonLegacyRuntimeInfo? =
+        synchronized(legacyRuntimeProbeLock) {
+            if (!forceRefresh && legacyRuntimeProbeCompleted) return@synchronized cachedLegacyRuntimeInfo
+            val info = probePythonRuntimeInfoUncached()
+            cachedLegacyRuntimeInfo = info
+            legacyRuntimeProbeCompleted = true
+            info
+        }
+
+    private fun probePythonRuntimeInfoUncached(): PythonLegacyRuntimeInfo? {
         val binDir = File(usrDir, "bin")
         val pyBin = listOf(
             File(binDir, "python"),
@@ -1904,17 +1980,19 @@ def clipboard_set(text):
         var outputFile: File? = null
         return try {
             val tmpDir = File(workspaceDir.parentFile!!, "tmp").apply { mkdirs() }
-            val probeOutput = File.createTempFile("droidpy-python-health-", ".txt", tmpDir)
+            val probeOutput = File.createTempFile("droidpy-python-runtime-", ".json", tmpDir)
             outputFile = probeOutput
-            val pb = ProcessBuilder(
-                pyBin.absolutePath,
-                "-c",
-                "import sys; print('.'.join(str(part) for part in sys.version_info[:3]))"
-            )
+            val probeCode = "import json,sys,sysconfig; print(json.dumps({" +
+                "\"version\":\"%d.%d.%d\" % sys.version_info[:3]," +
+                "\"soabi\":sysconfig.get_config_var(\"SOABI\")," +
+                "\"platform\":sysconfig.get_platform()" +
+                "}, separators=(',',':')))"
+            val pb = ProcessBuilder(pyBin.absolutePath, "-c", probeCode)
             pb.directory(workspaceDir)
             pb.redirectErrorStream(true)
             pb.redirectOutput(probeOutput)
-            pb.environment().putAll(buildEnv())
+            // Probe without shared-site additions: identity discovery must not depend on itself.
+            pb.environment().putAll(buildEnv(includeSharedPackagePaths = false))
             val runningProcess = pb.start()
             process = runningProcess
             val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1934,10 +2012,7 @@ def clipboard_set(text):
             } else if (runningProcess.exitValue() != 0 || !probeOutput.isFile) {
                 null
             } else {
-                probeOutput.readText(Charsets.UTF_8)
-                    .lineSequence()
-                    .map { it.trim() }
-                    .firstOrNull { it.matches(Regex("\\d+\\.\\d+\\.\\d+")) }
+                PythonLegacyRuntimeInfo.parse(probeOutput.readText(Charsets.UTF_8))
             }
         } catch (error: Exception) {
             appendNativeLog("Health", "Python runtime probe failed: ${error.javaClass.simpleName}: ${error.message}")
@@ -1948,7 +2023,7 @@ def clipboard_set(text):
         }
     }
 
-    private fun buildEnv(): Map<String, String> {
+    private fun buildEnv(includeSharedPackagePaths: Boolean = true): Map<String, String> {
         val homeDir = workspaceDir.parentFile!!
         val wrapperBin = ensurePrefixWrappers().absolutePath
         val droidLib = File(homeDir, ".droidpy_lib").absolutePath
@@ -1994,10 +2069,29 @@ def clipboard_set(text):
             .map { File(it, "site-packages") }
             .filter { it.isDirectory }
             .map { it.absolutePath }
+        // Only compatibility-verified shared packages owned by this exact Termux
+        // interpreter are exposed. Keep user and PREFIX packages ahead of shared paths.
+        val termuxSharedSitePackages = if (includeSharedPackagePaths) {
+            probePythonRuntimeInfo()?.let { runtimeInfo ->
+                runCatching {
+                    PythonPackageStoreLayout(appContext.filesDir)
+                        .importPathsFor(runtimeInfo.toPackageStoreIdentity())
+                        .drop(1)
+                        .filter { it.isDirectory }
+                        .map { it.absolutePath }
+                }.onFailure { failure ->
+                    appendNativeLog(
+                        "PythonPackage",
+                        "Termux shared import paths unavailable: ${failure.javaClass.simpleName}"
+                    )
+                }.getOrDefault(emptyList())
+            } ?: emptyList()
+        } else emptyList()
         val pythonPath = (
             listOf(droidLib, workspaceDir.absolutePath) +
                 pythonUserSitePackages +
-                termuxSystemSitePackages
+                termuxSystemSitePackages +
+                termuxSharedSitePackages
             )
             .distinct()
             .joinToString(File.pathSeparator)
@@ -2036,6 +2130,14 @@ def clipboard_set(text):
             "LC_ALL" to "en_US.UTF-8",
             "APT_CONFIG" to File(usrDir, "etc/apt/apt.conf").absolutePath
         )
+        val selectedOfficialRuntime = PythonRuntimeLaunchResolver(appContext.filesDir, usrDir)
+            .resolveOfficialRuntime()
+        env["DROIDPY_PYTHON_PROVIDER"] = if (selectedOfficialRuntime != null) "official-jni" else "termux"
+        if (selectedOfficialRuntime != null) {
+            // The token is inherited only by app-private terminal processes; never log it.
+            bridgeEndpoint?.url?.let { env["DROIDPY_BRIDGE_URL"] = it }
+            env["DROIDPY_BRIDGE_TOKEN"] = token
+        }
         val clangBin = listOf(File(usrDir, "bin/clang"), File(usrDir, "bin/aarch64-linux-android-clang")).firstOrNull { it.exists() }
         if (clangBin != null) {
             clangBin.setExecutable(true, false)
@@ -2405,7 +2507,7 @@ def clipboard_set(text):
             val statusText = statusFile.readText(Charsets.UTF_8)
             var parsedStanzas = 0
             var malformedStanzas = 0
-            statusText.split(Regex("\\n\\s*\\n")).forEach { stanza ->
+            statusText.split(Regex("\n\\s*\n")).forEach { stanza ->
                 if (stanza.isBlank()) return@forEach
                 var packageName: String? = null
                 var packageStatus: String? = null
@@ -2968,7 +3070,7 @@ def clipboard_set(text):
                     val legacyPythonVersion = if (selectedOfficialRuntime == null) {
                         val pythonInitialized = isPythonEnvironmentInitialized()
                         val pythonPackageInstalled = pythonInitialized && isPythonPackageInstalled()
-                        if (pythonPackageInstalled) probePythonVersion() else null
+                        if (pythonPackageInstalled) probePythonRuntimeInfo()?.version else null
                     } else null
                     val pythonVersion = selectedOfficialRuntime?.version?.toString() ?: legacyPythonVersion
                     if (pythonVersion != null && lastLoggedPythonVersion != pythonVersion) {
@@ -2982,23 +3084,19 @@ def clipboard_set(text):
                     val hasPython = selectedOfficialRuntime != null || legacyPythonVersion != null
 
                     // Keep the durable legacy backup inventory isolated from official JNI
-                    // packages, while exposing the selected runtime's own overlay inventory.
+                    // packages, while exposing every package path owned by the selected runtime.
                     val officialPipPackages = selectedOfficialRuntime?.let { runtime ->
                         runCatching {
                             val session = officialPythonSessionFor(runtime)
                             val layout = PythonPackageStoreLayout(appContext.filesDir)
-                            val directories = layout.directoriesFor(
-                                PythonPackageStoreLayout.RuntimeIdentity(
-                                    provider = PythonPackageStoreLayout.Provider.OFFICIAL_JNI,
-                                    pythonVersion = "3.${runtime.version.minor}",
-                                    abiTag = runtime.abi,
-                                    platformTag = "android_${runtime.abi}_api${runtime.androidApi}"
-                                )
-                            )
+                            val runtimeIdentity = officialPythonPackageIdentityFor(runtime)
+                            val directories = layout.directoriesFor(runtimeIdentity)
+                            val sharedImportPaths = layout.importPathsFor(runtimeIdentity).drop(1)
                             OfficialPythonPackageManager(
-                                session,
-                                workspaceDir,
-                                directories.runtimeSitePackages
+                                session = session,
+                                workingDirectory = workspaceDir,
+                                targetDirectory = directories.runtimeSitePackages,
+                                additionalModuleSearchPaths = sharedImportPaths
                             ).listInstalled().map { "${it.name}==${it.version}" }
                         }.onFailure { error ->
                             appendNativeLog(
@@ -3225,6 +3323,7 @@ def clipboard_set(text):
 
                 method == "GET" && path == "/logs" -> {
                     val nativeLines = JSONArray()
+                    var nativeReadError = ""
                     try {
                         synchronized(logLock) {
                             val f = nativeLogFile
@@ -3232,9 +3331,11 @@ def clipboard_set(text):
                                 f.readLines(Charsets.UTF_8).takeLast(450).forEach { nativeLines.put(it) }
                             }
                         }
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
+                        nativeReadError = error.javaClass.simpleName
                     }
                     val logcatLines = JSONArray()
+                    var logcatReadError = ""
                     var logcatProc: Process? = null
                     try {
                         val pid = android.os.Process.myPid()
@@ -3245,7 +3346,8 @@ def clipboard_set(text):
                             val epoch = line.trimStart().substringBefore(' ').toDoubleOrNull()
                             epoch != null && epoch >= sessionStartedAtEpochSeconds
                         }.takeLast(80).forEach { logcatLines.put(stripAnsiForLog(it)) }
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
+                        logcatReadError = error.javaClass.simpleName
                     } finally {
                         try { logcatProc?.inputStream?.close() } catch (_: Exception) {}
                         try { logcatProc?.errorStream?.close() } catch (_: Exception) {}
@@ -3259,6 +3361,10 @@ def clipboard_set(text):
                             .put("logPath", nativeLogFile.absolutePath)
                             .put("nativeLines", nativeLines)
                             .put("logcatLines", logcatLines)
+                            .put("nativeLineCount", nativeLines.length())
+                            .put("logcatLineCount", logcatLines.length())
+                            .put("nativeReadError", nativeReadError)
+                            .put("logcatReadError", logcatReadError)
                     )
                 }
 
@@ -3374,7 +3480,17 @@ def clipboard_set(text):
 
                 method == "POST" && (path == "/pause" || path == "/resume") -> {
                     val shouldPause = path == "/pause"
-                    val changed = signalActiveProcess(if (shouldPause) 19 else 18)
+                    val officialSession = activeOfficialPythonSession
+                    val changed = if (officialSession != null) {
+                        officialSession.setPaused(shouldPause).also { accepted ->
+                            appendNativeLog(
+                                "Exec",
+                                "Official CPython pause request paused=$shouldPause accepted=$accepted"
+                            )
+                        }
+                    } else {
+                        signalActiveProcess(if (shouldPause) 19 else 18)
+                    }
                     if (changed) activeProcessPaused = shouldPause
                     writeJson(
                         out,
@@ -3382,7 +3498,10 @@ def clipboard_set(text):
                         JSONObject()
                             .put("ok", changed)
                             .put("paused", activeProcessPaused)
-                            .put("error", if (changed) "" else "目前沒有可暫停／繼續的原生執行程序")
+                            .put(
+                                "error",
+                                if (changed) "" else "目前沒有可暫停／繼續的原生或官方 Python 執行工作階段"
+                            )
                     )
                 }
 
@@ -3839,7 +3958,7 @@ def clipboard_set(text):
                         }
                     }
                     val shellCmd = when (path) {
-                        "/initialize-python" -> "pkg update -y && pkg install -y python python-pip && python --version && python -m pip --version && mkdir -p \"\$PREFIX/var/lib/droidpy\" && touch \"\$PREFIX/var/lib/droidpy/python-initialized\"; droidpy_init_status=\$?; if [ \"\$droidpy_init_status\" -ne 0 ]; then printf '\\n--- DroidPy APT diagnostics ---\\n'; apt-get check 2>&1; printf '\\n--- APT candidate versions ---\\n'; apt-cache policy python python-pip clang lld llvm ndk-sysroot libllvm fontconfig ttf-dejavu freetype libpng glib libcairo; printf '\\n--- Installed package records ---\\n'; dpkg-query --admindir=\"\$PREFIX/var/lib/dpkg\" -W python python-pip clang lld llvm ndk-sysroot libllvm fontconfig ttf-dejavu freetype libpng glib libcairo 2>&1; printf '\\n--- Configured repositories ---\\n'; cat \"\$PREFIX/etc/apt/sources.list\" \"\$PREFIX\"/etc/apt/sources.list.d/*.list 2>&1; fi; if [ \"\$droidpy_init_status\" -eq 0 ]; then true; else false; fi"
+                        "/initialize-python" -> "pkg update -y && pkg install -y python python-pip && python --version && python -m pip --version && mkdir -p \"\$PREFIX/var/lib/droidpy\" && touch \"\$PREFIX/var/lib/droidpy/python-initialized\"; droidpy_init_status=\$?; if [ \"\$droidpy_init_status\" -ne 0 ]; then printf '\n--- DroidPy APT diagnostics ---\n'; apt-get check 2>&1; printf '\n--- APT candidate versions ---\n'; apt-cache policy python python-pip clang lld llvm ndk-sysroot libllvm fontconfig ttf-dejavu freetype libpng glib libcairo; printf '\n--- Installed package records ---\n'; dpkg-query --admindir=\"\$PREFIX/var/lib/dpkg\" -W python python-pip clang lld llvm ndk-sysroot libllvm fontconfig ttf-dejavu freetype libpng glib libcairo 2>&1; printf '\n--- Configured repositories ---\n'; cat \"\$PREFIX/etc/apt/sources.list\" \"\$PREFIX\"/etc/apt/sources.list.d/*.list 2>&1; fi; if [ \"\$droidpy_init_status\" -eq 0 ]; then true; else false; fi"
                         "/run-stream" -> {
                             val arr = bodyJson.optJSONArray("files") ?: JSONArray()
                             runFiles = arr
@@ -4382,7 +4501,15 @@ def clipboard_set(text):
         if (PythonPackageRoutingPolicy.isPipCommand(command) &&
             PythonRuntimeLaunchResolver(appContext.filesDir, usrDir).resolveOfficialRuntime() != null
         ) {
-            return "echo 'DroidPy: PyPI package operations are temporarily paused for the selected official CPython runtime. No Termux Python packages were changed.' >&2; exit 126"
+            // Terminal pip install is handled by the managed launcher, which forwards
+            // supported requests to /official-pip-stream. Do not route other pip actions
+            // to the Termux interpreter while the official runtime is selected.
+            val terminalPipInstall = Regex(
+                """^\s*(?:pip3?|(?:[^\s;&|"'$\x60<>]+/)?pip)\s+install(?:\s+(?:--upgrade|-U|--prefer-binary|--no-cache-dir|[A-Za-z0-9][A-Za-z0-9._+!-]*(?:\[[A-Za-z0-9._,-]+\])?(?:(?:===|==|~=|!=|<=|>=|<|>)[A-Za-z0-9.*+!_-]+)?))*\s*$""",
+                RegexOption.IGNORE_CASE
+            ).matches(command)
+            if (terminalPipInstall) return command
+            return "echo 'DroidPy: official CPython terminal currently supports pip install PACKAGE [--upgrade]; no Termux Python package operation was run.' >&2; exit 126"
         }
         // Only rewrite a single, unambiguous pip install; preserve custom shell commands.
         // Match both short Python commands and DroidPy's absolute app-private interpreter path.
@@ -4591,6 +4718,15 @@ def clipboard_set(text):
     }
 
 
+    private fun officialPythonPackageIdentityFor(
+        runtime: PythonRuntimeSlotRegistry.InstalledRuntime
+    ): PythonPackageStoreLayout.RuntimeIdentity = PythonPackageStoreLayout.RuntimeIdentity(
+        provider = PythonPackageStoreLayout.Provider.OFFICIAL_JNI,
+        pythonVersion = "3.${runtime.version.minor}",
+        abiTag = runtime.abi,
+        platformTag = "android_${runtime.abi}_api${runtime.androidApi}"
+    )
+
     private fun officialPythonSessionFor(
         runtime: PythonRuntimeSlotRegistry.InstalledRuntime
     ): OfficialPythonRuntimeSession {
@@ -4614,7 +4750,8 @@ def clipboard_set(text):
                     jni.initializeVerifiedRuntime(prefix, minorVersion).pythonVersion
                 },
                 executeCode = { source -> jni.executeSimpleString(source) },
-                interruptRuntime = { jni.requestInterrupt() }
+                interruptRuntime = { jni.requestInterrupt() },
+                setPausedRuntime = { paused -> jni.setExecutionPaused(paused) }
             )
             officialPythonSession = created
             officialPythonSessionKey = key
@@ -4708,42 +4845,233 @@ def clipboard_set(text):
             if (activeProcessStopRequested) session.interrupt(closeInput = true)
 
             val layout = PythonPackageStoreLayout(appContext.filesDir)
-            val directories = layout.directoriesFor(
-                PythonPackageStoreLayout.RuntimeIdentity(
-                    provider = PythonPackageStoreLayout.Provider.OFFICIAL_JNI,
-                    pythonVersion = "3.${runtime.version.minor}",
-                    abiTag = runtime.abi,
-                    platformTag = "android_${runtime.abi}_api${runtime.androidApi}"
-                )
+            val runtimeIdentity = officialPythonPackageIdentityFor(runtime)
+            val directories = layout.directoriesFor(runtimeIdentity)
+            val sharedImportPaths = layout.importPathsFor(runtimeIdentity).drop(1)
+            val manager = OfficialPythonPackageManager(
+                session = session,
+                workingDirectory = workspaceDir,
+                targetDirectory = directories.runtimeSitePackages,
+                additionalModuleSearchPaths = sharedImportPaths
             )
-            val manager = OfficialPythonPackageManager(session, workspaceDir, directories.runtimeSitePackages)
+            val sharedRegistry = SharedPythonPackageRegistry(directories.sharedPurePython)
+            val requestingEnvironmentId = layout.environmentIdFor(runtimeIdentity)
             val trustedHost = request.optBoolean("trustedHost", false)
             val operation = request.optString("operation").trim().lowercase()
             appendNativeLog("PythonPackage", "Official pip operation started operation=$operation runtime=${runtime.version}")
 
+            val createPackageTransaction: () -> OfficialPythonPackageTransaction = {
+                    val pythonVersion = session.initialize()
+                    val requiresPythonEvaluator = PythonRequiresPythonEvaluator(session, workspaceDir)
+                    val installedRuntimeSnapshot = PythonRuntimeSlotRegistry(appContext.filesDir).snapshot()
+                    val runtimeIdentities = installedRuntimeSnapshot.installed.associateWith(
+                        ::officialPythonPackageIdentityFor
+                    )
+                    val runtimeVersionsByEnvironmentId = runtimeIdentities.entries
+                        .groupBy { (_, identity) -> layout.environmentIdFor(identity) }
+                        .mapValues { (_, entries) ->
+                            entries.map { (installed, _) -> installed.version.toString() }.toSet()
+                        }
+                        .toMutableMap()
+                    // Include the selected runtime even if its slot was activated before the
+                    // current registry snapshot was refreshed.
+                    runtimeVersionsByEnvironmentId[requestingEnvironmentId] =
+                        (runtimeVersionsByEnvironmentId[requestingEnvironmentId].orEmpty() + runtime.version.toString())
+
+                    // Termux is a separate Python provider. Probe its live interpreter instead
+                    // of inferring ABI/platform from the Android device architecture.
+                    val termuxPythonInstalled = isPythonPackageInstalled()
+                    val legacyRuntimeInfo = if (termuxPythonInstalled) {
+                        probePythonRuntimeInfo(forceRefresh = true)
+                    } else null
+                    val legacyRuntimeIdentity = legacyRuntimeInfo?.toPackageStoreIdentity()
+                    val legacyEnvironmentId = legacyRuntimeIdentity?.let(layout::environmentIdFor)
+                    if (legacyRuntimeInfo != null && legacyEnvironmentId != null) {
+                        runtimeVersionsByEnvironmentId[legacyEnvironmentId] =
+                            setOf(legacyRuntimeInfo.version)
+                    }
+                    val runtimeOwnerIds = (
+                        runtimeIdentities.values.map(layout::environmentIdFor).toSet() +
+                            listOfNotNull(legacyEnvironmentId) +
+                            sharedRegistry.ownerEnvironmentIds()
+                        )
+                    val resolvedRuntimeVersions = PythonSharedRuntimeOwnerVersionResolver.resolve(
+                        ownerEnvironmentIds = runtimeOwnerIds,
+                        requestingEnvironmentId = requestingEnvironmentId,
+                        runtimeVersionsByEnvironmentId = runtimeVersionsByEnvironmentId
+                    ).orEmpty()
+                    // If Termux Python is installed but its live ABI/platform probe failed,
+                    // do not publish a "shared" package that the Termux interpreter cannot own.
+                    val sharedRuntimeVersions = if (termuxPythonInstalled && legacyRuntimeInfo == null) {
+                        emptySet()
+                    } else {
+                        resolvedRuntimeVersions
+                    }
+                    val sharedOwnerEnvironmentIds = if (sharedRuntimeVersions.isNotEmpty()) {
+                        runtimeVersionsByEnvironmentId.keys.toSet()
+                    } else {
+                        setOf(requestingEnvironmentId)
+                    }
+                    appendNativeLog(
+                        "PythonPackage",
+                        "Shared package compatibility inventory owners=${runtimeOwnerIds.size} " +
+                            "termuxInstalled=$termuxPythonInstalled termuxProbed=${legacyRuntimeInfo != null} " +
+                            "resolvedVersions=${sharedRuntimeVersions.sorted().joinToString()} " +
+                            "sharedOwners=${sharedOwnerEnvironmentIds.size} " +
+                            "sharedEligible=${sharedRuntimeVersions.isNotEmpty()}"
+                    )
+                    val transaction = OfficialPythonPackageTransaction(
+                        runtimeSitePackages = directories.runtimeSitePackages,
+                        stagingRoot = File(appContext.cacheDir, "python-package-staging"),
+                        installToStaging = { name, staging, isUpgrade, allowTrustedHost, preferBinary, output ->
+                            manager.installToStaging(
+                                packageName = name,
+                                stagingDirectory = staging,
+                                upgrade = isUpgrade,
+                                trustedHost = allowTrustedHost,
+                                onOutput = output,
+                                preferBinary = preferBinary
+                            )
+                        },
+                        discover = { staging ->
+                            PythonStagedDistributionDiscovery.discover(
+                                stagingDirectory = staging,
+                                runtimePythonVersion = pythonVersion
+                            ) { specifier, version ->
+                                requiresPythonEvaluator.evaluate(specifier, setOf(version))[version] == true
+                            }
+                        },
+                        runtimePythonVersions = sharedRuntimeVersions,
+                        evaluateRequiresPython = { specifier, versions ->
+                            requiresPythonEvaluator.evaluate(specifier, versions)
+                        },
+                        sharedOwnerPackageNames = {
+                            sharedRegistry.packagesFor(requestingEnvironmentId).map { it.name }.toSet()
+                        },
+                        existingSharedPaths = { replacingPackageNames ->
+                            sharedRegistry.existingInstalledPaths(
+                                excludingEnvironmentId = requestingEnvironmentId,
+                                replacingPackageNames = replacingPackageNames
+                            )
+                        },
+                        publishShared = { staging, plan ->
+                            val sharedResult = PythonSharedPackageInstaller(sharedRegistry).install(
+                                stagingDirectory = staging,
+                                plan = plan,
+                                sharedSitePackages = directories.sharedPurePython,
+                                environmentId = requestingEnvironmentId,
+                                compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython(),
+                                additionalEnvironmentIds = sharedOwnerEnvironmentIds - requestingEnvironmentId
+                            )
+                            val overlayRegistry = PythonRuntimeOverlayRegistry(directories.runtimeSitePackages)
+                            val normalizedName = plan.distribution.lowercase().replace(Regex("[-_.]+"), "-")
+                            val existingOverlay = overlayRegistry.installedDistributions()
+                                .any { it.name == normalizedName }
+                            if (plan.runtimeSpecificFiles.isNotEmpty()) {
+                                val consoleScriptPlan = plan.copy(
+                                    placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+                                    reason = "Generated console scripts are runtime-specific",
+                                    files = plan.runtimeSpecificFiles,
+                                    runtimeSpecificFiles = emptyList()
+                                )
+                                if (existingOverlay) {
+                                    PythonRuntimeOverlayInstaller.upgrade(
+                                        stagingDirectory = staging,
+                                        plan = consoleScriptPlan,
+                                        runtimeSitePackages = directories.runtimeSitePackages
+                                    )
+                                } else {
+                                    PythonRuntimeOverlayInstaller.install(
+                                        stagingDirectory = staging,
+                                        plan = consoleScriptPlan,
+                                        runtimeSitePackages = directories.runtimeSitePackages
+                                    )
+                                }
+                            } else if (existingOverlay) {
+                                overlayRegistry.uninstall(plan.distribution)
+                            }
+                            appendNativeLog(
+                                "PythonPackage",
+                                "Shared package committed name=$normalizedName owners=${sharedResult.installedPackage.owners.size} " +
+                                    "runtimeScripts=${plan.runtimeSpecificFiles.size}"
+                            )
+                            if (sharedResult.cleanupPending.isNotEmpty()) {
+                                appendNativeLog(
+                                    "PythonPackage",
+                                    "Shared package cleanup pending count=${sharedResult.cleanupPending.size}"
+                                )
+                            }
+                        }
+                    )
+                transaction
+            }
+
             val exitCode = when (operation) {
-                "install" -> {
+                "install", "upgrade" -> {
                     val packageName = request.optString("package").trim()
-                    manager.install(packageName, upgrade = false, trustedHost = trustedHost) {
-                        sendEvent("stdout", it)
+                    val transaction = createPackageTransaction()
+                    val result = transaction.install(
+                        packageName = packageName,
+                        upgrade = operation == "upgrade",
+                        trustedHost = trustedHost,
+                        onOutput = { sendEvent("stdout", it) },
+                        preferBinary = request.optBoolean("preferBinary", false)
+                    )
+                    result.installedDistributions.forEach {
+                        sendEvent("stdout", "DroidPy 已提交 $it 至執行環境。\n")
                     }
-                }
-                "upgrade" -> {
-                    val packageName = request.optString("package").trim()
-                    manager.install(packageName, upgrade = true, trustedHost = trustedHost) {
-                        sendEvent("stdout", it)
-                    }
+                    result.failure?.let { sendEvent("stderr", "$it\n") }
+                    result.exitCode
                 }
                 "uninstall" -> {
                     val packageName = request.optString("package").trim()
-                    manager.uninstall(packageName) { sendEvent("stdout", it) }
+                    OfficialPythonPackageManager.buildUninstallArguments(packageName)
+                    val overlayRemoved = PythonRuntimeOverlayRegistry(directories.runtimeSitePackages)
+                        .uninstall(packageName)
+                    val sharedResult = PythonSharedPackageUninstaller(sharedRegistry).uninstall(
+                        packageName = packageName,
+                        environmentId = requestingEnvironmentId
+                    )
+                    val removedCount = (if (overlayRemoved != null) 1 else 0) +
+                        sharedResult.releasedPackageCount
+                    if (removedCount == 0) {
+                        sendEvent("stderr", "此執行環境沒有由 DroidPy 管理的 $packageName 套件。\n")
+                        1
+                    } else {
+                        sendEvent("stdout", "已從此執行環境卸載 $packageName。\n")
+                        if (sharedResult.cleanupPending.isNotEmpty()) {
+                            sendEvent(
+                                "stderr",
+                                "共享套件已解除目前執行環境的使用權，但有 " +
+                                    sharedResult.cleanupPending.size +
+                                    " 個目錄待清理。\n"
+                            )
+                            1
+                        } else 0
+                    }
                 }
                 "upgrade_all" -> {
-                    val packages = request.optJSONArray("packages") ?: JSONArray()
-                    val names = (0 until packages.length()).mapNotNull { index ->
-                        packages.optString(index).takeIf { it.isNotBlank() }
+                    val protectedPackages = setOf("pip", "setuptools", "wheel")
+                    val upgradeTargets = manager.listOutdated(trustedHost)
+                        .map { it.name }
+                        .filterNot { it.lowercase().replace(Regex("[-_.]+"), "-") in protectedPackages }
+                        .distinctBy { it.lowercase().replace(Regex("[-_.]+"), "-") }
+                    if (upgradeTargets.isEmpty()) {
+                        sendEvent("stdout", "所有可管理的套件均為最新版本。\n")
+                        0
+                    } else {
+                        sendEvent("stdout", "準備逐一安全升級 ${upgradeTargets.size} 個套件。\n")
+                        val result = createPackageTransaction().upgradeAll(
+                            packageNames = upgradeTargets,
+                            trustedHost = trustedHost,
+                            onOutput = { sendEvent("stdout", it) }
+                        )
+                        result.installedDistributions.forEach {
+                            sendEvent("stdout", "DroidPy 已提交 $it 至執行環境。\n")
+                        }
+                        result.failure?.let { sendEvent("stderr", "$it\n") }
+                        result.exitCode
                     }
-                    manager.upgradeAll(names, trustedHost) { sendEvent("stdout", it) }
                 }
                 "list" -> {
                     manager.listInstalled().forEach { item ->
@@ -4879,10 +5207,56 @@ def clipboard_set(text):
                     exitCode = session.execute(
                         script = File(workspaceDir, entry),
                         workingDirectory = workspaceDir,
+                        scriptSearchPaths = PythonPackageStoreLayout(appContext.filesDir)
+                            .importPathsFor(officialPythonPackageIdentityFor(selectedOfficialRuntime)),
                         bridgeUrl = "http://127.0.0.1:$port",
                         bridgeToken = crawlerToken,
                         isCancelled = { activeProcessStopRequested },
-                        onOutput = ::emitOutput
+                        onOutput = ::emitOutput,
+                        onDiagnostic = { diagnostic ->
+                            when (diagnostic.optString("event")) {
+                                "system_exit" -> {
+                                    val exitCodeDetail = if (diagnostic.has("exit_code")) {
+                                        " exitCode=${diagnostic.optInt("exit_code")}"
+                                    } else {
+                                        " exitCodeType=${diagnostic.optString("exit_code_type").take(64)}"
+                                    }
+                                    val exitTrace = diagnostic.optString("exit_trace")
+                                        .split('>')
+                                        .take(8)
+                                        .mapNotNull { frame ->
+                                            frame.filter { it.isLetterOrDigit() || it in "._:-" }
+                                                .take(64)
+                                                .takeIf { it.isNotBlank() }
+                                        }
+                                        .joinToString(">")
+                                    val exitTraceDetail = if (exitTrace.isNotBlank()) {
+                                        " exitTrace=$exitTrace"
+                                    } else {
+                                        ""
+                                    }
+                                    appendNativeLog(
+                                        "PythonRuntime",
+                                        "script_system_exit$exitCodeDetail$exitTraceDetail"
+                                    )
+                                }
+                                "unhandled_exception" -> {
+                                    val exceptionType = diagnostic.optString("exception_type")
+                                        .filter { it.isLetterOrDigit() || it == '_' }
+                                        .take(64)
+                                        .ifBlank { "Unknown" }
+                                    appendNativeLog("PythonRuntime", "script_unhandled_exception exceptionType=$exceptionType")
+                                }
+                                "keyboard_interrupt" -> appendNativeLog("PythonRuntime", "script_keyboard_interrupt")
+                                "output_summary" -> appendNativeLog(
+                                    "PythonRuntime",
+                                    "script_output_summary stdoutBytes=${diagnostic.optLong("stdout_bytes")} " +
+                                        "stderrBytes=${diagnostic.optLong("stderr_bytes")} " +
+                                        "stdoutFrames=${diagnostic.optInt("stdout_frames")} " +
+                                        "stderrFrames=${diagnostic.optInt("stderr_frames")}"
+                                )
+                            }
+                        }
                     )
                     if (activeProcessStopRequested) exitCode = -1
                 }

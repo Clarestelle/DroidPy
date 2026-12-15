@@ -4,7 +4,7 @@ name: Android Build
 
 on:
   push:
-    branches: [main, fix/terminal-elapsed-duration-format, fix/restore-21237-baseline-python-slots]
+    branches: [main, fix/terminal-elapsed-duration-format, fix/restore-21237-baseline-python-slots, feature/shared-python-package-ownership]
     paths:
       - "app/**"
       - "terminal-view/**"
@@ -62,6 +62,7 @@ jobs:
       - name: Validate crawler monitor Python tests
         run: |
           python3 -m py_compile app/src/main/assets/python/droidpy_crawler_monitor.py
+          python3 -c "import ast; from pathlib import Path; ast.parse(Path('app/src/main/assets/python/droidpy_python.py').read_text(encoding='utf-8'))"
           PYTHONPATH=app/src/main/assets/python python3 -m unittest discover -s app/src/test/python -v
 
       - name: Validate real HTTPX sync and async integration
@@ -97,12 +98,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Download official Termux ARM64 bootstrap
+      - name: Download and verify pinned official Termux ARM64 bootstrap
         run: |
           set -euo pipefail
           mkdir -p app/src/main/assets
-          curl -fL --retry 3 --retry-delay 2 "https://github.com/termux/termux-packages/releases/latest/download/bootstrap-aarch64.zip" -o app/src/main/assets/bootstrap-aarch64.zip
-          test -s app/src/main/assets/bootstrap-aarch64.zip
+          TERMUX_BOOTSTRAP_TAG="bootstrap-2026.12.13-r1+apt.android-7"
+          TERMUX_BOOTSTRAP_SHA256="0a8e54d74183e906585d81e00fb12366b0ded42deb1ff19d43ca3250cb5d1639"
+          TERMUX_BOOTSTRAP_URL="https://github.com/termux/termux-packages/releases/download/bootstrap-2026.12.13-r1%2Bapt.android-7/bootstrap-aarch64.zip"
+          BOOTSTRAP_FILE="app/src/main/assets/bootstrap-aarch64.zip"
+          curl --fail --location --retry 3 --retry-all-errors "$TERMUX_BOOTSTRAP_URL" --output "$BOOTSTRAP_FILE"
+          test -s "$BOOTSTRAP_FILE"
+          echo "$TERMUX_BOOTSTRAP_SHA256  $BOOTSTRAP_FILE" | sha256sum --check --strict -
+          unzip -t "$BOOTSTRAP_FILE" >/dev/null
+          unzip -Z1 "$BOOTSTRAP_FILE" | grep -Fxq "SYMLINKS.txt"
 
       - name: Remove optional bootstrap test-only binaries
         run: |

@@ -6,12 +6,102 @@ import java.io.File
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfficialPythonRuntimeSessionTest {
+    
+    
+    @Test
+    fun closeInterruptsAnActiveExecutionBeforeClosingItsSocket() {
+        val root = Files.createTempDirectory("droidpy-python-session-close").toFile()
+        val script = File(root, "close.py").apply { writeText("pass") }
+        val nativeStarted = CountDownLatch(1)
+        val interruptDelivered = CountDownLatch(1)
+        val session = fakeSession(
+            interruptRuntime = { interruptDelivered.countDown() }
+        ) { source ->
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                nativeStarted.countDown()
+                socket.getInputStream().readBytes()
+            }
+            0
+        }
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val result = executor.submit<Int> {
+                session.execute(script, root, onOutput = {})
+            }
+            assertTrue(nativeStarted.await(5, TimeUnit.SECONDS))
+            val inputDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!session.isInputReady && System.nanoTime() < inputDeadline) Thread.sleep(10)
+            assertTrue(session.isInputReady)
+
+            session.close()
+            assertTrue("Closing the session must deliver a Python interrupt", interruptDelivered.await(2, TimeUnit.SECONDS))
+            val finishDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!result.isDone && System.nanoTime() < finishDeadline) Thread.sleep(10)
+            assertTrue("Closing the socket must release the execution worker", result.isDone)
+        } finally {
+            session.close()
+            executor.shutdownNow()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun forwardsPauseAndResumeOnlyWhileAnEmbeddedExecutionIsActive() {
+        val root = Files.createTempDirectory("droidpy-python-pause").toFile()
+        val script = File(root, "pause.py").apply { writeText("pass") }
+        val nativeStarted = CountDownLatch(1)
+        val finishNative = CountDownLatch(1)
+        val pauseRequests = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        val session = fakeSession(
+            execute = { source ->
+                val port = extractPort(source)
+                Socket("127.0.0.1", port).use { socket ->
+                    nativeStarted.countDown()
+                    assertTrue(finishNative.await(5, TimeUnit.SECONDS))
+                    val output = DataOutputStream(socket.getOutputStream())
+                    output.writeByte('E'.code)
+                    output.writeInt(0)
+                    output.flush()
+                }
+                0
+            },
+            setPausedRuntime = { paused -> pauseRequests += paused; true }
+        )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            assertFalse(session.setPaused(true))
+            val result = executor.submit<Int> {
+                session.execute(script, root, onOutput = {})
+            }
+            assertTrue(nativeStarted.await(5, TimeUnit.SECONDS))
+            val inputDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!session.isInputReady && System.nanoTime() < inputDeadline) Thread.sleep(10)
+            assertTrue(session.isInputReady)
+            assertTrue(session.setPaused(true))
+            assertTrue(session.setPaused(false))
+            finishNative.countDown()
+            assertEquals(0, result.get(10, TimeUnit.SECONDS))
+            assertEquals(listOf(true, false), pauseRequests)
+            assertFalse(session.setPaused(false))
+        } finally {
+            finishNative.countDown()
+            session.close()
+            executor.shutdownNow()
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun streamsOutputAndReturnsScriptExitCode() {
         val root = Files.createTempDirectory("droidpy-python-session").toFile()
@@ -33,6 +123,49 @@ class OfficialPythonRuntimeSessionTest {
             val exitCode = session.execute(script, root, onOutput = { output.append(it) })
             assertEquals(7, exitCode)
             assertEquals("hello from embedded Python\n", output.toString())
+        } finally {
+            session.close()
+            root.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun routesStdoutAndStderrInOrderAndReportsSafeDiagnostics() {
+        val root = Files.createTempDirectory("droidpy-python-stream-kinds").toFile()
+        val script = File(root, "main.py").apply { writeText("raise SystemExit(2)") }
+        val session = fakeSession { source ->
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                val output = DataOutputStream(socket.getOutputStream())
+                writeFrame(output, 'O', "stdout line\n")
+                writeFrame(output, 'S', "usage: sample [options]\n")
+                writeFrame(output, 'D', """{"event":"system_exit","exit_code":2}""")
+                output.writeByte('E'.code)
+                output.writeInt(2)
+                output.flush()
+            }
+            0
+        }
+        val output = StringBuilder()
+        val diagnostics = mutableListOf<JSONObject>()
+        try {
+            val exitCode = session.execute(
+                script,
+                root,
+                onOutput = { output.append(it) },
+                onDiagnostic = { diagnostics += it }
+            )
+            assertEquals(2, exitCode)
+            assertEquals("stdout line\nusage: sample [options]\n", output.toString())
+            assertEquals("system_exit", diagnostics.first().optString("event"))
+            assertEquals(2, diagnostics.first().optInt("exit_code"))
+            val summary = diagnostics.last()
+            assertEquals("output_summary", summary.optString("event"))
+            assertEquals("stdout line\n".toByteArray(StandardCharsets.UTF_8).size.toLong(), summary.optLong("stdout_bytes"))
+            assertEquals("usage: sample [options]\n".toByteArray(StandardCharsets.UTF_8).size.toLong(), summary.optLong("stderr_bytes"))
+            assertEquals(1, summary.optInt("stdout_frames"))
+            assertEquals(1, summary.optInt("stderr_frames"))
         } finally {
             session.close()
             root.deleteRecursively()
@@ -103,6 +236,8 @@ class OfficialPythonRuntimeSessionTest {
             assertTrue(captured.contains("'first', 'two\\'s'"))
             assertTrue(captured.contains("DROIDPY_BRIDGE_URL"))
             assertTrue(captured.contains("DROIDPY_BRIDGE_TOKEN"))
+            assertTrue(captured.contains("""_DroidPyTextOutput("stdout")"""))
+            assertTrue(captured.contains("""_DroidPyTextOutput("stderr")"""))
         } finally {
             session.close()
             root.deleteRecursively()
@@ -115,10 +250,36 @@ class OfficialPythonRuntimeSessionTest {
         try {
             val source = session.buildModuleRunnerSource(
                 "pip",
-                listOf("install", "package with spaces", "two's", "C:\\temp\\wheel.whl")
+                listOf(
+                    "install",
+                    "--target",
+                    "/tmp/droidpy-isolated-stage",
+                    "package with spaces",
+                    "two's",
+                    "C:\\temp\\wheel.whl"
+                )
             )
-            assertTrue(source.contains("sys.argv = ['pip', 'install', 'package with spaces', 'two\\'s', 'C:\\\\temp\\\\wheel.whl']"))
-            assertTrue(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
+            assertTrue(source.contains("sys.argv = ['pip', 'install', '--target', '/tmp/droidpy-isolated-stage', 'package with spaces', 'two\\'s', 'C:\\\\temp\\\\wheel.whl']"))
+            assertTrue(source.contains("from pip._internal.cli.main import main as _droidpy_pip_main"))
+            assertTrue(source.contains("_droidpy_pip_main(sys.argv[1:])"))
+            assertTrue(source.contains("_ACTIVE_INSTALLATIONS.clear()"))
+            assertTrue(source.contains("sys.modules.get(\"pip._internal.commands.install\")"))
+            assertTrue(source.contains("contextlib.nullcontext()"))
+            assertTrue(source.contains("_prevent_further_imports = ("))
+            assertTrue(source.contains("_ACTIVE_INSTALLATIONS.clear()"))
+            assertTrue(source.contains("_droidpy_import_blocker = getattr("))
+            assertTrue(source.contains("finder is not _droidpy_import_blocker"))
+            assertTrue(source.contains("_prevent_further_imports = ("))
+            assertTrue(source.startsWith("import runpy" + '\n' + "import sys" + '\n'))
+            assertFalse(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
+            assertTrue(Regex("""(?m)^finally:$""").containsMatchIn(source))
+            assertTrue(Regex("""(?m)^\s+sys\.meta_path\[:\] = \[$""").containsMatchIn(source))
+            assertTrue(source.contains("finder for finder in sys.meta_path"))
+
+            val nonInstallSource = session.buildModuleRunnerSource("pip", listOf("list", "--format=json"))
+            assertTrue(nonInstallSource.contains("_droidpy_pip_main(sys.argv[1:])"))
+            assertFalse(nonInstallSource.contains("contextlib.nullcontext()"))
+
             var rejected = false
             try {
                 session.buildModuleRunnerSource("../pip", emptyList())
@@ -186,10 +347,64 @@ class OfficialPythonRuntimeSessionTest {
         }
     }
 
-    private fun fakeSession(execute: (String) -> Int) = OfficialPythonRuntimeSession(
+    @Test
+    fun concurrentPackageProbeWaitsUntilRunningScriptReleasesInterpreter() {
+        val root = Files.createTempDirectory("droidpy-python-session-queue").toFile()
+        val firstScript = File(root, "first.py").apply { writeText("pass") }
+        val secondScript = File(root, "second.py").apply { writeText("pass") }
+        val nativeStarted = CountDownLatch(1)
+        val releaseNative = CountDownLatch(1)
+        val secondCallStarted = CountDownLatch(1)
+        val invocation = java.util.concurrent.atomic.AtomicInteger()
+        val session = fakeSession { source ->
+            val call = invocation.incrementAndGet()
+            val port = extractPort(source)
+            Socket("127.0.0.1", port).use { socket ->
+                if (call == 1) {
+                    nativeStarted.countDown()
+                    check(releaseNative.await(5, TimeUnit.SECONDS))
+                }
+                val output = DataOutputStream(socket.getOutputStream())
+                output.writeByte('E'.code)
+                output.writeInt(0)
+                output.flush()
+            }
+            0
+        }
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val first = workers.submit<Int> {
+                session.execute(firstScript, root, onOutput = {})
+            }
+            assertTrue(nativeStarted.await(5, TimeUnit.SECONDS))
+            val second = workers.submit<Int> {
+                secondCallStarted.countDown()
+                session.execute(secondScript, root, onOutput = {})
+            }
+            assertTrue(secondCallStarted.await(5, TimeUnit.SECONDS))
+            Thread.sleep(150)
+            assertFalse("Second interpreter operation must wait, not fail as busy", second.isDone)
+            releaseNative.countDown()
+            assertEquals(0, first.get(5, TimeUnit.SECONDS))
+            assertEquals(0, second.get(5, TimeUnit.SECONDS))
+            assertEquals(2, invocation.get())
+        } finally {
+            releaseNative.countDown()
+            workers.shutdownNow()
+            session.close()
+            root.deleteRecursively()
+        }
+    }
+
+    private fun fakeSession(
+        setPausedRuntime: (Boolean) -> Boolean = { false },
+        interruptRuntime: () -> Unit = {},
+        execute: (String) -> Int
+    ) = OfficialPythonRuntimeSession(
         initializeRuntime = { "3.14.11" },
         executeCode = execute,
-        interruptRuntime = {}
+        interruptRuntime = interruptRuntime,
+        setPausedRuntime = setPausedRuntime
     )
 
     private fun extractPort(source: String): Int =
@@ -197,9 +412,12 @@ class OfficialPythonRuntimeSessionTest {
             .find(source)?.groupValues?.get(1)?.toInt()
             ?: error("Could not find the session port in generated Python bootstrap")
 
-    private fun writeOutput(output: DataOutputStream, value: String) {
+    private fun writeOutput(output: DataOutputStream, value: String) =
+        writeFrame(output, 'O', value)
+
+    private fun writeFrame(output: DataOutputStream, type: Char, value: String) {
         val bytes = value.toByteArray(StandardCharsets.UTF_8)
-        output.writeByte('O'.code)
+        output.writeByte(type.code)
         output.writeInt(bytes.size)
         output.write(bytes)
         output.flush()

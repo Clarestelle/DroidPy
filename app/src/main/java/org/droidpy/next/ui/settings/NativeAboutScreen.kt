@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun NativeAboutScreen(
     versionName: String,
+    internalVersionCode: Long,
     locale: String,
     onClose: () -> Unit,
     onOpenUpdater: () -> Unit,
@@ -40,6 +41,7 @@ fun NativeAboutScreen(
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("DroidPy", style = MaterialTheme.typography.headlineSmall)
                     Text((if (zh) "版本 " else "Version ") + versionName)
+                    Text((if (zh) "內部版本號：" else "Build number: ") + internalVersionCode)
                     Text((if (zh) "應用程式識別碼：" else "Application ID: ") + "org.droidpy.next", style = MaterialTheme.typography.bodySmall)
                     Text(
                         if (zh) "原生 Android 介面與管理模組正在逐步取代舊版網頁介面；Python 執行核心與爬蟲瀏覽器維持獨立。"

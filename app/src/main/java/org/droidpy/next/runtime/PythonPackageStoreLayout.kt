@@ -51,6 +51,29 @@ internal class PythonPackageStoreLayout(privateRoot: File) {
         return Directories(shared, runtime)
     }
 
+    /**
+     * Stable ownership key for one provider/version/ABI/platform combination.
+     * Compatible runtimes can own the same shared package without sharing overlays.
+     */
+    fun environmentIdFor(identity: RuntimeIdentity): String {
+        val version = validateSegment(identity.pythonVersion, "Python version")
+        val abi = validateSegment(identity.abiTag, "Python ABI")
+        val platform = validateSegment(identity.platformTag, "Python platform")
+        return listOf(identity.provider.directoryName, version, abi, platform).joinToString(":")
+    }
+
+    /**
+     * Runtime-specific packages take precedence; only compatibility-verified shared
+     * package directories registered to this exact runtime identity are then exposed.
+     */
+    fun importPathsFor(identity: RuntimeIdentity): List<File> {
+        val directories = directoriesFor(identity)
+        val sharedPaths = SharedPythonPackageRegistry(directories.sharedPurePython)
+            .runtimeImportPathsFor(environmentIdFor(identity))
+        return (listOf(directories.runtimeSitePackages) + sharedPaths)
+            .distinctBy { it.canonicalPath }
+    }
+
     private fun resolveDirectory(vararg segments: String): File {
         var candidate = root
         segments.forEach { segment ->

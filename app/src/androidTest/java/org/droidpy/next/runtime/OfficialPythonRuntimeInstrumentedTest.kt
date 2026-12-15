@@ -48,6 +48,10 @@ class OfficialPythonRuntimeInstrumentedTest {
         assertTrue("Python did not write its execution result", resultFile.isFile)
         val result = resultFile.readText()
         assertTrue(result.contains("\"version\": \"3.14.11"))
+        assertTrue(
+            "Android CPython must load its OpenSSL-backed ssl module",
+            result.contains("\"ssl\": \"OpenSSL ")
+        )
 
         val pool = Executors.newFixedThreadPool(4)
         try {
@@ -81,7 +85,8 @@ class OfficialPythonRuntimeInstrumentedTest {
         val session = OfficialPythonRuntimeSession(
             initializeRuntime = { runtime.initializeVerifiedRuntime(privatePrefix, "3.14").pythonVersion },
             executeCode = { source -> runtime.executeSimpleString(source) },
-            interruptRuntime = { runtime.requestInterrupt() }
+            interruptRuntime = { runtime.requestInterrupt() },
+            setPausedRuntime = { paused -> runtime.setExecutionPaused(paused) }
         )
         val script = File(targetContext.filesDir, "cpython-session-smoke.py")
         script.writeText(
@@ -130,7 +135,8 @@ class OfficialPythonRuntimeInstrumentedTest {
         val session = OfficialPythonRuntimeSession(
             initializeRuntime = { runtime.initializeVerifiedRuntime(privatePrefix, "3.14").pythonVersion },
             executeCode = { source -> runtime.executeSimpleString(source) },
-            interruptRuntime = { runtime.requestInterrupt() }
+            interruptRuntime = { runtime.requestInterrupt() },
+            setPausedRuntime = { paused -> runtime.setExecutionPaused(paused) }
         )
         val input = File(targetContext.filesDir, "cpython-json-module-input.json")
         input.writeText("{\"module\": \"official\", \"ready\": true}")
@@ -149,6 +155,93 @@ class OfficialPythonRuntimeInstrumentedTest {
         } finally {
             session.close()
             input.delete()
+        }
+    }
+
+    
+    @Test
+    fun embeddedSessionCanPauseResumeAndStopWhilePausedAtSafeLineBoundaries() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val stagedPrefixPath = requireNotNull(InstrumentationRegistry.getArguments().getString("droidpy.cpython.source"))
+        val targetContext = instrumentation.targetContext
+        val privatePrefix = File(targetContext.filesDir, "cpython-runtimes/3.14.11/prefix")
+        privatePrefix.deleteRecursively()
+        File(stagedPrefixPath).copyRecursively(privatePrefix, overwrite = true)
+
+        val runtime = OfficialPythonRuntimeJni(targetContext.filesDir)
+        val session = OfficialPythonRuntimeSession(
+            initializeRuntime = { runtime.initializeVerifiedRuntime(privatePrefix, "3.14").pythonVersion },
+            executeCode = { source -> runtime.executeSimpleString(source) },
+            interruptRuntime = { runtime.requestInterrupt() },
+            setPausedRuntime = { paused -> runtime.setExecutionPaused(paused) }
+        )
+        val counterFile = File(targetContext.filesDir, "cpython-pause-counter.txt")
+        val script = File(targetContext.filesDir, "cpython-pause-smoke.py")
+        script.writeText(
+            "import pathlib, time\n" +
+                "counter_path = pathlib.Path(${pythonString(counterFile.absolutePath)})\n" +
+                "temporary_path = counter_path.with_suffix('.tmp')\n" +
+                "counter = 0\n" +
+                "while True:\n" +
+                "    counter += 1\n" +
+                "    temporary_path.write_text(str(counter), encoding='utf-8')\n" +
+                "    temporary_path.replace(counter_path)\n" +
+                "    time.sleep(0.02)\n"
+        )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val result = executor.submit<Int> {
+                session.execute(script, targetContext.filesDir, onOutput = {})
+            }
+            val startDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+            while ((!session.isInputReady || !counterFile.isFile) &&
+                !result.isDone && System.nanoTime() < startDeadline) {
+                Thread.sleep(20)
+            }
+            assertTrue("CPython pause test script did not start", session.isInputReady && counterFile.isFile)
+            assertTrue("CPython rejected pause request", session.setPaused(true))
+
+            var stableReads = 0
+            var previous = counterFile.readText()
+            val pauseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+            while (stableReads < 3 && System.nanoTime() < pauseDeadline) {
+                Thread.sleep(120)
+                val current = counterFile.readText()
+                if (current == previous) stableReads++ else stableReads = 0
+                previous = current
+            }
+            assertTrue("Python loop did not reach a paused line boundary", stableReads >= 3)
+            val pausedValue = counterFile.readText()
+            Thread.sleep(300)
+            assertEquals("Python continued running while paused", pausedValue, counterFile.readText())
+
+            assertTrue("CPython rejected resume request", session.setPaused(false))
+            val resumeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            var resumedValue = pausedValue.toLong()
+            while (resumedValue <= pausedValue.toLong() && System.nanoTime() < resumeDeadline) {
+                resumedValue = counterFile.readText().toLongOrNull() ?: pausedValue.toLong()
+                if (resumedValue <= pausedValue.toLong()) Thread.sleep(40)
+            }
+            assertTrue("Python loop did not continue after resume", resumedValue > pausedValue.toLong())
+
+            assertTrue("CPython rejected second pause request", session.setPaused(true))
+            var stopPauseStableReads = 0
+            var stopPausePrevious = counterFile.readText()
+            val stopPauseDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+            while (stopPauseStableReads < 3 && System.nanoTime() < stopPauseDeadline) {
+                Thread.sleep(120)
+                val current = counterFile.readText()
+                if (current == stopPausePrevious) stopPauseStableReads++ else stopPauseStableReads = 0
+                stopPausePrevious = current
+            }
+            assertTrue("Python did not pause before Stop", stopPauseStableReads >= 3)
+            session.interrupt(closeInput = true)
+            assertEquals(130, result.get(15, TimeUnit.SECONDS))
+        } finally {
+            session.close()
+            executor.shutdownNow()
+            script.delete()
+            counterFile.delete()
         }
     }
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import struct
 import sys
 import tempfile
@@ -94,6 +95,106 @@ class NativeElfInspectionTests(unittest.TestCase):
 
 
 class PipInstallWithoutToolchainTests(unittest.TestCase):
+    def test_official_requirement_accepts_extras_and_version_constraints(self):
+        self.assertEqual(
+            droidpy_native._parse_official_pip_install_arguments(["httpx[socks]>=0.27"]),
+            ("install", "httpx[socks]>=0.27", False),
+        )
+
+    def test_official_provider_streams_terminal_install_through_local_bridge(self):
+        captured = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def __iter__(self):
+                return iter([
+                    json.dumps({"type": "stdout", "data": "Collecting sample-package\n"}).encode("utf-8") + b"\n",
+                    json.dumps({"type": "stderr", "data": "warning\n"}).encode("utf-8") + b"\n",
+                    json.dumps({"type": "done", "exitCode": 0}).encode("utf-8") + b"\n",
+                ])
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["token"] = request.get_header("X-droidpy-token")
+            captured["timeout"] = timeout
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = droidpy_native.pip_install_without_toolchain(
+                ["--upgrade", "--prefer-binary", "sample-package>=1.2"],
+                environ={
+                    "DROIDPY_PYTHON_PROVIDER": "official-jni",
+                    "DROIDPY_BRIDGE_URL": "http://127.0.0.1:8767",
+                    "DROIDPY_BRIDGE_TOKEN": "test-token",
+                },
+                urlopen=fake_urlopen,
+            )
+
+        self.assertEqual(status, 0)
+        self.assertEqual(captured["url"], "http://127.0.0.1:8767/official-pip-stream")
+        self.assertEqual(captured["token"], "test-token")
+        self.assertEqual(captured["body"], {
+            "operation": "upgrade",
+            "package": "sample-package>=1.2",
+            "trustedHost": False,
+            "preferBinary": True,
+        })
+        self.assertIn("Collecting sample-package", stdout.getvalue())
+        self.assertIn("warning", stderr.getvalue())
+
+    def test_official_provider_never_falls_back_when_bridge_is_missing(self):
+        calls = []
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            status = droidpy_native.pip_install_without_toolchain(
+                ["sample-package"],
+                run_command=lambda command: calls.append(command) or (0, ""),
+                environ={"DROIDPY_PYTHON_PROVIDER": "official-jni"},
+            )
+        self.assertEqual(status, 1)
+        self.assertEqual(calls, [])
+        self.assertIn("未改用 Termux Python", output.getvalue())
+
+    def test_official_provider_rejects_unsupported_pip_flags_before_network(self):
+        calls = []
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            status = droidpy_native.pip_install_without_toolchain(
+                ["--requirement", "requirements.txt"],
+                environ={
+                    "DROIDPY_PYTHON_PROVIDER": "official-jni",
+                    "DROIDPY_BRIDGE_URL": "http://127.0.0.1:8767",
+                    "DROIDPY_BRIDGE_TOKEN": "test-token",
+                },
+                urlopen=lambda *_args, **_kwargs: calls.append(True),
+            )
+        self.assertEqual(status, 2)
+        self.assertEqual(calls, [])
+
+    def test_official_provider_rejects_non_loopback_bridge_url(self):
+        calls = []
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            status = droidpy_native.pip_install_without_toolchain(
+                ["sample-package"],
+                environ={
+                    "DROIDPY_PYTHON_PROVIDER": "official-jni",
+                    "DROIDPY_BRIDGE_URL": "http://example.com:8767",
+                    "DROIDPY_BRIDGE_TOKEN": "test-token",
+                },
+                urlopen=lambda *_args, **_kwargs: calls.append(True),
+            )
+        self.assertEqual(status, 1)
+        self.assertEqual(calls, [])
+
     def test_successful_pip_install_runs_once(self):
         calls = []
 

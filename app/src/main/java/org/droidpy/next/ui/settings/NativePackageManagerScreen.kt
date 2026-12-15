@@ -189,6 +189,23 @@ private fun parseNativeOutdatedPackages(raw: String, installedApt: List<String>)
     }
 }
 
+private fun parseOfficialOutdatedPackages(raw: String, installedApt: List<String>): List<NativeOutdatedPackage> {
+    val aptNames = installedApt.map { normalizePackageName(it.substringBefore("==")) }.toSet()
+    val nativeNames = nativePackageCatalog.filter { it.mode == "pkg" }
+        .flatMap { listOf(it.name, it.target) + it.aliases }.map(::normalizePackageName).toSet()
+    val row = Regex("^(.+?)\\s+(.+?)\\s+->\\s+(.+?)\\s*$")
+    return raw.lineSequence().mapNotNull { line ->
+        val match = row.matchEntire(line.trim()) ?: return@mapNotNull null
+        val name = match.groupValues[1].trim()
+        val current = match.groupValues[2].trim()
+        val latest = match.groupValues[3].trim()
+        val normalized = normalizePackageName(name)
+        if (name.isBlank() || current.isBlank() || latest.isBlank() ||
+            current == latest || normalized in aptNames || normalized in nativeNames
+        ) null else NativeOutdatedPackage(name, current, latest)
+    }.distinctBy { normalizePackageName(it.name) }.sortedBy { it.name.lowercase() }.toList()
+}
+
 private val protectedAptPackages = setOf("apt", "dpkg", "bash", "dash", "coreutils", "python", "python-pip", "busybox", "termux-tools", "libandroid-support", "libc++")
 private val protectedPipPackages = setOf("pip", "setuptools", "wheel")
 
@@ -255,14 +272,14 @@ fun NativePackageManagerScreen(
         path: String,
         body: JSONObject,
         label: String,
-        timeoutMs: Int = if (path == "/install-stream" || path == "/shell-stream") 900000 else 180000,
+        timeoutMs: Int = if (path == "/install-stream" || path == "/shell-stream" || path == "/official-pip-stream") 900000 else 180000,
     ) {
         if (busy) return
         busy = true
         showOperationDialog = true
         output = label + "\n" + (if (zh) "正在連線並等待套件輸出…\n" else "Connecting and waiting for package output…\n")
         try {
-            if (path == "/install-stream" || path == "/shell-stream" || path == "/environment-check") {
+            if (path == "/install-stream" || path == "/shell-stream" || path == "/official-pip-stream" || path == "/environment-check") {
                 val result = packageStream(endpoint, token, path, body, timeoutMs) { streamed ->
                     output = label + "\n" + streamed
                 }
@@ -301,14 +318,27 @@ fun NativePackageManagerScreen(
             showOperationDialog = true
             output = if (zh) "正在檢查 PyPI 套件更新…" else "Checking PyPI package updates…"
             try {
-                val trustedFlags = if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else ""
-                val result = packageShellCommand(
-                    endpoint, token,
-                    "python -m pip list --outdated --format=json$trustedFlags"
-                )
-                output = result.displayText()
-                if (result.exitCode != 0) error("Update check exited with code " + result.exitCode)
-                outdatedPip = parseNativeOutdatedPackages(result.stdout, aptPackages)
+                if (pythonProvider == "official-jni") {
+                    val result = packageStream(
+                        endpoint,
+                        token,
+                        "/official-pip-stream",
+                        JSONObject().put("operation", "outdated").put("trustedHost", trustedHost),
+                        timeoutMs = 900000
+                    ) { streamed -> output = streamed }
+                    output = result.output
+                    if (result.exitCode != 0) error("Official pip update check exited with code " + result.exitCode)
+                    outdatedPip = parseOfficialOutdatedPackages(result.output, aptPackages)
+                } else {
+                    val trustedFlags = if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else ""
+                    val result = packageShellCommand(
+                        endpoint, token,
+                        "python -m pip list --outdated --format=json$trustedFlags"
+                    )
+                    output = result.displayText()
+                    if (result.exitCode != 0) error("Update check exited with code " + result.exitCode)
+                    outdatedPip = parseNativeOutdatedPackages(result.stdout, aptPackages)
+                }
                 output = if (outdatedPip.isEmpty()) {
                     if (zh) "檢查完成：沒有可更新的 PyPI 套件。" else "Check complete: no outdated PyPI packages."
                 } else {
@@ -339,15 +369,27 @@ fun NativePackageManagerScreen(
                 normalized !in protectedNames && normalized !in nativeNames &&
                     aptPackages.none { normalizePackageName(it.substringBefore("==")) == normalized }
             }.distinct()
-        val hostFlags = if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else ""
-        val command = if (targets.isEmpty()) "python -m pip install --upgrade --index-url https://pypi.org/simple$hostFlags pip"
-            else "python -m pip install --upgrade --index-url https://pypi.org/simple$hostFlags " + targets.joinToString(" ") { quotePackage(it) }
         scope.launch {
-            runOperation(
-                "/shell-stream", JSONObject().put("command", command),
-                if (zh) "批次更新 PyPI 套件" else "Upgrade all PyPI packages",
-                timeoutMs = 900000
-            )
+            if (pythonProvider == "official-jni") {
+                runOperation(
+                    "/official-pip-stream",
+                    JSONObject()
+                        .put("operation", "upgrade_all")
+                        .put("packages", JSONArray(targets))
+                        .put("trustedHost", trustedHost),
+                    if (zh) "批次更新官方 CPython 套件" else "Upgrade all official CPython packages",
+                    timeoutMs = 900000
+                )
+            } else {
+                val hostFlags = if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else ""
+                val command = if (targets.isEmpty()) "python -m pip install --upgrade --index-url https://pypi.org/simple$hostFlags pip"
+                    else "python -m pip install --upgrade --index-url https://pypi.org/simple$hostFlags " + targets.joinToString(" ") { quotePackage(it) }
+                runOperation(
+                    "/shell-stream", JSONObject().put("command", command),
+                    if (zh) "批次更新 PyPI 套件" else "Upgrade all PyPI packages",
+                    timeoutMs = 900000
+                )
+            }
         }
     }
 
@@ -598,13 +640,24 @@ fun NativePackageManagerScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         TextButton(enabled = !busy && pipOperationsAvailable, onClick = {
-                                            val command = "python -m pip install --upgrade" +
-                                                (if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else "") +
-                                                " " + quotePackage(item.name)
                                             scope.launch {
-                                                runOperation("/shell-stream", JSONObject().put("command", command),
-                                                    (if (zh) "更新 " else "Upgrade ") + item.name,
-                                                    timeoutMs = 900000)
+                                                if (pythonProvider == "official-jni") {
+                                                    runOperation(
+                                                        "/official-pip-stream",
+                                                        JSONObject().put("operation", "upgrade")
+                                                            .put("package", item.name)
+                                                            .put("trustedHost", trustedHost),
+                                                        (if (zh) "更新 " else "Upgrade ") + item.name,
+                                                        timeoutMs = 900000
+                                                    )
+                                                } else {
+                                                    val command = "python -m pip install --upgrade" +
+                                                        (if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else "") +
+                                                        " " + quotePackage(item.name)
+                                                    runOperation("/shell-stream", JSONObject().put("command", command),
+                                                        (if (zh) "更新 " else "Upgrade ") + item.name,
+                                                        timeoutMs = 900000)
+                                                }
                                             }
                                         }) { Text(if (zh) "更新" else "Update") }
                                     }
@@ -636,8 +689,13 @@ fun NativePackageManagerScreen(
                         shape = RoundedCornerShape(16.dp),
                         label = { Text(if (zh) "套件名稱或關鍵字" else "Package name or keyword") },
                         supportingText = {
-                            Text(if (zh) "同一欄位可搜尋目錄、篩選已安裝套件，或直接輸入套件名稱操作。" else
-                                "Use this field to search the catalog, filter installed packages, or enter a package name.")
+                            Text(if (zh) {
+                                if (source == "pip" && pythonProvider == "official-jni") "官方 CPython 的套件搜尋尚未接線；可直接輸入套件名稱安裝或更新。"
+                                else "同一欄位可搜尋目錄、篩選已安裝套件，或直接輸入套件名稱操作。"
+                            } else {
+                                if (source == "pip" && pythonProvider == "official-jni") "Package index search is not wired for official CPython yet; install or upgrade by package name."
+                                else "Use this field to search the catalog, filter installed packages, or enter a package name."
+                            })
                         },
                         trailingIcon = {
                             if (packageName.isNotEmpty()) {
@@ -649,7 +707,7 @@ fun NativePackageManagerScreen(
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
-                            enabled = !busy && validPackage && (source == "apt" || pipOperationsAvailable),
+                            enabled = !busy && validPackage && (source == "apt" || (pipOperationsAvailable && pythonProvider != "official-jni")),
                             modifier = Modifier.weight(1.15f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                             onClick = {
@@ -680,11 +738,21 @@ fun NativePackageManagerScreen(
                             onClick = {
                                 val name = packageName.trim()
                                 scope.launch {
-                                    runOperation("/install-stream",
-                                        JSONObject().put("mode", if (source == "apt") "pkg" else "pip")
-                                            .put("target", name).put("trustedHost", trustedHost),
-                                        (if (zh) "安裝 " else "Installing ") + name
-                                    )
+                                    if (source == "pip" && pythonProvider == "official-jni") {
+                                        runOperation(
+                                            "/official-pip-stream",
+                                            JSONObject().put("operation", "install")
+                                                .put("package", name)
+                                                .put("trustedHost", trustedHost),
+                                            (if (zh) "安裝 " else "Installing ") + name
+                                        )
+                                    } else {
+                                        runOperation("/install-stream",
+                                            JSONObject().put("mode", if (source == "apt") "pkg" else "pip")
+                                                .put("target", name).put("trustedHost", trustedHost),
+                                            (if (zh) "安裝 " else "Installing ") + name
+                                        )
+                                    }
                                 }
                             }
                         ) { Text(if (zh) "安裝" else "Install") }
@@ -695,10 +763,21 @@ fun NativePackageManagerScreen(
                             onClick = {
                                 val name = packageName.trim()
                                 scope.launch {
-                                    runOperation("/install-stream",
-                                        JSONObject().put("mode", if (source == "apt") "pkg-upgrade" else "pip-upgrade")
-                                            .put("target", name).put("trustedHost", trustedHost),
-                                        if (zh) "更新結果" else "Upgrade result")
+                                    if (source == "pip" && pythonProvider == "official-jni") {
+                                        runOperation(
+                                            "/official-pip-stream",
+                                            JSONObject().put("operation", "upgrade")
+                                                .put("package", name)
+                                                .put("trustedHost", trustedHost),
+                                            (if (zh) "更新 " else "Upgrade ") + name,
+                                            timeoutMs = 900000
+                                        )
+                                    } else {
+                                        runOperation("/install-stream",
+                                            JSONObject().put("mode", if (source == "apt") "pkg-upgrade" else "pip-upgrade")
+                                                .put("target", name).put("trustedHost", trustedHost),
+                                            if (zh) "更新結果" else "Upgrade result")
+                                    }
                                 }
                             }
                         ) { Text(if (zh) "更新" else "Upgrade") }
@@ -840,7 +919,8 @@ fun NativePackageManagerScreen(
                                             }
                                             if (targetInstalled) {
                                                 TextButton(
-                                                    enabled = !busy && !protectedTarget,
+                                                    enabled = !busy && !protectedTarget &&
+                                                        (actionMode == "apt" || pythonProvider != "official-jni"),
                                                     onClick = {
                                                         removePackageName = actionTarget
                                                         removePackageSource = actionMode
@@ -854,13 +934,24 @@ fun NativePackageManagerScreen(
                                                     onClick = {
                                                         source = if (item.mode == "pkg") "apt" else "pip"
                                                         scope.launch {
-                                                            runOperation(
-                                                                "/install-stream",
-                                                                JSONObject().put("mode", item.mode)
-                                                                    .put("target", item.target)
-                                                                    .put("trustedHost", trustedHost),
-                                                                (if (zh) "安裝 " else "Installing ") + item.name,
-                                                            )
+                                                            if (item.mode == "pip" && pythonProvider == "official-jni") {
+                                                                runOperation(
+                                                                    "/official-pip-stream",
+                                                                    JSONObject().put("operation", "install")
+                                                                        .put("package", item.target)
+                                                                        .put("trustedHost", trustedHost),
+                                                                    (if (zh) "安裝 " else "Installing ") + item.name,
+                                                                    timeoutMs = 900000
+                                                                )
+                                                            } else {
+                                                                runOperation(
+                                                                    "/install-stream",
+                                                                    JSONObject().put("mode", item.mode)
+                                                                        .put("target", item.target)
+                                                                        .put("trustedHost", trustedHost),
+                                                                    (if (zh) "安裝 " else "Installing ") + item.name
+                                                                )
+                                                            }
                                                         }
                                                     },
                                                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
@@ -941,7 +1032,8 @@ fun NativePackageManagerScreen(
                                         val installedName = item.substringBefore("==").trim()
                                         val protected = if (source == "apt") installedName.lowercase() in protectedAptPackages else installedName.lowercase() in protectedPipPackages
                                         TextButton(
-                                            enabled = !busy && !protected && (source == "apt" || pipOperationsAvailable),
+                                            enabled = !busy && !protected &&
+                                                (source == "apt" || (pipOperationsAvailable && pythonProvider != "official-jni")),
                                             onClick = {
                                                 removePackageName = installedName
                                                 removePackageSource = source
@@ -1069,12 +1161,12 @@ fun NativePackageManagerScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy && (removePackageSource == "apt" || pipOperationsAvailable),
+                    enabled = !busy && (removePackageSource == "apt" ||
+                        (pipOperationsAvailable && pythonProvider != "official-jni")),
                     onClick = {
                         confirmRemove = false
                         val safeName = quotePackage(removePackageName.trim())
-                        val command = if (removePackageSource == "apt") "pkg uninstall -y " + safeName
-                            else "python -m pip uninstall -y " + safeName
+                        val command = "pkg uninstall -y " + safeName
                         scope.launch {
                             runOperation("/shell-stream", JSONObject().put("command", command),
                                 if (zh) "移除結果" else "Removal result")

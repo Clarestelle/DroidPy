@@ -12,9 +12,15 @@ import org.json.JSONArray
 internal class OfficialPythonPackageManager(
     private val session: OfficialPythonRuntimeSession,
     private val workingDirectory: File,
-    private val targetDirectory: File? = null
+    private val targetDirectory: File? = null,
+    private val additionalModuleSearchPaths: List<File> = emptyList()
 ) {
     private val packageTarget = targetDirectory?.canonicalFile
+    private val pipModuleSearchPaths = (
+        listOfNotNull(packageTarget) + additionalModuleSearchPaths
+    ).distinctBy { it.canonicalPath }
+
+    internal fun moduleSearchPathsForPip(): List<File> = pipModuleSearchPaths
 
     init {
         packageTarget?.let {
@@ -30,11 +36,35 @@ internal class OfficialPythonPackageManager(
         packageName: String,
         upgrade: Boolean = false,
         trustedHost: Boolean = false,
-        onOutput: (String) -> Unit
+        onOutput: (String) -> Unit,
+        preferBinary: Boolean = false
     ): Int = execute(
-        buildInstallArguments(listOf(packageName), upgrade, trustedHost, packageTarget),
+        buildInstallArguments(
+            listOf(packageName), upgrade, trustedHost, packageTarget, preferBinary
+        ),
         onOutput
     )
+
+    /**
+     * Installs one request into a caller-owned, empty staging directory.
+     * The staged tree is not added to sys.path and is not visible to runtime imports.
+     */
+    fun installToStaging(
+        packageName: String,
+        stagingDirectory: File,
+        upgrade: Boolean = false,
+        trustedHost: Boolean = false,
+        onOutput: (String) -> Unit,
+        preferBinary: Boolean = false
+    ): Int {
+        val stagingTarget = validateStagingDirectory(stagingDirectory, packageTarget)
+        return execute(
+            buildInstallArguments(
+                listOf(packageName), upgrade, trustedHost, stagingTarget, preferBinary
+            ),
+            onOutput
+        )
+    }
 
     fun uninstall(packageName: String, onOutput: (String) -> Unit): Int =
         execute(buildUninstallArguments(packageName), onOutput)
@@ -45,27 +75,37 @@ internal class OfficialPythonPackageManager(
         onOutput: (String) -> Unit
     ): Int = execute(buildUpgradeAllArguments(packageNames, trustedHost, packageTarget), onOutput)
 
+    /** Installs the selected upgrade set into an isolated staging directory. */
+    fun upgradeAllToStaging(
+        packageNames: List<String>,
+        stagingDirectory: File,
+        trustedHost: Boolean = false,
+        onOutput: (String) -> Unit
+    ): Int {
+        val stagingTarget = validateStagingDirectory(stagingDirectory, packageTarget)
+        return execute(buildUpgradeAllArguments(packageNames, trustedHost, stagingTarget), onOutput)
+    }
+
     fun listInstalled(): List<InstalledPackage> {
-        val result = executeCaptured(buildList {
-            add("list")
-            add("--format=json")
-            packageTarget?.let { addAll(listOf("--path", it.absolutePath)) }
-        })
-        check(result.exitCode == 0) { "pip inventory failed (exit=${result.exitCode}): ${result.output.take(1200)}" }
-        return parseInstalledPackages(result.output)
+        val packagesBySearchPath = pipModuleSearchPaths.map { path ->
+            val result = executeCaptured(buildListInstalledArguments(listOf(path)))
+            check(result.exitCode == 0) {
+                "pip inventory failed for ${path.name} (exit=${result.exitCode}): ${result.output.take(1200)}"
+            }
+            parseInstalledPackages(result.output)
+        }
+        return prioritizeInstalledPackagesBySearchPath(packagesBySearchPath)
     }
 
     fun listOutdated(trustedHost: Boolean = false): List<OutdatedPackage> {
-        val arguments = buildList {
-            add("list")
-            add("--outdated")
-            add("--format=json")
-            packageTarget?.let { addAll(listOf("--path", it.absolutePath)) }
-            if (trustedHost) addTrustedHosts(this)
+        val outdatedBySearchPath = pipModuleSearchPaths.map { path ->
+            val result = executeCaptured(buildListOutdatedArguments(listOf(path), trustedHost))
+            check(result.exitCode == 0) {
+                "pip update check failed for ${path.name} (exit=${result.exitCode}): ${result.output.take(1200)}"
+            }
+            parseOutdatedPackages(result.output)
         }
-        val result = executeCaptured(arguments)
-        check(result.exitCode == 0) { "pip update check failed (exit=${result.exitCode}): ${result.output.take(1200)}" }
-        return parseOutdatedPackages(result.output)
+        return prioritizeOutdatedPackagesBySearchPath(outdatedBySearchPath)
     }
 
     private fun execute(arguments: List<String>, onOutput: (String) -> Unit): Int {
@@ -74,7 +114,7 @@ internal class OfficialPythonPackageManager(
             module = "pip",
             arguments = arguments,
             workingDirectory = workingDirectory,
-            moduleSearchPaths = listOfNotNull(packageTarget),
+            moduleSearchPaths = pipModuleSearchPaths,
             onOutput = onOutput
         )
     }
@@ -88,21 +128,75 @@ internal class OfficialPythonPackageManager(
     private data class CommandResult(val exitCode: Int, val output: String)
 
     companion object {
+        internal fun buildListInstalledArguments(paths: List<File>): List<String> = buildList {
+            add("list")
+            add("--format=json")
+            paths.distinctBy { it.canonicalPath }.forEach { path ->
+                addAll(listOf("--path", path.canonicalPath))
+            }
+        }
+
+        internal fun buildListOutdatedArguments(paths: List<File>, trustedHost: Boolean): List<String> = buildList {
+            add("list")
+            add("--outdated")
+            add("--format=json")
+            paths.distinctBy { it.canonicalPath }.forEach { path ->
+                addAll(listOf("--path", path.canonicalPath))
+            }
+            if (trustedHost) addTrustedHosts(this)
+        }
+
         private const val PYPI_INDEX_URL = "https://pypi.org/simple"
-        private val PACKAGE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.+:-]{0,127}")
+        private val PACKAGE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+        private val PACKAGE_REQUIREMENT = Regex(
+            "[A-Za-z0-9][A-Za-z0-9._+-]*(?:\\[[A-Za-z0-9._,-]+\\])?" +
+                "(?:===|==|~=|!=|<=|>=|<|>)?[A-Za-z0-9.*+!_-]*"
+        )
         private val PROTECTED_PACKAGES = setOf("pip", "setuptools", "wheel")
+
+        /**
+         * A staging target must already exist, be empty, and be physically separate from
+         * the runtime overlay. This prevents pip --target from merging into live packages.
+         */
+        internal fun validateStagingDirectory(
+            stagingDirectory: File,
+            runtimeOverlay: File?
+        ): File {
+            require(!java.nio.file.Files.isSymbolicLink(stagingDirectory.toPath())) {
+                "Package staging directory cannot be a symbolic link"
+            }
+            require(stagingDirectory.isDirectory) {
+                "Package staging directory must already exist"
+            }
+            val staging = stagingDirectory.canonicalFile
+            val overlay = runtimeOverlay?.canonicalFile
+            if (overlay != null) {
+                val stagingPath = staging.toPath()
+                val overlayPath = overlay.toPath()
+                require(stagingPath != overlayPath &&
+                    !stagingPath.startsWith(overlayPath) &&
+                    !overlayPath.startsWith(stagingPath)
+                ) { "Package staging directory must be isolated from the runtime overlay" }
+            }
+            require(staging.listFiles().orEmpty().isEmpty()) {
+                "Package staging directory must be empty before pip installation"
+            }
+            return staging
+        }
 
         internal fun buildInstallArguments(
             packageNames: List<String>,
             upgrade: Boolean,
             trustedHost: Boolean,
-            targetDirectory: File? = null
+            targetDirectory: File? = null,
+            preferBinary: Boolean = false
         ): List<String> {
             require(packageNames.isNotEmpty()) { "At least one package is required" }
-            packageNames.forEach(::requireValidPackageName)
+            packageNames.forEach(::requireValidPackageRequirement)
             return buildList {
                 add("install")
                 add("--no-cache-dir")
+                if (preferBinary) add("--prefer-binary")
                 add("--index-url")
                 add(PYPI_INDEX_URL)
                 if (upgrade) add("--upgrade")
@@ -140,6 +234,22 @@ internal class OfficialPythonPackageManager(
             )
         }
 
+        /** Earlier import paths win when a normalized distribution exists in multiple roots. */
+        internal fun prioritizeInstalledPackagesBySearchPath(
+            packagesBySearchPath: List<List<InstalledPackage>>
+        ): List<InstalledPackage> = packagesBySearchPath
+            .flatten()
+            .distinctBy { normalizePackageName(it.name) }
+            .sortedBy { it.name.lowercase() }
+
+        /** Outdated status follows the package copy Python imports first. */
+        internal fun prioritizeOutdatedPackagesBySearchPath(
+            outdatedBySearchPath: List<List<OutdatedPackage>>
+        ): List<OutdatedPackage> = outdatedBySearchPath
+            .flatten()
+            .distinctBy { normalizePackageName(it.name) }
+            .sortedBy { it.name.lowercase() }
+
         internal fun parseInstalledPackages(output: String): List<InstalledPackage> {
             val array = parsePackageArray(output)
             return (0 until array.length()).mapNotNull { index ->
@@ -175,6 +285,12 @@ internal class OfficialPythonPackageManager(
 
         private fun requireValidPackageName(packageName: String) {
             require(PACKAGE_NAME.matches(packageName)) { "Invalid Python package name" }
+        }
+
+        private fun requireValidPackageRequirement(requirement: String) {
+            require(PACKAGE_REQUIREMENT.matches(requirement)) {
+                "Invalid Python package requirement"
+            }
         }
 
         private fun normalizePackageName(packageName: String): String =
