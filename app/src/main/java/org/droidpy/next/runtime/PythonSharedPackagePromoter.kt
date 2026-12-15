@@ -82,7 +82,7 @@ internal object PythonSharedPackagePromoter {
 
 
     private fun verifyRecordIntegrity(file: File, relativePath: String, hash: String?, size: Long?) {
-        val isRecordFile = relativePath.matches(Regex(".+\\\\.dist-info/RECORD"))
+        val isRecordFile = relativePath.matches(Regex(".+\\.dist-info/RECORD"))
         if (isRecordFile) {
             require(hash == null && size == null) {
                 "Distribution RECORD must not contain a self hash or size"

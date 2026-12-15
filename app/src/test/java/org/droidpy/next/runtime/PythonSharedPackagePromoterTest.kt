@@ -43,6 +43,37 @@ class PythonSharedPackagePromoterTest {
     }
 
     @Test
+    fun promotesDistributionRecordSelfEntryWithoutHashOrSize() {
+        withStaging { staging ->
+            val module = File(staging, "httpx/__init__.py").apply {
+                parentFile.mkdirs()
+                writeText("VERSION = '0.28.1'\\n")
+            }
+            val record = File(staging, "httpx-0.28.1.dist-info/RECORD").apply {
+                parentFile.mkdirs()
+                writeText("httpx/__init__.py,sha256=placeholder,1\\nhttpx-0.28.1.dist-info/RECORD,,\\n")
+            }
+            val plan = sharedPlan(
+                listOf(
+                    plannedFile(module, "httpx/__init__.py"),
+                    PythonStagedDistributionPlanner.PlannedFile(
+                        record,
+                        "httpx-0.28.1.dist-info/RECORD",
+                        expectedHash = null,
+                        expectedSize = null
+                    )
+                )
+            )
+
+            val promoted = PythonSharedPackagePromoter.promote(
+                staging, plan, File(staging, "shared-packages"), compatibilityKey()
+            )
+
+            assertTrue(File(promoted, "httpx-0.28.1.dist-info/RECORD").isFile)
+        }
+    }
+
+    @Test
     fun refusesToOverwriteAnExistingSharedDistribution() {
         withStaging { staging ->
             val module = File(staging, "idna/__init__.py").apply {
