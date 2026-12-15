@@ -22,6 +22,12 @@ internal class OfficialPythonPackageTransaction(
         onOutput: (String) -> Unit
     ) -> Int,
     private val discover: (File) -> List<PythonStagedDistributionPlanner.StagedDistribution>,
+    private val runtimePythonVersions: Set<String> = emptySet(),
+    private val evaluateRequiresPython: ((specifier: String, versions: Set<String>) -> Map<String, Boolean>)? = null,
+    private val publishShared: ((
+        stagingDirectory: File,
+        plan: PythonStagedDistributionPlanner.DistributionPlan
+    ) -> Unit)? = null,
     private val publish: (
         stagingDirectory: File,
         plan: PythonStagedDistributionPlanner.DistributionPlan,
@@ -67,12 +73,23 @@ internal class OfficialPythonPackageTransaction(
                 "pip completed without producing any installed distribution metadata"
             }
 
-            // An empty runtime set deliberately makes every shared candidate fail closed.
-            val plans = PythonStagedDistributionPlanner.plan(
-                stagingDirectory = stage,
-                distributions = discovered,
-                runtimePythonVersions = emptySet()
-            )
+            val plans = if (
+                runtimePythonVersions.isNotEmpty() && evaluateRequiresPython != null
+            ) {
+                PythonStagedDistributionPlanner.planWithRequiresPythonEvaluator(
+                    stagingDirectory = stage,
+                    distributions = discovered,
+                    runtimePythonVersions = runtimePythonVersions,
+                    evaluateRequiresPython = evaluateRequiresPython
+                )
+            } else {
+                // Missing owner inventory or PEP 440 evaluator fails closed to runtime overlays.
+                PythonStagedDistributionPlanner.plan(
+                    stagingDirectory = stage,
+                    distributions = discovered,
+                    runtimePythonVersions = emptySet()
+                )
+            }
             require(plans.isNotEmpty()) { "No installable distributions were discovered" }
 
             val registry = PythonRuntimeOverlayRegistry(runtimeSitePackages)
@@ -80,12 +97,31 @@ internal class OfficialPythonPackageTransaction(
                 .map { normalizeName(it.name) }
                 .toSet()
 
-            plans.forEach { plan ->
-                publish(
-                    stage,
-                    plan,
-                    normalizeName(plan.distribution) in registeredNames
-                )
+            plans.forEach { originalPlan ->
+                // Keep an existing overlay package in that overlay. Moving it to shared storage
+                // before safely releasing its old RECORD-owned files could shadow the new copy.
+                val plan = if (
+                    originalPlan.placement == PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON &&
+                    normalizeName(originalPlan.distribution) in registeredNames
+                ) {
+                    originalPlan.copy(
+                        placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+                        reason = "Existing runtime overlay retained to prevent stale import shadowing"
+                    )
+                } else originalPlan
+
+                if (
+                    plan.placement == PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON &&
+                    publishShared != null
+                ) {
+                    publishShared.invoke(stage, plan)
+                } else {
+                    publish(
+                        stage,
+                        plan,
+                        normalizeName(plan.distribution) in registeredNames
+                    )
+                }
                 published += "${plan.distribution}==${plan.version}"
             }
             return Result(0, published.toList())

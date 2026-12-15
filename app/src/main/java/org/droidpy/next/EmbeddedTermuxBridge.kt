@@ -4741,6 +4741,37 @@ def clipboard_set(text):
                     val packageName = request.optString("package").trim()
                     val pythonVersion = session.initialize()
                     val requiresPythonEvaluator = PythonRequiresPythonEvaluator(session, workspaceDir)
+                    val sharedRegistry = SharedPythonPackageRegistry(directories.sharedPurePython)
+                    val installedRuntimeSnapshot = PythonRuntimeSlotRegistry(appContext.filesDir).snapshot()
+                    val runtimeIdentities = installedRuntimeSnapshot.installed.associateWith(
+                        ::officialPythonPackageIdentityFor
+                    )
+                    val runtimeVersionsByEnvironmentId = runtimeIdentities.entries
+                        .groupBy { (_, identity) -> layout.environmentIdFor(identity) }
+                        .mapValues { (_, entries) ->
+                            entries.map { (installed, _) -> installed.version.toString() }.toSet()
+                        }
+                        .toMutableMap()
+                    // Include the selected runtime even if its slot was activated before the
+                    // current registry snapshot was refreshed.
+                    val requestingEnvironmentId = layout.environmentIdFor(runtimeIdentity)
+                    runtimeVersionsByEnvironmentId[requestingEnvironmentId] =
+                        (runtimeVersionsByEnvironmentId[requestingEnvironmentId].orEmpty() + runtime.version.toString())
+                    val runtimeOwnerIds = (
+                        runtimeIdentities.values.map(layout::environmentIdFor).toSet() +
+                            sharedRegistry.ownerEnvironmentIds()
+                        )
+                    val sharedRuntimeVersions = PythonSharedRuntimeOwnerVersionResolver.resolve(
+                        ownerEnvironmentIds = runtimeOwnerIds,
+                        requestingEnvironmentId = requestingEnvironmentId,
+                        runtimeVersionsByEnvironmentId = runtimeVersionsByEnvironmentId
+                    ).orEmpty()
+                    appendNativeLog(
+                        "PythonPackage",
+                        "Shared package compatibility inventory owners=${runtimeOwnerIds.size + 1} " +
+                            "resolvedVersions=${sharedRuntimeVersions.sorted().joinToString()} " +
+                            "sharedEligible=${sharedRuntimeVersions.isNotEmpty()}"
+                    )
                     val transaction = OfficialPythonPackageTransaction(
                         runtimeSitePackages = directories.runtimeSitePackages,
                         stagingRoot = File(appContext.cacheDir, "python-package-staging"),
@@ -4759,6 +4790,25 @@ def clipboard_set(text):
                                 runtimePythonVersion = pythonVersion
                             ) { specifier, version ->
                                 requiresPythonEvaluator.evaluate(specifier, setOf(version))[version] == true
+                            }
+                        },
+                        runtimePythonVersions = sharedRuntimeVersions,
+                        evaluateRequiresPython = { specifier, versions ->
+                            requiresPythonEvaluator.evaluate(specifier, versions)
+                        },
+                        publishShared = { staging, plan ->
+                            val sharedResult = PythonSharedPackageInstaller(sharedRegistry).install(
+                                stagingDirectory = staging,
+                                plan = plan,
+                                sharedSitePackages = directories.sharedPurePython,
+                                environmentId = requestingEnvironmentId,
+                                compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython()
+                            )
+                            if (sharedResult.cleanupPending.isNotEmpty()) {
+                                appendNativeLog(
+                                    "PythonPackage",
+                                    "Shared package cleanup pending count=${sharedResult.cleanupPending.size}"
+                                )
                             }
                         }
                     )
