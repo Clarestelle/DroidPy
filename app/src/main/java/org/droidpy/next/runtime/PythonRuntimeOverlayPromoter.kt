@@ -141,7 +141,8 @@ internal object PythonRuntimeOverlayPromoter {
             return
         }
         require(!hash.isNullOrBlank() && size != null && size >= 0L) {
-            "Runtime-overlay file is missing its RECORD hash or size"
+            "Runtime-overlay file '$relativePath' is missing its RECORD hash or size " +
+                "(hashPresent=${!hash.isNullOrBlank()}, size=$size)"
         }
         require(Files.size(file.toPath()) == size) {
             "Runtime-overlay file size does not match its RECORD entry"
