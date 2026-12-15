@@ -83,6 +83,79 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         installed
     }
 
+    /**
+     * Removes one distribution using its recorded file ownership. Files are first moved into
+     * a private quarantine directory; the inventory is committed only after every move succeeds.
+     * If the inventory update fails, the original files are restored before the error is returned.
+     */
+    fun uninstall(name: String): InstalledDistribution? = withRegistryLock {
+        val normalizedName = normalizeName(name)
+        val records = loadRecords()
+        val installed = records.firstOrNull { it.name == normalizedName }
+            ?: return@withRegistryLock null
+        val ownedFiles = installed.files.map(::resolveOwnedFile)
+        val quarantine = Files.createTempDirectory(
+            root.toPath(), ".droidpy-overlay-uninstall-"
+        ).toFile()
+        val moved = mutableListOf<Pair<File, File>>()
+
+        try {
+            ownedFiles.forEach { original ->
+                val relative = root.toPath().relativize(original.toPath()).toString()
+                    .replace(File.separatorChar, '/')
+                val backup = File(quarantine, relative)
+                require(backup.parentFile?.mkdirs() != false) {
+                    "Unable to prepare runtime overlay uninstall transaction"
+                }
+                Files.move(original.toPath(), backup.toPath())
+                moved += original to backup
+            }
+            writeRecords(records.filterNot { it.name == normalizedName })
+        } catch (error: Exception) {
+            moved.asReversed().forEach { (original, backup) ->
+                runCatching {
+                    require(!Files.exists(original.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        "Cannot restore runtime package over a newly-created file"
+                    }
+                    require(original.parentFile?.mkdirs() != false) {
+                        "Cannot recreate runtime package directory during rollback"
+                    }
+                    Files.move(backup.toPath(), original.toPath())
+                }
+            }
+            quarantine.deleteRecursively()
+            throw error
+        }
+
+        // Inventory ownership is now committed. A failed cleanup leaves only quarantined files,
+        // never importable package paths or files still claimed by the registry.
+        runCatching { quarantine.deleteRecursively() }
+        installed
+    }
+
+    private fun resolveOwnedFile(relativePath: String): File {
+        val normalized = normalizeRelativePath(relativePath)
+        val candidate = root.toPath().resolve(normalized).normalize()
+        require(candidate.startsWith(root.toPath()) && candidate != root.toPath()) {
+            "Owned runtime package file escapes its overlay"
+        }
+        var current = root
+        root.toPath().relativize(candidate).forEach { segment ->
+            current = File(current, segment.toString())
+            require(!Files.isSymbolicLink(current.toPath())) {
+                "Owned runtime package files cannot traverse symbolic links"
+            }
+        }
+        val canonical = candidate.toFile().canonicalFile
+        require(canonical.toPath() == candidate && canonical.toPath().startsWith(root.toPath())) {
+            "Owned runtime package file resolves outside its overlay"
+        }
+        require(Files.isRegularFile(canonical.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Owned runtime package file is missing or is not a regular file"
+        }
+        return canonical
+    }
+
     private fun relativePathForExistingFile(file: File): String {
         val candidate = file.absoluteFile.toPath().normalize()
         require(candidate.startsWith(root.toPath()) && candidate != root.toPath()) {

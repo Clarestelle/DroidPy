@@ -72,6 +72,39 @@ class PythonRuntimeOverlayRegistryTest {
         }
     }
 
+    @Test
+    fun uninstallRemovesOnlyOwnedFilesAndPersistsInventory() = withOverlay { overlay ->
+        val owned = File(overlay, "demo.py").apply { writeText("DEMO = True\\n") }
+        val unrelated = File(overlay, "unrelated.py").apply { writeText("KEEP = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(owned), listOf("demo.py")), listOf(owned)
+        )
+        registry.registerInstalled(
+            plan("other", listOf(unrelated), listOf("unrelated.py")), listOf(unrelated)
+        )
+
+        val removed = registry.uninstall("DEMO")
+
+        assertEquals("demo", removed?.name)
+        assertTrue(!owned.exists())
+        assertTrue(unrelated.isFile)
+        assertEquals(listOf("other"), registry.installedDistributions().map { it.name })
+    }
+
+    @Test
+    fun uninstallOfUnknownDistributionDoesNotChangeInventory() = withOverlay { overlay ->
+        val module = File(overlay, "demo.py").apply { writeText("DEMO = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(module), listOf("demo.py")), listOf(module)
+        )
+
+        assertEquals(null, registry.uninstall("missing"))
+        assertTrue(module.isFile)
+        assertEquals(listOf("demo"), registry.installedDistributions().map { it.name })
+    }
+
     private fun plan(
         files: List<File>,
         paths: List<String>
