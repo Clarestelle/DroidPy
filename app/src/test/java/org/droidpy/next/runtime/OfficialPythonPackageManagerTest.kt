@@ -51,6 +51,52 @@ class OfficialPythonPackageManagerTest {
 
 
     @Test
+    fun validatesAnEmptyStagingDirectorySeparateFromTheRuntimeOverlay() {
+        val root = java.nio.file.Files.createTempDirectory("droidpy-pip-stage").toFile()
+        try {
+            val staging = java.io.File(root, "staging").apply { mkdirs() }
+            val overlay = java.io.File(root, "overlay").apply { mkdirs() }
+
+            assertEquals(
+                staging.canonicalFile,
+                OfficialPythonPackageManager.validateStagingDirectory(staging, overlay)
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsStagingDirectoryThatOverlapsRuntimeOverlay() {
+        val root = java.nio.file.Files.createTempDirectory("droidpy-pip-stage").toFile()
+        try {
+            val staging = java.io.File(root, "packages").apply { mkdirs() }
+            val overlay = java.io.File(staging, "overlay").apply { mkdirs() }
+
+            assertThrows(IllegalArgumentException::class.java) {
+                OfficialPythonPackageManager.validateStagingDirectory(staging, overlay)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsNonEmptyStagingDirectoryBeforePipCanMergeFiles() {
+        val root = java.nio.file.Files.createTempDirectory("droidpy-pip-stage").toFile()
+        try {
+            val staging = java.io.File(root, "staging").apply { mkdirs() }
+            java.io.File(staging, "stale.py").writeText("stale = True")
+
+            assertThrows(IllegalArgumentException::class.java) {
+                OfficialPythonPackageManager.validateStagingDirectory(staging, null)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun buildsInstallArgumentsWithoutShellInterpolation() {
         val arguments = OfficialPythonPackageManager.buildInstallArguments(
             packageNames = listOf("httpx", "beautifulsoup4"),

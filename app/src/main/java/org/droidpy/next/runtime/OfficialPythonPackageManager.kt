@@ -36,6 +36,24 @@ internal class OfficialPythonPackageManager(
         onOutput
     )
 
+    /**
+     * Installs one request into a caller-owned, empty staging directory.
+     * The staged tree is not added to sys.path and is not visible to runtime imports.
+     */
+    fun installToStaging(
+        packageName: String,
+        stagingDirectory: File,
+        upgrade: Boolean = false,
+        trustedHost: Boolean = false,
+        onOutput: (String) -> Unit
+    ): Int {
+        val stagingTarget = validateStagingDirectory(stagingDirectory, packageTarget)
+        return execute(
+            buildInstallArguments(listOf(packageName), upgrade, trustedHost, stagingTarget),
+            onOutput
+        )
+    }
+
     fun uninstall(packageName: String, onOutput: (String) -> Unit): Int =
         execute(buildUninstallArguments(packageName), onOutput)
 
@@ -44,6 +62,17 @@ internal class OfficialPythonPackageManager(
         trustedHost: Boolean = false,
         onOutput: (String) -> Unit
     ): Int = execute(buildUpgradeAllArguments(packageNames, trustedHost, packageTarget), onOutput)
+
+    /** Installs the selected upgrade set into an isolated staging directory. */
+    fun upgradeAllToStaging(
+        packageNames: List<String>,
+        stagingDirectory: File,
+        trustedHost: Boolean = false,
+        onOutput: (String) -> Unit
+    ): Int {
+        val stagingTarget = validateStagingDirectory(stagingDirectory, packageTarget)
+        return execute(buildUpgradeAllArguments(packageNames, trustedHost, stagingTarget), onOutput)
+    }
 
     fun listInstalled(): List<InstalledPackage> {
         val result = executeCaptured(buildList {
@@ -91,6 +120,36 @@ internal class OfficialPythonPackageManager(
         private const val PYPI_INDEX_URL = "https://pypi.org/simple"
         private val PACKAGE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.+:-]{0,127}")
         private val PROTECTED_PACKAGES = setOf("pip", "setuptools", "wheel")
+
+        /**
+         * A staging target must already exist, be empty, and be physically separate from
+         * the runtime overlay. This prevents pip --target from merging into live packages.
+         */
+        internal fun validateStagingDirectory(
+            stagingDirectory: File,
+            runtimeOverlay: File?
+        ): File {
+            require(!java.nio.file.Files.isSymbolicLink(stagingDirectory.toPath())) {
+                "Package staging directory cannot be a symbolic link"
+            }
+            require(stagingDirectory.isDirectory) {
+                "Package staging directory must already exist"
+            }
+            val staging = stagingDirectory.canonicalFile
+            val overlay = runtimeOverlay?.canonicalFile
+            if (overlay != null) {
+                val stagingPath = staging.toPath()
+                val overlayPath = overlay.toPath()
+                require(stagingPath != overlayPath &&
+                    !stagingPath.startsWith(overlayPath) &&
+                    !overlayPath.startsWith(stagingPath)
+                ) { "Package staging directory must be isolated from the runtime overlay" }
+            }
+            require(staging.listFiles().orEmpty().isEmpty()) {
+                "Package staging directory must be empty before pip installation"
+            }
+            return staging
+        }
 
         internal fun buildInstallArguments(
             packageNames: List<String>,
