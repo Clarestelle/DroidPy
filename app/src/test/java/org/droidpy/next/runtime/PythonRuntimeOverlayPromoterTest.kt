@@ -47,6 +47,28 @@ class PythonRuntimeOverlayPromoterTest {
     }
 
     @Test
+    fun reportsTheExactPathWhenRecordIntegrityMetadataIsMissing() = withDirectories { staging, overlay ->
+        val module = File(staging, "demo.py").apply { writeText("VALUE = 1\n") }
+        val plan = overlayPlan(module, "demo.py").copy(
+            files = listOf(
+                PythonStagedDistributionPlanner.PlannedFile(
+                    source = module,
+                    relativePath = "demo.py",
+                    expectedHash = null,
+                    expectedSize = null
+                )
+            )
+        )
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            PythonRuntimeOverlayPromoter.promote(staging, plan, overlay)
+        }
+
+        assertTrue(error.message.orEmpty().contains("demo.py"))
+        assertTrue(error.message.orEmpty().contains("hashPresent=false"))
+    }
+
+    @Test
     fun rejectsRecordHashMismatchBeforeWritingAnyOverlayFile() = withDirectories { staging, overlay ->
         val module = File(staging, "demo.py").apply { writeText("TAMPERED = True\n") }
         val plan = overlayPlan(module, "demo.py").copy(
