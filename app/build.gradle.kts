@@ -4,10 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val betaVersionCode = maxOf(
-    21239,
-    20000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1239)
-)
+// Keep Beta's internal version code sequential and independent of CI run numbers.
+// Previous installed Beta: 21587. This build: 21588.
+val betaVersionCode = 21588
 
 android {
     namespace = "org.droidpy.next"
