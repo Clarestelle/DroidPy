@@ -20,6 +20,8 @@ import org.droidpy.next.runtime.PythonSharedPackageInstaller
 import org.droidpy.next.runtime.PythonSharedPackageCompatibilityKey
 import org.droidpy.next.runtime.PythonLegacyRuntimeInfo
 import org.droidpy.next.runtime.PythonRuntimeOverlayRegistry
+import org.droidpy.next.runtime.PythonRuntimeOverlayInstaller
+import org.droidpy.next.runtime.PythonStagedDistributionPlanner
 import org.droidpy.next.runtime.PythonSharedPackageUninstaller
 
 import android.Manifest
