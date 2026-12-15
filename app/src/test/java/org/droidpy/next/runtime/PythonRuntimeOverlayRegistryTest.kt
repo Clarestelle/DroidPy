@@ -117,6 +117,108 @@ class PythonRuntimeOverlayRegistryTest {
         }
     }
 
+
+    @Test
+    fun replacesOwnedFilesAndCommitsNewVersion() = withOverlay { overlay ->
+        val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
+        val oldMetadata = File(overlay, "demo-1.0.dist-info/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText("old record")
+        }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(oldModule, oldMetadata), listOf("demo.py", "demo-1.0.dist-info/RECORD")),
+            listOf(oldModule, oldMetadata)
+        )
+
+        val staging = File(overlay.parentFile, "staging").apply { mkdirs() }
+        val newModule = File(staging, "demo.py").apply { writeText("NEW = True\\n") }
+        val newRecord = File(staging, "demo-2.0.dist-info/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText("new record")
+        }
+        val newPlan = PythonStagedDistributionPlanner.DistributionPlan(
+            distribution = "demo",
+            version = "2.0",
+            placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+            reason = "Runtime-specific wheel",
+            files = listOf(
+                PythonStagedDistributionPlanner.PlannedFile(
+                    newModule, "demo.py", sha256RecordHash(newModule), newModule.length()
+                ),
+                PythonStagedDistributionPlanner.PlannedFile(
+                    newRecord, "demo-2.0.dist-info/RECORD", null, null
+                )
+            )
+        )
+
+        val replaced = registry.replaceInstalled(staging, newPlan)
+
+        assertEquals("2.0", replaced.version)
+        assertEquals(listOf("demo-2.0.dist-info/RECORD", "demo.py"), replaced.files)
+        assertEquals("NEW = True\\n", File(overlay, "demo.py").readText())
+        assertFalse(oldMetadata.exists())
+        assertEquals(listOf(replaced), registry.installedDistributions())
+    }
+
+    @Test
+    fun replacementInventoryFailureRestoresPreviousFiles() = withOverlay { overlay ->
+        val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
+        val oldRecord = File(overlay, "demo-1.0.dist-info/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText("old record")
+        }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(oldModule, oldRecord), listOf("demo.py", "demo-1.0.dist-info/RECORD")),
+            listOf(oldModule, oldRecord)
+        )
+
+        val staging = File(overlay.parentFile, "staging").apply { mkdirs() }
+        val newModule = File(staging, "demo.py").apply { writeText("NEW = True\\n") }
+        val newRecord = File(staging, "demo-2.0.dist-info/RECORD").apply {
+            parentFile?.mkdirs()
+            writeText("new record")
+        }
+        val newPlan = PythonStagedDistributionPlanner.DistributionPlan(
+            distribution = "demo",
+            version = "2.0",
+            placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+            reason = "Runtime-specific wheel",
+            files = listOf(
+                PythonStagedDistributionPlanner.PlannedFile(
+                    newModule, "demo.py", sha256RecordHash(newModule), newModule.length()
+                ),
+                PythonStagedDistributionPlanner.PlannedFile(
+                    newRecord, "demo-2.0.dist-info/RECORD", null, null
+                )
+            )
+        )
+        val outside = Files.createTempFile("droidpy-upgrade-registry-target", ".tmp")
+        val temporaryRegistry = File(
+            overlay.parentFile,
+            ".droidpy-runtime-overlay-packages.json.tmp"
+        )
+        try {
+            Files.createSymbolicLink(temporaryRegistry.toPath(), outside)
+            assertThrows(IllegalArgumentException::class.java) {
+                registry.replaceInstalled(staging, newPlan)
+            }
+            assertEquals("OLD = True\\n", oldModule.readText())
+            assertTrue(oldRecord.isFile)
+            assertFalse(File(overlay, "demo-2.0.dist-info/RECORD").exists())
+            assertEquals("1.0", registry.installedDistributions().single().version)
+        } finally {
+            Files.deleteIfExists(temporaryRegistry.toPath())
+            Files.deleteIfExists(outside)
+        }
+    }
+
+    private fun sha256RecordHash(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+        return "sha256=" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+    }
+
     @Test
     fun uninstallOfUnknownDistributionDoesNotChangeInventory() = withOverlay { overlay ->
         val module = File(overlay, "demo.py").apply { writeText("DEMO = True\\n") }

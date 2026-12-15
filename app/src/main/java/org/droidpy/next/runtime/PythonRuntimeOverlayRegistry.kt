@@ -83,6 +83,119 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         installed
     }
 
+
+    /**
+     * Replaces one registered distribution as a single ownership transaction.
+     *
+     * New files are validated and staged by the existing promoter. The previous distribution's
+     * files are moved into a private backup before publication; the new inventory is committed
+     * only after publication succeeds. Any failure removes the new files and restores the old
+     * files. If rollback is incomplete, the transaction directory is deliberately retained.
+     */
+    fun replaceInstalled(
+        stagingDirectory: File,
+        plan: PythonStagedDistributionPlanner.DistributionPlan
+    ): InstalledDistribution = withRegistryLock {
+        require(plan.placement == PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY) {
+            "Only runtime-overlay distributions can be replaced here"
+        }
+        val name = normalizeName(plan.distribution)
+        validateVersion(plan.version)
+        require(plan.files.isNotEmpty()) { "Runtime-overlay distribution has no RECORD files" }
+
+        val records = loadRecords()
+        val previous = records.firstOrNull { it.name == name }
+            ?: throw IllegalArgumentException("Runtime-overlay distribution is not registered")
+        val previousPaths = previous.files.toSet()
+        val nextPaths = plan.files.map { normalizeRelativePath(it.relativePath) }.sorted()
+        require(nextPaths.distinct().size == nextPaths.size) {
+            "Replacement distribution contains duplicate file paths"
+        }
+        val otherClaims = records.filterNot { it.name == name }.flatMap { it.files }.toSet()
+        require(nextPaths.none { it in otherClaims }) {
+            "Replacement distribution overlaps files owned by another installed package"
+        }
+        nextPaths.forEach { validateReplacementDestination(it, previousPaths) }
+
+        val previousFiles = previous.files.map(::resolveOwnedFile)
+        val transaction = Files.createTempDirectory(
+            root.toPath(), ".droidpy-overlay-upgrade-"
+        ).toFile()
+        val backupRoot = File(transaction, "backup")
+        require(backupRoot.mkdir()) {
+            "Unable to prepare runtime overlay upgrade backup"
+        }
+        val movedBackups = mutableListOf<Pair<File, File>>()
+        var promotedFiles = emptyList<File>()
+
+        try {
+            previousFiles.forEach { original ->
+                val relative = root.toPath().relativize(original.toPath()).toString()
+                    .replace(File.separatorChar, '/')
+                val backup = File(backupRoot, relative)
+                require(backup.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
+                    "Unable to prepare runtime overlay upgrade backup path"
+                }
+                Files.move(original.toPath(), backup.toPath())
+                movedBackups += original to backup
+            }
+
+            promotedFiles = PythonRuntimeOverlayPromoter.promote(
+                stagingDirectory = stagingDirectory,
+                plan = plan,
+                runtimeSitePackages = root
+            )
+            val promotedPaths = promotedFiles.map(::relativePathForExistingFile).sorted()
+            require(promotedPaths == nextPaths) {
+                "Promoted replacement files do not match the validated distribution RECORD"
+            }
+
+            val replacement = InstalledDistribution(name, plan.version, nextPaths)
+            writeRecords(records.map { if (it.name == name) replacement else it })
+            runCatching { transaction.deleteRecursively() }
+            replacement
+        } catch (error: Exception) {
+            val rollbackFailures = mutableListOf<Exception>()
+
+            promotedFiles.asReversed().forEach { file ->
+                try {
+                    Files.deleteIfExists(file.toPath())
+                } catch (rollbackError: Exception) {
+                    rollbackFailures += rollbackError
+                }
+            }
+            movedBackups.asReversed().forEach { (original, backup) ->
+                try {
+                    require(Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        "Runtime overlay upgrade backup is missing"
+                    }
+                    require(!Files.exists(original.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        "Cannot restore previous runtime package over a newly-created file"
+                    }
+                    require(original.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
+                        "Cannot recreate runtime package directory during upgrade rollback"
+                    }
+                    Files.move(backup.toPath(), original.toPath())
+                } catch (rollbackError: Exception) {
+                    rollbackFailures += rollbackError
+                }
+            }
+
+            if (rollbackFailures.isEmpty()) {
+                transaction.deleteRecursively()
+                throw error
+            }
+
+            val rollbackError = IllegalStateException(
+                "Runtime overlay upgrade rollback was incomplete; recovery files remain at " +
+                    transaction.absolutePath,
+                error
+            )
+            rollbackFailures.forEach(rollbackError::addSuppressed)
+            throw rollbackError
+        }
+    }
+
     /**
      * Removes one distribution using its recorded file ownership. Files are first moved into
      * a private quarantine directory; the inventory is committed only after every move succeeds.
@@ -145,6 +258,31 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         // never importable package paths or files still claimed by the registry.
         runCatching { quarantine.deleteRecursively() }
         installed
+    }
+
+
+    private fun validateReplacementDestination(relativePath: String, previouslyOwned: Set<String>) {
+        val normalized = normalizeRelativePath(relativePath)
+        val candidate = root.toPath().resolve(normalized).normalize()
+        require(candidate.startsWith(root.toPath()) && candidate != root.toPath()) {
+            "Replacement package file escapes its runtime overlay"
+        }
+        var current = root
+        root.toPath().relativize(candidate).forEach { segment ->
+            current = File(current, segment.toString())
+            require(!Files.isSymbolicLink(current.toPath())) {
+                "Replacement package paths cannot traverse symbolic links"
+            }
+        }
+        val canonical = candidate.toFile().canonicalFile
+        require(canonical.toPath() == candidate && canonical.toPath().startsWith(root.toPath())) {
+            "Replacement package file resolves outside its runtime overlay"
+        }
+        if (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+            require(normalized in previouslyOwned) {
+                "Replacement package cannot overwrite a file not owned by the previous distribution"
+            }
+        }
     }
 
     private fun resolveOwnedFile(relativePath: String): File {

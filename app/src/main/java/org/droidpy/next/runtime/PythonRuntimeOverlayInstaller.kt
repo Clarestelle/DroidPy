@@ -32,4 +32,18 @@ internal object PythonRuntimeOverlayInstaller {
             throw error
         }
     }
+    /**
+     * Replaces an existing runtime-overlay distribution through the registry's rollback-safe
+     * ownership transaction. Shared placements are rejected before any live file is changed.
+     */
+    fun upgrade(
+        stagingDirectory: File,
+        plan: PythonStagedDistributionPlanner.DistributionPlan,
+        runtimeSitePackages: File
+    ): PythonRuntimeOverlayRegistry.InstalledDistribution =
+        PythonRuntimeOverlayRegistry(runtimeSitePackages).replaceInstalled(
+            stagingDirectory = stagingDirectory,
+            plan = plan
+        )
+
 }
