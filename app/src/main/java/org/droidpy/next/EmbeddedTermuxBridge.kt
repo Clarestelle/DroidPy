@@ -4775,9 +4775,7 @@ def clipboard_set(text):
             val operation = request.optString("operation").trim().lowercase()
             appendNativeLog("PythonPackage", "Official pip operation started operation=$operation runtime=${runtime.version}")
 
-            val exitCode = when (operation) {
-                "install", "upgrade" -> {
-                    val packageName = request.optString("package").trim()
+            val createPackageTransaction: () -> OfficialPythonPackageTransaction = {
                     val pythonVersion = session.initialize()
                     val requiresPythonEvaluator = PythonRequiresPythonEvaluator(session, workspaceDir)
                     val installedRuntimeSnapshot = PythonRuntimeSlotRegistry(appContext.filesDir).snapshot()
@@ -4870,6 +4868,13 @@ def clipboard_set(text):
                             }
                         }
                     )
+                transaction
+            }
+
+            val exitCode = when (operation) {
+                "install", "upgrade" -> {
+                    val packageName = request.optString("package").trim()
+                    val transaction = createPackageTransaction()
                     val result = transaction.install(
                         packageName = packageName,
                         upgrade = operation == "upgrade",
@@ -4910,11 +4915,27 @@ def clipboard_set(text):
                     }
                 }
                 "upgrade_all" -> {
-                    sendEvent(
-                        "stderr",
-                        "批次升級尚未接入套件所有權交易；為避免直接改寫執行中的套件目錄，本次未執行升級。\n"
-                    )
-                    1
+                    val protectedPackages = setOf("pip", "setuptools", "wheel")
+                    val upgradeTargets = manager.listOutdated(trustedHost)
+                        .map { it.name }
+                        .filterNot { it.lowercase().replace(Regex("[-_.]+"), "-") in protectedPackages }
+                        .distinctBy { it.lowercase().replace(Regex("[-_.]+"), "-") }
+                    if (upgradeTargets.isEmpty()) {
+                        sendEvent("stdout", "所有可管理的套件均為最新版本。\\n")
+                        0
+                    } else {
+                        sendEvent("stdout", "準備逐一安全升級 ${upgradeTargets.size} 個套件。\\n")
+                        val result = createPackageTransaction().upgradeAll(
+                            packageNames = upgradeTargets,
+                            trustedHost = trustedHost,
+                            onOutput = { sendEvent("stdout", it) }
+                        )
+                        result.installedDistributions.forEach {
+                            sendEvent("stdout", "DroidPy 已提交 $it 至執行環境。\\n")
+                        }
+                        result.failure?.let { sendEvent("stderr", "$it\\n") }
+                        result.exitCode
+                    }
                 }
                 "list" -> {
                     manager.listInstalled().forEach { item ->

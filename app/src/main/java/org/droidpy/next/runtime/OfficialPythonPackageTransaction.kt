@@ -142,6 +142,43 @@ internal class OfficialPythonPackageTransaction(
         }
     }
 
+    /**
+     * Upgrades packages one at a time through the same isolated staging and ownership checks
+     * used by single-package upgrades. A failure stops the batch and reports prior publications.
+     */
+    fun upgradeAll(
+        packageNames: List<String>,
+        trustedHost: Boolean,
+        onOutput: (String) -> Unit
+    ): Result {
+        val protectedPackages = setOf("pip", "setuptools", "wheel")
+        val targets = packageNames
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .filterNot { normalizeName(it) in protectedPackages }
+            .distinctBy(::normalizeName)
+        val published = mutableListOf<String>()
+
+        targets.forEach { packageName ->
+            val result = install(
+                packageName = packageName,
+                upgrade = true,
+                trustedHost = trustedHost,
+                onOutput = onOutput
+            )
+            published += result.installedDistributions
+            if (result.exitCode != 0) {
+                val detail = result.failure ?: "pip upgrade failed (exit=${result.exitCode})"
+                return Result(
+                    exitCode = result.exitCode,
+                    installedDistributions = published.toList(),
+                    failure = "Batch upgrade stopped at $packageName after ${published.size} distribution(s): $detail"
+                )
+            }
+        }
+        return Result(0, published.toList())
+    }
+
     private fun createStagingDirectory(): File {
         require(!Files.isSymbolicLink(stagingRoot.toPath())) {
             "Python package staging root cannot be a symbolic link"
