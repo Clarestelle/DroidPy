@@ -4437,9 +4437,9 @@ def clipboard_set(text):
             // supported requests to /official-pip-stream. Do not route other pip actions
             // to the Termux interpreter while the official runtime is selected.
             val terminalPipInstall = Regex(
-                """^\\s*(?:pip3?|(?:[^\\s;&|]+/)?pip)\\s+install\\b""",
+                """^\s*(?:pip3?|(?:[^\s;&|"'$\x60<>]+/)?pip)\s+install(?:\s+(?:--upgrade|-U|--prefer-binary|--no-cache-dir|[A-Za-z0-9][A-Za-z0-9._+!-]*(?:\[[A-Za-z0-9._,-]+\])?(?:(?:===|==|~=|!=|<=|>=|<|>)[A-Za-z0-9.*+!_-]+)?))*\s*$""",
                 RegexOption.IGNORE_CASE
-            ).containsMatchIn(command)
+            ).matches(command)
             if (terminalPipInstall) return command
             return "echo 'DroidPy: official CPython terminal currently supports pip install PACKAGE [--upgrade]; no Termux Python package operation was run.' >&2; exit 126"
         }

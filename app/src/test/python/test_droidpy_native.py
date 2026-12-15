@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import struct
 import sys
 import tempfile
@@ -94,6 +95,12 @@ class NativeElfInspectionTests(unittest.TestCase):
 
 
 class PipInstallWithoutToolchainTests(unittest.TestCase):
+    def test_official_requirement_accepts_extras_and_version_constraints(self):
+        self.assertEqual(
+            droidpy_native._parse_official_pip_install_arguments(["httpx[socks]>=0.27"]),
+            ("install", "httpx[socks]>=0.27"),
+        )
+
     def test_official_provider_streams_terminal_install_through_local_bridge(self):
         captured = {}
 
@@ -106,9 +113,9 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
 
             def __iter__(self):
                 return iter([
-                    b'{"type":"stdout","data":"Collecting sample-package\\n"}\\n',
-                    b'{"type":"stderr","data":"warning\\n"}\\n',
-                    b'{"type":"done","exitCode":0}\\n',
+                    json.dumps({"type": "stdout", "data": "Collecting sample-package\n"}).encode("utf-8") + b"\n",
+                    json.dumps({"type": "stderr", "data": "warning\n"}).encode("utf-8") + b"\n",
+                    json.dumps({"type": "done", "exitCode": 0}).encode("utf-8") + b"\n",
                 ])
 
         def fake_urlopen(request, timeout):

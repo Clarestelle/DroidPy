@@ -369,7 +369,7 @@ def _parse_official_pip_install_arguments(pip_arguments: list[str]) -> tuple[str
     package = packages[0]
     requirement_pattern = (
         r"[A-Za-z0-9][A-Za-z0-9._+-]*"
-        r"(?:\\[[A-Za-z0-9._,-]+\\])?"
+        r"(?:\[A-Za-z0-9._,-]+\])?"
         r"(?:===|==|~=|!=|<=|>=|<|>)?"
         r"[A-Za-z0-9.*+!_-]*"
     )
@@ -448,7 +448,7 @@ def _run_official_pip_install(
                 try:
                     event = json.loads(line)
                 except json.JSONDecodeError:
-                    sys.stderr.write("DroidPy：官方套件橋接回傳無法辨識的事件。\\n")
+                    sys.stderr.write("DroidPy：官方套件橋接回傳無法辨識的事件。\n")
                     sys.stderr.flush()
                     continue
                 event_type = event.get("type")
