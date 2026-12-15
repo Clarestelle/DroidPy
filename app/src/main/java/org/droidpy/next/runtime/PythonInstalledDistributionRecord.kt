@@ -69,7 +69,8 @@ internal object PythonInstalledDistributionRecord {
                     Paths.get("bin").resolve(normalized.subpath(3, normalized.nameCount))
                 normalized.nameCount > 0 && normalized.getName(0).toString() == ".." ->
                     throw IllegalArgumentException(
-                        "Distribution RECORD contains an unsupported parent-relative path"
+                        "Distribution RECORD contains an unsupported parent-relative path " +
+                            "(relative=${diagnosticRelativePath(root, File(root, rawPath))})"
                     )
                 else -> normalized
             }
