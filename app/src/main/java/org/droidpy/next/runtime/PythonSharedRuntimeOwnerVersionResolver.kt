@@ -1,18 +1,17 @@
 package org.droidpy.next.runtime
 
 /**
- * Resolves the exact Python versions represented by durable shared-package owners.
+ * Resolves every exact Python version represented by durable shared-package owners.
  *
- * Official runtime identities are matched against the complete installed slot inventory.
- * The legacy Termux prefix is a single runtime, so its current probed version may satisfy an
- * owner identity that records only major.minor. Unknown, stale, or malformed owners fail closed.
+ * Environment IDs intentionally describe provider, minor version, ABI, and platform rather
+ * than a patch-specific slot. Multiple installed slots can therefore map to one owner ID.
+ * Missing, stale, malformed, or unsupported owner identities fail closed.
  */
 internal object PythonSharedRuntimeOwnerVersionResolver {
     fun resolve(
         ownerEnvironmentIds: Set<String>,
         requestingEnvironmentId: String,
-        officialRuntimeVersions: Map<String, String>,
-        legacyTermuxPythonVersion: String?
+        runtimeVersionsByEnvironmentId: Map<String, Set<String>>
     ): Set<String>? {
         if (requestingEnvironmentId.isBlank()) return null
 
@@ -22,18 +21,17 @@ internal object PythonSharedRuntimeOwnerVersionResolver {
         val resolved = sortedSetOf<String>()
         for (environmentId in allOwners) {
             val identity = parseIdentity(environmentId) ?: return null
-            val officialVersion = officialRuntimeVersions[environmentId]
-            if (officialVersion != null) {
-                if (!EXACT_PYTHON_VERSION.matches(officialVersion)) return null
-                resolved += officialVersion
-                continue
-            }
+            if (identity.provider !in SUPPORTED_PROVIDERS) return null
 
-            if (identity.provider != TERMUX_PROVIDER) return null
-            val termuxVersion = legacyTermuxPythonVersion ?: return null
-            if (!EXACT_PYTHON_VERSION.matches(termuxVersion)) return null
-            if (!matchesRecordedVersion(identity.pythonVersion, termuxVersion)) return null
-            resolved += termuxVersion
+            val versions = runtimeVersionsByEnvironmentId[environmentId]
+                ?.takeIf { it.isNotEmpty() }
+                ?: return null
+
+            for (version in versions) {
+                if (!EXACT_PYTHON_VERSION.matches(version)) return null
+                if (!matchesRecordedVersion(identity.pythonVersion, version)) return null
+                resolved += version
+            }
         }
         return resolved.takeIf { it.isNotEmpty() }
     }
@@ -56,7 +54,7 @@ internal object PythonSharedRuntimeOwnerVersionResolver {
         return actualParts.size == 3 && recorded == "${actualParts[0]}.${actualParts[1]}"
     }
 
-    private const val TERMUX_PROVIDER = "termux"
+    private val SUPPORTED_PROVIDERS = setOf("official-jni", "termux")
     private val IDENTITY_SEGMENT = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
     private val RECORDED_PYTHON_VERSION = Regex("3\\.\\d+(?:\\.\\d+)?")
     private val EXACT_PYTHON_VERSION = Regex("3\\.\\d+\\.\\d+")

@@ -6,37 +6,52 @@ import org.junit.Test
 
 class PythonSharedRuntimeOwnerVersionResolverTest {
     @Test
-    fun resolvesEveryOfficialOwnerToItsExactInstalledPatchVersion() {
+    fun resolvesEveryOfficialOwnerToItsExactInstalledPatchVersions() {
         val requesting = officialId("3.14", "arm64-v8a", "android_arm64-v8a_api24")
         val other = officialId("3.15", "arm64-v8a", "android_arm64-v8a_api24")
 
         val versions = PythonSharedRuntimeOwnerVersionResolver.resolve(
             ownerEnvironmentIds = setOf(other),
             requestingEnvironmentId = requesting,
-            officialRuntimeVersions = mapOf(
-                requesting to "3.14.10",
-                other to "3.15.1"
-            ),
-            legacyTermuxPythonVersion = null
+            runtimeVersionsByEnvironmentId = mapOf(
+                requesting to setOf("3.14.10"),
+                other to setOf("3.15.1")
+            )
         )
 
         assertEquals(setOf("3.14.10", "3.15.1"), versions)
     }
 
     @Test
-    fun resolvesTermuxMajorMinorOwnerUsingTheCurrentExactProbe() {
-        val termuxOwner = "termux:3.14:cpython-314:android_aarch64"
+    fun includesEveryPatchVersionWhenTwoSlotsShareOneEnvironmentIdentity() {
+        val requesting = officialId("3.15", "arm64-v8a", "android_arm64-v8a_api24")
+
+        val versions = PythonSharedRuntimeOwnerVersionResolver.resolve(
+            ownerEnvironmentIds = emptySet(),
+            requestingEnvironmentId = requesting,
+            runtimeVersionsByEnvironmentId = mapOf(
+                requesting to setOf("3.15.3", "3.15.4")
+            )
+        )
+
+        assertEquals(setOf("3.15.3", "3.15.4"), versions)
+    }
+
+    @Test
+    fun resolvesTermuxOwnerUsingItsExactProbedVersion() {
+        val termuxOwner = "termux:3.14:cpython-314-aarch64-linux-android:linux-aarch64"
+        val official = officialId("3.15", "arm64-v8a", "android_arm64-v8a_api24")
 
         val versions = PythonSharedRuntimeOwnerVersionResolver.resolve(
             ownerEnvironmentIds = setOf(termuxOwner),
-            requestingEnvironmentId = officialId("3.14", "arm64-v8a", "android_arm64-v8a_api24"),
-            officialRuntimeVersions = mapOf(
-                officialId("3.14", "arm64-v8a", "android_arm64-v8a_api24") to "3.14.10"
-            ),
-            legacyTermuxPythonVersion = "3.14.12"
+            requestingEnvironmentId = official,
+            runtimeVersionsByEnvironmentId = mapOf(
+                termuxOwner to setOf("3.14.10"),
+                official to setOf("3.15.3")
+            )
         )
 
-        assertEquals(setOf("3.14.10", "3.14.12"), versions)
+        assertEquals(setOf("3.14.10", "3.15.3"), versions)
     }
 
     @Test
@@ -47,22 +62,33 @@ class PythonSharedRuntimeOwnerVersionResolverTest {
         val versions = PythonSharedRuntimeOwnerVersionResolver.resolve(
             ownerEnvironmentIds = setOf(uninstalled),
             requestingEnvironmentId = requesting,
-            officialRuntimeVersions = mapOf(requesting to "3.14.10"),
-            legacyTermuxPythonVersion = null
+            runtimeVersionsByEnvironmentId = mapOf(requesting to setOf("3.14.10"))
         )
 
         assertNull(versions)
     }
 
     @Test
-    fun termuxVersionMismatchFailsClosed() {
+    fun ownerVersionThatDoesNotMatchItsEnvironmentIdentityFailsClosed() {
         val requesting = officialId("3.14", "arm64-v8a", "android_arm64-v8a_api24")
 
         val versions = PythonSharedRuntimeOwnerVersionResolver.resolve(
-            ownerEnvironmentIds = setOf("termux:3.13:cpython-313:android_aarch64"),
+            ownerEnvironmentIds = emptySet(),
             requestingEnvironmentId = requesting,
-            officialRuntimeVersions = mapOf(requesting to "3.14.10"),
-            legacyTermuxPythonVersion = "3.14.12"
+            runtimeVersionsByEnvironmentId = mapOf(requesting to setOf("3.15.3"))
+        )
+
+        assertNull(versions)
+    }
+
+    @Test
+    fun emptyRuntimeInventoryFailsClosed() {
+        val requesting = officialId("3.14", "arm64-v8a", "android_arm64-v8a_api24")
+
+        val versions = PythonSharedRuntimeOwnerVersionResolver.resolve(
+            ownerEnvironmentIds = emptySet(),
+            requestingEnvironmentId = requesting,
+            runtimeVersionsByEnvironmentId = mapOf(requesting to emptySet())
         )
 
         assertNull(versions)
@@ -71,18 +97,17 @@ class PythonSharedRuntimeOwnerVersionResolverTest {
     @Test
     fun malformedOrUnsupportedOwnerFailsClosed() {
         val requesting = officialId("3.14", "arm64-v8a", "android_arm64-v8a_api24")
+        val validInventory = mapOf(requesting to setOf("3.14.10"))
 
         val malformed = PythonSharedRuntimeOwnerVersionResolver.resolve(
             ownerEnvironmentIds = setOf("termux:3.14"),
             requestingEnvironmentId = requesting,
-            officialRuntimeVersions = mapOf(requesting to "3.14.10"),
-            legacyTermuxPythonVersion = "3.14.12"
+            runtimeVersionsByEnvironmentId = validInventory
         )
         val unsupportedProvider = PythonSharedRuntimeOwnerVersionResolver.resolve(
             ownerEnvironmentIds = setOf("chaquopy:3.14:abi:platform"),
             requestingEnvironmentId = requesting,
-            officialRuntimeVersions = mapOf(requesting to "3.14.10"),
-            legacyTermuxPythonVersion = "3.14.12"
+            runtimeVersionsByEnvironmentId = validInventory
         )
 
         assertNull(malformed)
