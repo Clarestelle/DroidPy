@@ -104,7 +104,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                 val relative = root.toPath().relativize(original.toPath()).toString()
                     .replace(File.separatorChar, '/')
                 val backup = File(quarantine, relative)
-                require(backup.parentFile?.mkdirs() != false) {
+                require(backup.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
                     "Unable to prepare runtime overlay uninstall transaction"
                 }
                 Files.move(original.toPath(), backup.toPath())
@@ -117,7 +117,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                     require(!Files.exists(original.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                         "Cannot restore runtime package over a newly-created file"
                     }
-                    require(original.parentFile?.mkdirs() != false) {
+                    require(original.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
                         "Cannot recreate runtime package directory during rollback"
                     }
                     Files.move(backup.toPath(), original.toPath())
