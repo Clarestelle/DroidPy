@@ -57,6 +57,33 @@ class PythonInstalledDistributionRecordTest {
     }
 
     @Test
+    fun mapsPipTargetConsoleScriptRecordPathToStagingBin() = withStaging { root ->
+        val script = File(root, "bin/httpx").apply {
+            parentFile?.mkdirs()
+            writeText("#!/usr/bin/env python3\\n")
+        }
+        val record = createRecord(root, "../../bin/httpx,,21\\n")
+
+        val manifest = PythonInstalledDistributionRecord.read(root, record)
+
+        assertTrue(manifest.entries.any { it.relativePath == "bin/httpx" })
+        assertTrue(script.isFile)
+    }
+
+    @Test
+    fun rejectsUnsupportedParentRelativePipScriptPaths() = withStaging { root ->
+        File(root, "bin/httpx").apply {
+            parentFile?.mkdirs()
+            writeText("#!/usr/bin/env python3\\n")
+        }
+        val record = createRecord(root, "../../../bin/httpx,,21\\n")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonInstalledDistributionRecord.read(root, record)
+        }
+    }
+
+    @Test
     fun rejectsMissingFilesAndDuplicateEntries() = withStaging { root ->
         val missing = createRecord(root, "missing.py,,\n")
         assertThrows(IllegalArgumentException::class.java) {
