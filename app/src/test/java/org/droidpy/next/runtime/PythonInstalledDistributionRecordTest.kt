@@ -62,7 +62,7 @@ class PythonInstalledDistributionRecordTest {
             parentFile?.mkdirs()
             writeText("#!/usr/bin/env python3\n")
         }
-        val record = createRecord(root, "../../bin/httpx,,21\n")
+        val record = createRecord(root, "../../bin/httpx,,\n")
 
         val manifest = PythonInstalledDistributionRecord.read(root, record)
 
@@ -76,7 +76,7 @@ class PythonInstalledDistributionRecordTest {
             parentFile?.mkdirs()
             writeText("#!/usr/bin/env python3\n")
         }
-        val record = createRecord(root, "../../../bin/httpx,,21\n")
+        val record = createRecord(root, "../../../bin/httpx,,\n")
 
         assertThrows(IllegalArgumentException::class.java) {
             PythonInstalledDistributionRecord.read(root, record)
