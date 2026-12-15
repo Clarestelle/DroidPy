@@ -81,6 +81,51 @@ internal class SharedPythonPackageRegistry(sharedSitePackages: File) {
             .flatMapTo(sortedSetOf()) { it.owners }
     }
 
+    /**
+     * Lists every file path already claimed by shared distributions, including records with no
+     * owners whose directories have not yet been cleaned up. Only the requesting runtime's
+     * sole-owned prior versions of packages being replaced are excluded.
+     */
+    fun existingInstalledPaths(
+        excludingEnvironmentId: String,
+        replacingPackageNames: Set<String>
+    ): Set<String> = withRegistryLock {
+        val environmentId = validateEnvironmentId(excludingEnvironmentId)
+        val replacingNames = replacingPackageNames.map(::normalizePackageName).toSet()
+        loadRecords()
+            .filterNot { record ->
+                record.name in replacingNames && record.owners == setOf(environmentId)
+            }
+            .flatMap { record ->
+                val directory = record.toPublicPackage().directory
+                require(!Files.isSymbolicLink(directory.toPath()) && directory.isDirectory) {
+                    "Registered shared package directory is missing or unsafe"
+                }
+                val rootPath = directory.canonicalFile.toPath()
+                directory.walkTopDown()
+                    .onEnter { child ->
+                        require(!Files.isSymbolicLink(child.toPath())) {
+                            "Shared package inventory cannot traverse symbolic links"
+                        }
+                        val canonical = child.canonicalFile.toPath()
+                        require(canonical.startsWith(rootPath)) {
+                            "Shared package inventory escaped its registered directory"
+                        }
+                        true
+                    }
+                    .filter { it.isFile }
+                    .map { file ->
+                        require(!Files.isSymbolicLink(file.toPath())) {
+                            "Shared package inventory cannot include symbolic links"
+                        }
+                        rootPath.relativize(file.canonicalFile.toPath()).toString()
+                            .replace(File.separatorChar, '/')
+                    }
+                    .toList()
+            }
+            .toSet()
+    }
+
     fun packagesFor(environmentId: String): List<SharedPackage> = withRegistryLock {
         validateEnvironmentId(environmentId)
         loadRecords()

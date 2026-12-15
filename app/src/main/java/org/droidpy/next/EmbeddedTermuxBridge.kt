@@ -4800,6 +4800,12 @@ def clipboard_set(text):
                         evaluateRequiresPython = { specifier, versions ->
                             requiresPythonEvaluator.evaluate(specifier, versions)
                         },
+                        existingSharedPaths = { replacingPackageNames ->
+                            sharedRegistry.existingInstalledPaths(
+                                excludingEnvironmentId = requestingEnvironmentId,
+                                replacingPackageNames = replacingPackageNames
+                            )
+                        },
                         publishShared = { staging, plan ->
                             val sharedResult = PythonSharedPackageInstaller(sharedRegistry).install(
                                 stagingDirectory = staging,

@@ -24,6 +24,7 @@ internal class OfficialPythonPackageTransaction(
     private val discover: (File) -> List<PythonStagedDistributionPlanner.StagedDistribution>,
     private val runtimePythonVersions: Set<String> = emptySet(),
     private val evaluateRequiresPython: ((specifier: String, versions: Set<String>) -> Map<String, Boolean>)? = null,
+    private val existingSharedPaths: ((replacingPackageNames: Set<String>) -> Set<String>)? = null,
     private val publishShared: ((
         stagingDirectory: File,
         plan: PythonStagedDistributionPlanner.DistributionPlan
@@ -73,12 +74,15 @@ internal class OfficialPythonPackageTransaction(
                 "pip completed without producing any installed distribution metadata"
             }
 
+            val replacingPackageNames = discovered.map { normalizeName(it.inspection.distribution) }.toSet()
+            val installedSharedPaths = existingSharedPaths?.invoke(replacingPackageNames).orEmpty()
             val plans = if (
                 runtimePythonVersions.isNotEmpty() && evaluateRequiresPython != null
             ) {
                 PythonStagedDistributionPlanner.planWithRequiresPythonEvaluator(
                     stagingDirectory = stage,
                     distributions = discovered,
+                    existingSharedPaths = installedSharedPaths,
                     runtimePythonVersions = runtimePythonVersions,
                     evaluateRequiresPython = evaluateRequiresPython
                 )
@@ -87,6 +91,7 @@ internal class OfficialPythonPackageTransaction(
                 PythonStagedDistributionPlanner.plan(
                     stagingDirectory = stage,
                     distributions = discovered,
+                    existingSharedPaths = installedSharedPaths,
                     runtimePythonVersions = emptySet()
                 )
             }

@@ -49,6 +49,37 @@ class SharedPythonPackageRegistryTest {
     }
 
     @Test
+    fun existingInstalledPathsProtectOtherOwnersAndUnownedDirectories() {
+        withStore { sharedRoot ->
+            val registry = SharedPythonPackageRegistry(sharedRoot)
+            val key = compatibilityKey()
+            val requesting = "official-jni:3.14"
+            val other = "termux:3.14"
+            val replacing = File(sharedRoot, "alpha/1.0/key/site-packages").apply { mkdirs() }
+            File(replacing, "alpha.py").writeText("value = 1")
+            val sharedByTwo = File(sharedRoot, "beta/1.0/key/site-packages").apply { mkdirs() }
+            File(sharedByTwo, "beta.py").writeText("value = 2")
+            val unowned = File(sharedRoot, "stale/1.0/key/site-packages").apply { mkdirs() }
+            File(unowned, "stale.py").writeText("value = 3")
+
+            registry.register("alpha", "1.0", replacing, requesting, key)
+            registry.register("beta", "1.0", sharedByTwo, requesting, key)
+            registry.register("beta", "1.0", sharedByTwo, other, key)
+            registry.register("stale", "1.0", unowned, requesting, key)
+            assertTrue(registry.release("stale", "1.0", requesting, key).safeToDelete)
+
+            val paths = registry.existingInstalledPaths(
+                excludingEnvironmentId = requesting,
+                replacingPackageNames = setOf("ALPHA")
+            )
+
+            assertFalse("alpha.py" in paths)
+            assertTrue("beta.py" in paths)
+            assertTrue("stale.py" in paths)
+        }
+    }
+
+    @Test
     fun packageNameNormalizationFindsTheSameSharedIdentity() {
         withStore { sharedRoot ->
             val packageDirectory = File(sharedRoot, "beautifulsoup4/4.13.0/pure-python").apply { mkdirs() }
