@@ -3030,18 +3030,19 @@ def clipboard_set(text):
                     val hasPython = selectedOfficialRuntime != null || legacyPythonVersion != null
 
                     // Keep the durable legacy backup inventory isolated from official JNI
-                    // packages, while exposing the selected runtime's own overlay inventory.
+                    // packages, while exposing every package path owned by the selected runtime.
                     val officialPipPackages = selectedOfficialRuntime?.let { runtime ->
                         runCatching {
                             val session = officialPythonSessionFor(runtime)
                             val layout = PythonPackageStoreLayout(appContext.filesDir)
-                            val directories = layout.directoriesFor(
-                                officialPythonPackageIdentityFor(runtime)
-                            )
+                            val runtimeIdentity = officialPythonPackageIdentityFor(runtime)
+                            val directories = layout.directoriesFor(runtimeIdentity)
+                            val sharedImportPaths = layout.importPathsFor(runtimeIdentity).drop(1)
                             OfficialPythonPackageManager(
-                                session,
-                                workspaceDir,
-                                directories.runtimeSitePackages
+                                session = session,
+                                workingDirectory = workspaceDir,
+                                targetDirectory = directories.runtimeSitePackages,
+                                additionalModuleSearchPaths = sharedImportPaths
                             ).listInstalled().map { "${it.name}==${it.version}" }
                         }.onFailure { error ->
                             appendNativeLog(
