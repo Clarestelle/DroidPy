@@ -41,6 +41,7 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         require(!Files.isSymbolicLink(stateFile.toPath())) {
             "Runtime overlay registry cannot be a symbolic link"
         }
+        withRegistryLock { recoverInterruptedUpgradeTransactions() }
     }
 
     fun installedDistributions(): List<InstalledDistribution> = withRegistryLock {
@@ -125,17 +126,21 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         nextPaths.forEach { validateReplacementDestination(it, previousPaths) }
 
         val previousFiles = previous.files.map(::resolveOwnedFile)
+        val replacement = InstalledDistribution(name, plan.version, nextPaths)
         val transaction = Files.createTempDirectory(
-            root.toPath(), ".droidpy-overlay-upgrade-"
+            root.toPath(), UPGRADE_TRANSACTION_PREFIX
         ).toFile()
         val backupRoot = File(transaction, "backup")
-        require(backupRoot.mkdir()) {
-            "Unable to prepare runtime overlay upgrade backup"
-        }
         val movedBackups = mutableListOf<Pair<File, File>>()
         var promotedFiles = emptyList<File>()
 
         try {
+            // Persist intent before moving any live package file. A new registry instance
+            // can then distinguish an interrupted upgrade from a committed one.
+            writeUpgradeJournal(transaction, previous, replacement)
+            require(backupRoot.mkdir()) {
+                "Unable to prepare runtime overlay upgrade backup"
+            }
             previousFiles.forEach { original ->
                 val relative = root.toPath().relativize(original.toPath()).toString()
                     .replace(File.separatorChar, '/')
@@ -153,7 +158,6 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
                 "Promoted replacement files do not match the validated distribution RECORD"
             }
 
-            val replacement = InstalledDistribution(name, plan.version, nextPaths)
             writeRecords(records.map { if (it.name == name) replacement else it })
             runCatching { transaction.deleteRecursively() }
             replacement
@@ -273,6 +277,168 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
         installed
     }
 
+
+    private fun writeUpgradeJournal(
+        transaction: File,
+        previous: InstalledDistribution,
+        replacement: InstalledDistribution
+    ) {
+        val payload = JSONObject()
+            .put("schema_version", UPGRADE_JOURNAL_SCHEMA)
+            .put("operation", "replace")
+            .put("previous", distributionToJson(previous))
+            .put("replacement", distributionToJson(replacement))
+        val temporary = File(transaction, "journal.json.tmp")
+        val journal = File(transaction, "journal.json")
+        require(!Files.isSymbolicLink(temporary.toPath()) && !Files.isSymbolicLink(journal.toPath())) {
+            "Runtime overlay upgrade journal cannot be a symbolic link"
+        }
+        temporary.writeText(payload.toString(2), Charsets.UTF_8)
+        try {
+            Files.move(temporary.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temporary.toPath(), journal.toPath())
+        }
+    }
+
+    private fun distributionToJson(record: InstalledDistribution): JSONObject {
+        val files = JSONArray()
+        record.files.sorted().forEach(files::put)
+        return JSONObject()
+            .put("name", record.name)
+            .put("version", record.version)
+            .put("files", files)
+    }
+
+    private fun distributionFromJson(payload: JSONObject): InstalledDistribution {
+        val name = normalizeName(payload.getString("name"))
+        val version = payload.getString("version").also(::validateVersion)
+        val filesArray = payload.getJSONArray("files")
+        val files = (0 until filesArray.length())
+            .map { normalizeRelativePath(filesArray.getString(it)) }
+            .sorted()
+        require(files.isNotEmpty() && files.distinct().size == files.size) {
+            "Runtime overlay upgrade journal contains invalid file ownership"
+        }
+        return InstalledDistribution(name, version, files)
+    }
+
+    /**
+     * Reconciles interrupted upgrade directories before any registry operation is allowed.
+     * If the replacement inventory was committed, backups are obsolete. Otherwise, only
+     * replacement-only files are removed and the previous owned files are restored.
+     */
+    private fun recoverInterruptedUpgradeTransactions() {
+        val transactions = root.listFiles()
+            ?.filter { it.name.startsWith(UPGRADE_TRANSACTION_PREFIX) }
+            .orEmpty()
+        transactions.forEach { transaction ->
+            require(!Files.isSymbolicLink(transaction.toPath()) && transaction.isDirectory) {
+                "Runtime overlay upgrade transaction path is unsafe"
+            }
+            val journal = File(transaction, "journal.json")
+            if (!journal.exists()) {
+                val backup = File(transaction, "backup")
+                require(!backup.exists() || (backup.isDirectory && backup.list().isNullOrEmpty())) {
+                    "Runtime overlay upgrade has an incomplete journal; recovery data was preserved"
+                }
+                transaction.deleteRecursively()
+                return@forEach
+            }
+            require(!Files.isSymbolicLink(journal.toPath()) && journal.isFile) {
+                "Runtime overlay upgrade journal is unsafe"
+            }
+            val payload = JSONObject(journal.readText(Charsets.UTF_8))
+            require(payload.optInt("schema_version") == UPGRADE_JOURNAL_SCHEMA &&
+                payload.optString("operation") == "replace"
+            ) { "Unsupported runtime overlay upgrade journal" }
+            val previous = distributionFromJson(payload.getJSONObject("previous"))
+            val replacement = distributionFromJson(payload.getJSONObject("replacement"))
+            require(previous.name == replacement.name) {
+                "Runtime overlay upgrade journal changes distribution identity"
+            }
+
+            val current = loadRecords().firstOrNull { it.name == replacement.name }
+            if (current == replacement) {
+                transaction.deleteRecursively()
+                return@forEach
+            }
+            require(current == previous) {
+                "Runtime overlay inventory does not match either side of an interrupted upgrade"
+            }
+
+            val previousPaths = previous.files.toSet()
+            replacement.files.filterNot(previousPaths::contains)
+                .forEach(::deleteInterruptedUpgradeFile)
+
+            previous.files.forEach { relative ->
+                val backup = resolveTransactionPath(File(transaction, "backup"), relative)
+                val target = resolveTransactionPath(root, relative)
+                if (Files.exists(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    require(Files.isRegularFile(backup.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        "Runtime overlay upgrade backup is not a regular file"
+                    }
+                    if (Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        require(relative in replacement.files) {
+                            "Cannot recover previous package over an unrelated file"
+                        }
+                        deleteInterruptedUpgradeFile(relative)
+                    }
+                    ensureRecoveryParentDirectories(relative)
+                    Files.move(backup.toPath(), target.toPath())
+                } else {
+                    require(Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        "Interrupted runtime overlay upgrade is missing both an original file and its backup"
+                    }
+                }
+            }
+            transaction.deleteRecursively()
+        }
+    }
+
+    private fun deleteInterruptedUpgradeFile(relativePath: String) {
+        val target = resolveTransactionPath(root, relativePath)
+        if (!Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        require(Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Interrupted runtime overlay upgrade encountered a non-file destination"
+        }
+        Files.delete(target.toPath())
+    }
+
+    private fun resolveTransactionPath(base: File, relativePath: String): File {
+        val normalized = normalizeRelativePath(relativePath)
+        require(!Files.isSymbolicLink(base.toPath())) {
+            "Runtime overlay transaction path cannot traverse symbolic links"
+        }
+        val basePath = base.canonicalFile.toPath()
+        val candidate = basePath.resolve(normalized).normalize()
+        require(candidate.startsWith(basePath) && candidate != basePath) {
+            "Runtime overlay transaction path escapes its directory"
+        }
+        var current = base
+        basePath.relativize(candidate).forEach { segment ->
+            current = File(current, segment.toString())
+            require(!Files.isSymbolicLink(current.toPath())) {
+                "Runtime overlay transaction path cannot traverse symbolic links"
+            }
+        }
+        return candidate.toFile()
+    }
+
+    private fun ensureRecoveryParentDirectories(relativePath: String) {
+        var current = root
+        relativePath.split('/').dropLast(1).forEach { segment ->
+            val next = File(current, segment)
+            require(!Files.isSymbolicLink(next.toPath())) {
+                "Runtime overlay recovery path cannot traverse symbolic links"
+            }
+            if (!next.exists()) Files.createDirectory(next.toPath())
+            require(next.isDirectory && next.canonicalFile.toPath().startsWith(root.toPath())) {
+                "Runtime overlay recovery parent is unsafe"
+            }
+            current = next
+        }
+    }
 
     private fun validateReplacementDestination(relativePath: String, previouslyOwned: Set<String>) {
         val normalized = normalizeRelativePath(relativePath)
@@ -462,6 +628,8 @@ internal class PythonRuntimeOverlayRegistry(runtimeSitePackages: File) {
 
     private companion object {
         const val SCHEMA_VERSION = 1
+        const val UPGRADE_JOURNAL_SCHEMA = 1
+        const val UPGRADE_TRANSACTION_PREFIX = ".droidpy-overlay-upgrade-"
         const val REGISTRY_FILE_NAME = ".droidpy-runtime-overlay-packages.json"
         val PACKAGE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
         val VERSION = Regex("[A-Za-z0-9][A-Za-z0-9.+!_-]{0,127}")

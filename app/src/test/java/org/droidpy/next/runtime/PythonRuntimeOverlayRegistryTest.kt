@@ -163,6 +163,47 @@ class PythonRuntimeOverlayRegistryTest {
     }
 
     @Test
+    fun recoversInterruptedReplacementAfterProcessRestart() = withOverlay { overlay ->
+        val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
+        val registry = PythonRuntimeOverlayRegistry(overlay)
+        registry.registerInstalled(
+            plan("demo", listOf(oldModule), listOf("demo.py")), listOf(oldModule)
+        )
+
+        val staging = File(overlay.parentFile, "staging").apply { mkdirs() }
+        val newModule = File(staging, "demo.py").apply { writeText("NEW = True\\n") }
+        val newPlan = PythonStagedDistributionPlanner.DistributionPlan(
+            distribution = "demo",
+            version = "2.0",
+            placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+            reason = "Runtime-specific wheel",
+            files = listOf(
+                PythonStagedDistributionPlanner.PlannedFile(
+                    newModule, "demo.py", sha256RecordHash(newModule), newModule.length()
+                )
+            )
+        )
+
+        assertThrows(AssertionError::class.java) {
+            registry.replaceInstalled(staging, newPlan) { _, _, runtimeRoot ->
+                File(runtimeRoot, "demo.py").writeText("PARTIAL = True\\n")
+                throw AssertionError("Simulated process termination")
+            }
+        }
+
+        assertEquals("PARTIAL = True\\n", File(overlay, "demo.py").readText())
+
+        // Constructing a fresh registry models the next app process starting up.
+        val recoveredRegistry = PythonRuntimeOverlayRegistry(overlay)
+
+        assertEquals("OLD = True\\n", File(overlay, "demo.py").readText())
+        assertEquals("1.0", recoveredRegistry.installedDistributions().single().version)
+        assertTrue(overlay.listFiles().orEmpty().none {
+            it.name.startsWith(".droidpy-overlay-upgrade-")
+        })
+    }
+
+    @Test
     fun replacementPublisherPartialFailureRemovesResidualFilesAndRestoresPreviousFiles() = withOverlay { overlay ->
         val oldModule = File(overlay, "demo.py").apply { writeText("OLD = True\\n") }
         val registry = PythonRuntimeOverlayRegistry(overlay)
