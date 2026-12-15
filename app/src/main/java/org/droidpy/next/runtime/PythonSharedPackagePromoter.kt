@@ -59,9 +59,12 @@ internal object PythonSharedPackagePromoter {
                 val target = resolveDestinationFile(temporary, relative)
                 val parentSegments = mutableListOf<String>()
                 temporary.toPath().relativize(target.parentFile.toPath()).forEach { segment ->
-                    parentSegments += segment.toString()
+                    val name = segment.toString()
+                    if (name.isNotEmpty()) parentSegments += name
                 }
-                ensureDirectories(temporary, parentSegments)
+                if (parentSegments.isNotEmpty()) {
+                    ensureDirectories(temporary, parentSegments)
+                }
                 Files.copy(source.toPath(), target.toPath(), COPY_ATTRIBUTES)
                 require(Files.size(source.toPath()) == Files.size(target.toPath())) {
                     "Shared package file copy verification failed"
