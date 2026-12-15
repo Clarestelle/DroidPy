@@ -5000,7 +5000,6 @@ def clipboard_set(text):
                                 )
                             }
                         }
-                        }
                     )
                 transaction
             }
