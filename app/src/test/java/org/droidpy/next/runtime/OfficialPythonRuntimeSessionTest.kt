@@ -250,18 +250,33 @@ class OfficialPythonRuntimeSessionTest {
         try {
             val source = session.buildModuleRunnerSource(
                 "pip",
-                listOf("install", "package with spaces", "two's", "C:\\temp\\wheel.whl")
+                listOf(
+                    "install",
+                    "--target",
+                    "/tmp/droidpy-isolated-stage",
+                    "package with spaces",
+                    "two's",
+                    "C:\\temp\\wheel.whl"
+                )
             )
-            assertTrue(source.contains("sys.argv = ['pip', 'install', 'package with spaces', 'two\\'s', 'C:\\\\temp\\\\wheel.whl']"))
-            assertTrue(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
+            assertTrue(source.contains("sys.argv = ['pip', 'install', '--target', '/tmp/droidpy-isolated-stage', 'package with spaces', 'two\\'s', 'C:\\\\temp\\\\wheel.whl']"))
+            assertTrue(source.contains("from pip._internal.cli.main import main as _droidpy_pip_main"))
+            assertTrue(source.contains("_droidpy_pip_main(sys.argv[1:])"))
+            assertTrue(source.contains("_ACTIVE_INSTALLATIONS.clear()"))
+            assertTrue(source.contains("sys.modules.get(\"pip._internal.commands.install\")"))
+            assertTrue(source.contains("contextlib.nullcontext()"))
+            assertTrue(source.contains("_prevent_further_imports = ("))
             assertTrue(source.contains("_droidpy_original_meta_path = list(sys.meta_path)"))
             assertTrue(source.contains("sys.meta_path[:] = _droidpy_original_meta_path"))
             assertTrue(source.startsWith("import runpy" + '\n' + "import sys" + '\n'))
-            assertTrue(Regex("""(?m)^_droidpy_original_meta_path = list\(sys\.meta_path\)$""").containsMatchIn(source))
-            assertTrue(Regex("""(?m)^    runpy\.run_module\('pip', run_name="__main__"\)$""").containsMatchIn(source))
+            assertFalse(source.contains("runpy.run_module('pip', run_name=\"__main__\")"))
             assertTrue(Regex("""(?m)^finally:$""").containsMatchIn(source))
-            assertTrue(Regex("""(?m)^    sys\.meta_path\[:\] = _droidpy_original_meta_path$""").containsMatchIn(source))
-            assertTrue(source.contains("finally:"))
+            assertTrue(Regex("""(?m)^\\s+sys\\.meta_path\\[:\\] = _droidpy_original_meta_path$""").containsMatchIn(source))
+
+            val nonInstallSource = session.buildModuleRunnerSource("pip", listOf("list", "--format=json"))
+            assertTrue(nonInstallSource.contains("_droidpy_pip_main(sys.argv[1:])"))
+            assertFalse(nonInstallSource.contains("contextlib.nullcontext()"))
+
             var rejected = false
             try {
                 session.buildModuleRunnerSource("../pip", emptyList())

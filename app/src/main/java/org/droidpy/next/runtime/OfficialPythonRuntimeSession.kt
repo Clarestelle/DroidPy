@@ -277,16 +277,60 @@ internal class OfficialPythonRuntimeSession(
         val searchPaths = moduleSearchPaths.joinToString(", ") {
             pythonLiteral(it.canonicalPath)
         }
+        val isStagedInstall = module == "pip" &&
+            arguments.firstOrNull() == "install" &&
+            "--target" in arguments
         val moduleExecution = if (module == "pip") {
-            """
-            _droidpy_original_meta_path = list(sys.meta_path)
-            try:
-                runpy.run_module(${pythonLiteral(module)}, run_name="__main__")
-            finally:
-                # pip installs a process-exit import blocker; DroidPy keeps this
-                # CPython interpreter alive, so restore its prior import finders.
-                sys.meta_path[:] = _droidpy_original_meta_path
-            """.trimIndent()
+            if (isStagedInstall) {
+                """
+                import contextlib
+
+                # A previous CLI-style pip run may have left its process-exit
+                # import guard active in this long-lived JNI interpreter.
+                _droidpy_pip_install = sys.modules.get("pip._internal.commands.install")
+                if _droidpy_pip_install is None:
+                    import pip._internal.commands.install as _droidpy_pip_install
+                _droidpy_pip_install._ACTIVE_INSTALLATIONS.clear()
+                _droidpy_import_blocker = getattr(
+                    _droidpy_pip_install, "_IMPORT_BLOCKER", None
+                )
+                if _droidpy_import_blocker is not None:
+                    sys.meta_path[:] = [
+                        finder for finder in sys.meta_path
+                        if finder is not _droidpy_import_blocker
+                    ]
+
+                # --target writes only to the isolated staging directory, which is
+                # deliberately absent from sys.path. Pip's import guard is therefore
+                # unnecessary here and is unsafe in an interpreter that stays alive.
+                _droidpy_original_prevent_further_imports = (
+                    _droidpy_pip_install._prevent_further_imports
+                )
+                _droidpy_pip_install._prevent_further_imports = (
+                    lambda **_kwargs: contextlib.nullcontext()
+                )
+                _droidpy_original_meta_path = list(sys.meta_path)
+                try:
+                    from pip._internal.cli.main import main as _droidpy_pip_main
+                    raise SystemExit(_droidpy_pip_main(sys.argv[1:]))
+                finally:
+                    _droidpy_pip_install._prevent_further_imports = (
+                        _droidpy_original_prevent_further_imports
+                    )
+                    sys.meta_path[:] = _droidpy_original_meta_path
+                """.trimIndent()
+            } else {
+                """
+                _droidpy_original_meta_path = list(sys.meta_path)
+                try:
+                    # Use pip's in-process entry point: unlike cli(), main() releases
+                    # its temporary import guard when the command returns.
+                    from pip._internal.cli.main import main as _droidpy_pip_main
+                    raise SystemExit(_droidpy_pip_main(sys.argv[1:]))
+                finally:
+                    sys.meta_path[:] = _droidpy_original_meta_path
+                """.trimIndent()
+            }
         } else {
             "runpy.run_module(${pythonLiteral(module)}, run_name=\"__main__\")"
         }
