@@ -48,7 +48,7 @@ class PythonStagedDistributionDiscoveryTest {
     fun keepsPipConsoleScriptsInRuntimeOverlay() = withStaging { root ->
         createDistribution(
             root,
-            extraFiles = mapOf("bin/httpx" to "#!/usr/bin/env python3\\n"),
+            extraFiles = mapOf("bin/httpx" to "#!/usr/bin/env python3\n"),
             extraRecordEntries = listOf("../../bin/httpx")
         )
 
