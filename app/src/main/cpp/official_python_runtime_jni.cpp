@@ -3,14 +3,19 @@
 #include <sys/stat.h>
 #include <limits.h>
 #include <unistd.h>
+#include <dirent.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace {
 std::mutex g_mutex;
 void* g_python_handle = nullptr;
+std::vector<void*> g_python_external_handles;
+std::vector<std::string> g_python_external_paths;
 std::string g_loaded_path;
 std::string g_loaded_prefix;
 std::string g_python_version;
@@ -45,6 +50,79 @@ bool isWithin(const std::string& root, const std::string& path) {
     return path.size() > root.size() &&
            path.compare(0, root.size(), root) == 0 &&
            path[root.size()] == '/';
+}
+
+bool isPythonExternalLibraryName(const std::string& name) {
+    static const std::string prefix = "lib";
+    static const std::string suffix = "_python.so";
+    return name.size() > prefix.size() + suffix.size() &&
+           name.compare(0, prefix.size(), prefix) == 0 &&
+           name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+bool loadPythonExternalLibraries(
+        const std::string& runtimePrefix,
+        std::vector<void*>* handles,
+        std::vector<std::string>* loadedPaths,
+        std::string* failure) {
+    const std::string libraryDirectory = runtimePrefix + "/lib";
+    DIR* directory = opendir(libraryDirectory.c_str());
+    if (directory == nullptr) {
+        *failure = "Cannot open official CPython library directory: " + libraryDirectory;
+        return false;
+    }
+
+    std::vector<std::string> candidates;
+    while (dirent* entry = readdir(directory)) {
+        const std::string name(entry->d_name);
+        if (!isPythonExternalLibraryName(name)) continue;
+        const std::string suppliedPath = libraryDirectory + "/" + name;
+        char canonicalPath[PATH_MAX] = {};
+        if (realpath(suppliedPath.c_str(), canonicalPath) == nullptr) {
+            closedir(directory);
+            *failure = "Cannot resolve official CPython external library: " + suppliedPath;
+            return false;
+        }
+        const std::string resolvedPath(canonicalPath);
+        if (!isWithin(libraryDirectory, resolvedPath)) {
+            closedir(directory);
+            *failure = "Official CPython external library escapes its prefix: " + suppliedPath;
+            return false;
+        }
+        struct stat info {};
+        if (stat(resolvedPath.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
+            closedir(directory);
+            *failure = "Official CPython external library is not a regular file: " + resolvedPath;
+            return false;
+        }
+        candidates.push_back(resolvedPath);
+    }
+    closedir(directory);
+    std::sort(candidates.begin(), candidates.end());
+    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+
+    for (const std::string& path : candidates) {
+        dlerror();
+        void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);
+        if (handle == nullptr) {
+            const char* error = dlerror();
+            for (auto it = handles->rbegin(); it != handles->rend(); ++it) dlclose(*it);
+            handles->clear();
+            loadedPaths->clear();
+            *failure = std::string("Android linker could not load official CPython external library ") +
+                       path + ": " + (error == nullptr ? "unknown linker error" : error);
+            return false;
+        }
+        handles->push_back(handle);
+        loadedPaths->push_back(path);
+    }
+    return true;
+}
+
+void closePythonExternalLibraries(std::vector<void*>* handles) {
+    for (auto it = handles->rbegin(); it != handles->rend(); ++it) dlclose(*it);
+    handles->clear();
+    g_python_external_paths.clear();
 }
 
 struct SavedEnvironmentValue {
@@ -124,10 +202,22 @@ Java_org_droidpy_next_runtime_OfficialPythonRuntimeNative_loadLibrary(
             return nullptr;
         }
     } else {
+        std::string externalLoadFailure;
+        if (!loadPythonExternalLibraries(
+                prefix,
+                &g_python_external_handles,
+                &g_python_external_paths,
+                &externalLoadFailure)) {
+            closePythonExternalLibraries(&g_python_external_handles);
+            throwIllegalState(env, externalLoadFailure);
+            return nullptr;
+        }
+
         dlerror();
         g_python_handle = dlopen(resolvedLibrary.c_str(), RTLD_NOW | RTLD_GLOBAL);
         if (g_python_handle == nullptr) {
             const char* error = dlerror();
+            closePythonExternalLibraries(&g_python_external_handles);
             throwIllegalState(
                 env,
                 std::string("Android linker could not load official CPython: ") +
