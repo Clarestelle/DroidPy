@@ -45,6 +45,24 @@ class PythonStagedDistributionDiscoveryTest {
     }
 
     @Test
+    fun keepsPipConsoleScriptsInRuntimeOverlay() = withStaging { root ->
+        createDistribution(
+            root,
+            extraFiles = mapOf("bin/httpx" to "#!/usr/bin/env python3\\n"),
+            extraRecordEntries = listOf("../../bin/httpx")
+        )
+
+        val staged = PythonStagedDistributionDiscovery.discover(root, "3.15") { _, _ -> true }.single()
+
+        assertEquals(
+            PythonWheelCompatibilityInspector.Placement.RUNTIME_OVERLAY,
+            staged.inspection.placement
+        )
+        assertTrue(staged.inspection.reason.orEmpty().contains("runtime-specific"))
+        assertTrue(staged.manifest.entries.any { it.relativePath == "bin/httpx" })
+    }
+
+    @Test
     fun keepsDistributionInOverlayWhenRequiresPythonDoesNotMatch() = withStaging { root ->
         createDistribution(root)
 
@@ -109,7 +127,8 @@ class PythonStagedDistributionDiscoveryTest {
 
     private fun createDistribution(
         root: File,
-        extraFiles: Map<String, String> = emptyMap()
+        extraFiles: Map<String, String> = emptyMap(),
+        extraRecordEntries: List<String> = emptyList()
     ) {
         val distInfo = "sample-1.2.0.dist-info"
         val files = linkedMapOf(
@@ -126,7 +145,7 @@ class PythonStagedDistributionDiscoveryTest {
         }
         File(root, "$distInfo/RECORD").apply {
             parentFile?.mkdirs()
-            writeText((files.keys + "$distInfo/RECORD").joinToString("\n") { "$it,," })
+            writeText((files.keys + extraRecordEntries + "$distInfo/RECORD").joinToString("\n") { "$it,," })
         }
     }
 
