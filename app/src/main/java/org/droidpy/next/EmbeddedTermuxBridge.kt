@@ -824,16 +824,16 @@ class EmbeddedTermuxBridge(
             "record_dpkg_status() {",
             "  deb_file=\"${d}1\"",
             "  CTRL=\"${d}(\"${d}PREFIX/bin/dpkg-deb\" -f \"${d}deb_file\" 2>/dev/null)\"",
-            "  PKG_NAME=\"${d}(printf '%s\\n' \"${d}CTRL\" | sed -n 's/^Package: *//p' | head -n1)\"",
+            "  PKG_NAME=\"${d}(printf '%s\n' \"${d}CTRL\" | sed -n 's/^Package: *//p' | head -n1)\"",
             "  [ -z \"${d}PKG_NAME\" ] && return 1",
             "  STATUS_FILE=\"${d}PREFIX/var/lib/dpkg/status\"",
             "  STATUS_TMP=\"${d}STATUS_FILE.droidpy-tmp\"",
             "  if [ -f \"${d}STATUS_FILE\" ]; then",
-            "    awk -v pkg=\"${d}PKG_NAME\" 'BEGIN { RS=\"\"; ORS=\"\\n\\n\" } { name=\"\"; n=split(${d}0, lines, \"\\n\"); for (i=1; i<=n; i++) if (lines[i] ~ /^Package: /) { name=substr(lines[i], 10); break } if (name != pkg) print ${d}0 }' \"${d}STATUS_FILE\" > \"${d}STATUS_TMP\" || return 1",
+            "    awk -v pkg=\"${d}PKG_NAME\" 'BEGIN { RS=\"\"; ORS=\"\n\n\" } { name=\"\"; n=split(${d}0, lines, \"\n\"); for (i=1; i<=n; i++) if (lines[i] ~ /^Package: /) { name=substr(lines[i], 10); break } if (name != pkg) print ${d}0 }' \"${d}STATUS_FILE\" > \"${d}STATUS_TMP\" || return 1",
             "  else",
             "    : > \"${d}STATUS_TMP\" || return 1",
             "  fi",
-            "  printf '%s\\nStatus: install ok installed\\n\\n' \"${d}CTRL\" >> \"${d}STATUS_TMP\" || return 1",
+            "  printf '%s\nStatus: install ok installed\n\n' \"${d}CTRL\" >> \"${d}STATUS_TMP\" || return 1",
             "  mv -f \"${d}STATUS_TMP\" \"${d}STATUS_FILE\" || return 1",
             "}",
             "relocate_debs() {",
@@ -936,7 +936,7 @@ class EmbeddedTermuxBridge(
             "          if [ -z \"${d}line\" ]; then",
             "            if [ \"${d}SKIP_BLK\" -eq 0 ] && [ -s \"${d}BLK_ST\" ]; then",
             "              cat \"${d}BLK_ST\" >> \"${d}TMP_ST\"",
-            "              printf '\\n' >> \"${d}TMP_ST\"",
+            "              printf '\n' >> \"${d}TMP_ST\"",
             "            fi",
             "            SKIP_BLK=0",
             "            : > \"${d}BLK_ST\"",
@@ -945,11 +945,11 @@ class EmbeddedTermuxBridge(
             "          case \"${d}line\" in",
             "            \"Package: ${d}rpkg\") SKIP_BLK=1 ;;",
             "          esac",
-            "          printf '%s\\n' \"${d}line\" >> \"${d}BLK_ST\"",
+            "          printf '%s\n' \"${d}line\" >> \"${d}BLK_ST\"",
             "        done < \"${d}ST\"",
             "        if [ \"${d}SKIP_BLK\" -eq 0 ] && [ -s \"${d}BLK_ST\" ]; then",
             "          cat \"${d}BLK_ST\" >> \"${d}TMP_ST\"",
-            "          printf '\\n' >> \"${d}TMP_ST\"",
+            "          printf '\n' >> \"${d}TMP_ST\"",
             "        fi",
             "        rm -f \"${d}BLK_ST\"",
             "        mv -f \"${d}TMP_ST\" \"${d}ST\"",
@@ -1866,7 +1866,7 @@ def clipboard_set(text):
         if (!statusFile.isFile || !statusFile.canRead()) return false
         return try {
             statusFile.readText(Charsets.UTF_8)
-                .split(Regex("\\n\\s*\\n"))
+                .split(Regex("\n\\s*\n"))
                 .any { stanza ->
                     var packageName: String? = null
                     var packageStatus: String? = null
@@ -2408,7 +2408,7 @@ def clipboard_set(text):
             val statusText = statusFile.readText(Charsets.UTF_8)
             var parsedStanzas = 0
             var malformedStanzas = 0
-            statusText.split(Regex("\\n\\s*\\n")).forEach { stanza ->
+            statusText.split(Regex("\n\\s*\n")).forEach { stanza ->
                 if (stanza.isBlank()) return@forEach
                 var packageName: String? = null
                 var packageStatus: String? = null
@@ -3845,7 +3845,7 @@ def clipboard_set(text):
                         }
                     }
                     val shellCmd = when (path) {
-                        "/initialize-python" -> "pkg update -y && pkg install -y python python-pip && python --version && python -m pip --version && mkdir -p \"\$PREFIX/var/lib/droidpy\" && touch \"\$PREFIX/var/lib/droidpy/python-initialized\"; droidpy_init_status=\$?; if [ \"\$droidpy_init_status\" -ne 0 ]; then printf '\\n--- DroidPy APT diagnostics ---\\n'; apt-get check 2>&1; printf '\\n--- APT candidate versions ---\\n'; apt-cache policy python python-pip clang lld llvm ndk-sysroot libllvm fontconfig ttf-dejavu freetype libpng glib libcairo; printf '\\n--- Installed package records ---\\n'; dpkg-query --admindir=\"\$PREFIX/var/lib/dpkg\" -W python python-pip clang lld llvm ndk-sysroot libllvm fontconfig ttf-dejavu freetype libpng glib libcairo 2>&1; printf '\\n--- Configured repositories ---\\n'; cat \"\$PREFIX/etc/apt/sources.list\" \"\$PREFIX\"/etc/apt/sources.list.d/*.list 2>&1; fi; if [ \"\$droidpy_init_status\" -eq 0 ]; then true; else false; fi"
+                        "/initialize-python" -> "pkg update -y && pkg install -y python python-pip && python --version && python -m pip --version && mkdir -p \"\$PREFIX/var/lib/droidpy\" && touch \"\$PREFIX/var/lib/droidpy/python-initialized\"; droidpy_init_status=\$?; if [ \"\$droidpy_init_status\" -ne 0 ]; then printf '\n--- DroidPy APT diagnostics ---\n'; apt-get check 2>&1; printf '\n--- APT candidate versions ---\n'; apt-cache policy python python-pip clang lld llvm ndk-sysroot libllvm fontconfig ttf-dejavu freetype libpng glib libcairo; printf '\n--- Installed package records ---\n'; dpkg-query --admindir=\"\$PREFIX/var/lib/dpkg\" -W python python-pip clang lld llvm ndk-sysroot libllvm fontconfig ttf-dejavu freetype libpng glib libcairo 2>&1; printf '\n--- Configured repositories ---\n'; cat \"\$PREFIX/etc/apt/sources.list\" \"\$PREFIX\"/etc/apt/sources.list.d/*.list 2>&1; fi; if [ \"\$droidpy_init_status\" -eq 0 ]; then true; else false; fi"
                         "/run-stream" -> {
                             val arr = bodyJson.optJSONArray("files") ?: JSONArray()
                             runFiles = arr
@@ -4769,22 +4769,22 @@ def clipboard_set(text):
                         onOutput = { sendEvent("stdout", it) }
                     )
                     result.installedDistributions.forEach {
-                        sendEvent("stdout", "DroidPy 已提交 $it 至執行環境。\\n")
+                        sendEvent("stdout", "DroidPy 已提交 $it 至執行環境。\n")
                     }
-                    result.failure?.let { sendEvent("stderr", "$it\\n") }
+                    result.failure?.let { sendEvent("stderr", "$it\n") }
                     result.exitCode
                 }
                 "uninstall" -> {
                     sendEvent(
                         "stderr",
-                        "安全卸載尚未接入套件所有權交易；為避免移除其他執行環境共用的檔案，本次未執行卸載。\\n"
+                        "安全卸載尚未接入套件所有權交易；為避免移除其他執行環境共用的檔案，本次未執行卸載。\n"
                     )
                     1
                 }
                 "upgrade_all" -> {
                     sendEvent(
                         "stderr",
-                        "批次升級尚未接入套件所有權交易；為避免直接改寫執行中的套件目錄，本次未執行升級。\\n"
+                        "批次升級尚未接入套件所有權交易；為避免直接改寫執行中的套件目錄，本次未執行升級。\n"
                     )
                     1
                 }
