@@ -75,7 +75,7 @@ internal class PythonSharedPackageInstaller(
         val pending = mutableListOf<File>()
         replacement.releasedPackages.filter { it.safeToDelete }.forEach { release ->
             val directory = release.packageDirectory ?: return@forEach
-            val removed = !directory.exists() || directory.deleteRecursively()
+            val removed = !directory.exists() || SharedPythonPackageFileAccess.deleteRecursively(directory)
             if (removed && !directory.exists()) {
                 val forgotten = runCatching {
                     registry.forgetDeletedPackage(

@@ -19,6 +19,8 @@ import org.droidpy.next.runtime.PythonSharedRuntimeOwnerVersionResolver
 import org.droidpy.next.runtime.PythonSharedPackageInstaller
 import org.droidpy.next.runtime.PythonSharedPackageCompatibilityKey
 import org.droidpy.next.runtime.PythonLegacyRuntimeInfo
+import org.droidpy.next.runtime.PythonRuntimeOverlayRegistry
+import org.droidpy.next.runtime.PythonSharedPackageUninstaller
 
 import android.Manifest
 import android.content.Context
