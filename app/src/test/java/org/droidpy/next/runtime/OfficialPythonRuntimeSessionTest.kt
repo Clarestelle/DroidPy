@@ -332,8 +332,8 @@ class OfficialPythonRuntimeSessionTest {
     }
 
     private fun fakeSession(
-        execute: (String) -> Int,
-        setPausedRuntime: (Boolean) -> Boolean = { false }
+        setPausedRuntime: (Boolean) -> Boolean = { false },
+        execute: (String) -> Int
     ) = OfficialPythonRuntimeSession(
         initializeRuntime = { "3.14.11" },
         executeCode = execute,
