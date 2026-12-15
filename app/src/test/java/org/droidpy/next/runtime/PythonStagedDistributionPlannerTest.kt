@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -181,6 +182,28 @@ class PythonStagedDistributionPlannerTest {
 
         assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
         assertTrue(result.reason.orEmpty().contains("runtime-specific"))
+    }
+
+    @Test
+    fun derivesIntegrityForPipGeneratedRootConsoleScriptsWithBlankRecordFields() = withStaging { root ->
+        val manifest = createManifest(root, "bin/httpx")
+        val result = plannerResult(root, manifest)
+        val script = File(root, "bin/httpx")
+        val planned = result.files.single { it.relativePath == "bin/httpx" }
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY, result.placement)
+        assertTrue(planned.expectedHash.orEmpty().startsWith("sha256="))
+        assertEquals(script.length(), planned.expectedSize)
+    }
+
+    @Test
+    fun doesNotSynthesizeIntegrityForOrdinaryFilesWithBlankRecordFields() = withStaging { root ->
+        val manifest = createManifest(root, "sample_pkg/__init__.py")
+        val result = plannerResult(root, manifest)
+        val planned = result.files.single { it.relativePath == "sample_pkg/__init__.py" }
+
+        assertNull(planned.expectedHash)
+        assertNull(planned.expectedSize)
     }
 
     @Test

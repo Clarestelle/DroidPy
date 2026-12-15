@@ -4,6 +4,8 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Paths
+import java.security.MessageDigest
+import java.util.Base64
 
 /**
  * Builds a side-effect-free file plan for distributions installed into one isolated pip target.
@@ -186,8 +188,26 @@ internal object PythonStagedDistributionPlanner {
             require(Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 "Distribution manifest entry is not a regular file"
             }
-            PlannedFile(source, relative, entry.hash, entry.size)
+            // pip --target records generated root console scripts (for example bin/httpx)
+            // with empty hash and size fields. They are runtime-specific and never shared.
+            // Derive integrity metadata from the isolated staged bytes so promotion still
+            // verifies both the source and the published copy without trusting blank RECORD data.
+            val generatedConsoleScript = isGeneratedConsoleScript(relative) &&
+                entry.hash.isNullOrBlank() && entry.size == null
+            val expectedHash = if (generatedConsoleScript) sha256(source) else entry.hash
+            val expectedSize = if (generatedConsoleScript) Files.size(source.toPath()) else entry.size
+            PlannedFile(source, relative, expectedHash, expectedSize)
         }.sortedBy { it.relativePath }
+    }
+
+    private fun isGeneratedConsoleScript(relativePath: String): Boolean {
+        val segments = relativePath.split('/')
+        return segments.size == 2 && segments[0] == "bin" && segments[1].isNotBlank()
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+        return "sha256=" + Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
     }
 
     private fun resolveSafeFile(root: File, candidate: File): File {
