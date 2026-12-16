@@ -250,6 +250,35 @@ class PythonStagedDistributionPlannerTest {
         assertTrue(plans.all { it.reason.orEmpty().contains("duplicate distribution identities") })
     }
 
+    @Test
+    fun excludesGeneratedBytecodeCachesFromDistributionPlans() = withStaging { root ->
+        val initial = createManifest(root, "httpx/__init__.py", "httpx-0.28.1.dist-info")
+        val generatedPaths = listOf(
+            "httpx/__pycache__/client.cpython-315.pyc",
+            "httpx/client.pyc",
+            "httpx/client.pyo"
+        )
+        generatedPaths.forEach { path ->
+            File(root, path).apply {
+                parentFile?.mkdirs()
+                writeBytes(byteArrayOf(1, 2, 3))
+            }
+            initial.recordFile.appendText("\n" + path + ",,")
+        }
+        val manifest = PythonInstalledDistributionRecord.read(root, initial.recordFile)
+
+        val result = plannerResult(root, manifest)
+
+        assertEquals(PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON, result.placement)
+        assertEquals(
+            listOf("httpx-0.28.1.dist-info/RECORD", "httpx/__init__.py"),
+            result.files.map { it.relativePath }
+        )
+        assertTrue(result.runtimeSpecificFiles.isEmpty())
+        assertFalse(result.files.any { it.relativePath.contains("__pycache__") })
+        assertFalse(result.files.any { it.relativePath.endsWith(".pyc") || it.relativePath.endsWith(".pyo") })
+    }
+
     private fun plannerResult(
         root: File,
         manifest: PythonInstalledDistributionRecord.Manifest,

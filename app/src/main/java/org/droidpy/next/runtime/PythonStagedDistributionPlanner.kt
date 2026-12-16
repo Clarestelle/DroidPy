@@ -72,7 +72,9 @@ internal object PythonStagedDistributionPlanner {
             val identityValid = name != null && version.isNotEmpty() &&
                 '/' !in version && '\\' !in version && '\u0000' !in version
             val files = runCatching { resolveManifestFiles(root, staged.manifest) }.getOrNull()
-            val allFiles = files.orEmpty()
+            // CPython bytecode caches are interpreter-specific generated artifacts.
+            // They are recreated by the target runtime and must never enter a package overlay.
+            val allFiles = files.orEmpty().filterNot { isGeneratedBytecodeCache(it.relativePath) }
             val consoleScripts = allFiles.filter { isGeneratedConsoleScript(it.relativePath) }
             val sharedFiles = allFiles.filterNot {
                 isGeneratedConsoleScript(it.relativePath) || isRuntimeSpecificPath(it.relativePath)
@@ -227,6 +229,14 @@ internal object PythonStagedDistributionPlanner {
             val expectedSize = if (generatedConsoleScript && entry.size == null) Files.size(source.toPath()) else entry.size
             PlannedFile(source, relative, expectedHash, expectedSize)
         }.sortedBy { it.relativePath }
+    }
+
+    private fun isGeneratedBytecodeCache(relativePath: String): Boolean {
+        val normalized = relativePath.lowercase()
+        val segments = normalized.split('/')
+        return normalized.endsWith(".pyc") ||
+            normalized.endsWith(".pyo") ||
+            segments.any { it == "__pycache__" }
     }
 
     private fun isGeneratedConsoleScript(relativePath: String): Boolean {
