@@ -398,12 +398,13 @@ fun NativePackageManagerScreen(
                     timeoutMs = 900000
                 )
             } else {
-                val hostFlags = if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else ""
-                val command = if (targets.isEmpty()) "python -m pip install --upgrade --index-url https://pypi.org/simple$hostFlags pip"
-                    else "python -m pip install --upgrade --index-url https://pypi.org/simple$hostFlags " + targets.joinToString(" ") { quotePackage(it) }
                 runOperation(
-                    "/shell-stream", JSONObject().put("command", command),
-                    if (zh) "批次更新 PyPI 套件" else "Upgrade all PyPI packages",
+                    "/termux-pip-stream",
+                    JSONObject()
+                        .put("operation", "upgrade_all")
+                        .put("packages", JSONArray(targets))
+                        .put("trustedHost", trustedHost),
+                    if (zh) "批次更新 Termux PyPI 套件" else "Upgrade all Termux PyPI packages",
                     timeoutMs = 900000
                 )
             }
@@ -712,7 +713,7 @@ fun NativePackageManagerScreen(
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
-                            enabled = !busy && validPackage && (source == "apt" || (pipOperationsAvailable && pythonProvider != "official-jni")),
+                            enabled = !busy && validPackage && (source == "apt" || pipOperationsAvailable),
                             modifier = Modifier.weight(1.15f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                             onClick = {
@@ -920,7 +921,7 @@ fun NativePackageManagerScreen(
                                             if (targetInstalled) {
                                                 TextButton(
                                                     enabled = !busy && !protectedTarget &&
-                                                        (actionMode == "apt" || pythonProvider != "official-jni"),
+                                                        (actionMode == "apt" || pipOperationsAvailable),
                                                     onClick = {
                                                         removePackageName = actionTarget
                                                         removePackageSource = actionMode
@@ -1158,15 +1159,25 @@ fun NativePackageManagerScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy && (removePackageSource == "apt" ||
-                        (pipOperationsAvailable && pythonProvider != "official-jni")),
+                    enabled = !busy && (removePackageSource == "apt" || pipOperationsAvailable),
                     onClick = {
                         confirmRemove = false
-                        val safeName = quotePackage(removePackageName.trim())
-                        val command = "pkg uninstall -y " + safeName
+                        val packageToRemove = removePackageName.trim()
                         scope.launch {
-                            runOperation("/shell-stream", JSONObject().put("command", command),
-                                if (zh) "移除結果" else "Removal result")
+                            if (removePackageSource == "pip") {
+                                runPipPackageOperation(
+                                    "uninstall",
+                                    packageToRemove,
+                                    (if (zh) "移除 " else "Removing ") + packageToRemove
+                                )
+                            } else {
+                                val command = "pkg uninstall -y " + quotePackage(packageToRemove)
+                                runOperation(
+                                    "/shell-stream",
+                                    JSONObject().put("command", command),
+                                    if (zh) "移除結果" else "Removal result"
+                                )
+                            }
                         }
                     }
                 ) { Text(if (zh) "確認移除" else "Remove") }
