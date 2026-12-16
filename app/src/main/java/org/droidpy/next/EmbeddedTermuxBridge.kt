@@ -5166,10 +5166,10 @@ def clipboard_set(text):
 
         fun sendHeaders() {
             out.write((
-                "HTTP/1.1 200 OK\\r\\n" +
+                "HTTP/1.1 200 OK\r\n" +
                     corsHeaders() +
-                    "Content-Type: application/x-ndjson; charset=utf-8\\r\\n" +
-                    "Connection: close\\r\\n\\r\\n"
+                    "Content-Type: application/x-ndjson; charset=utf-8\r\n" +
+                    "Connection: close\r\n\r\n"
                 ).toByteArray(Charsets.US_ASCII))
             out.flush()
         }
@@ -5178,7 +5178,7 @@ def clipboard_set(text):
         fun sendEvent(type: String, data: String) {
             if (clientDisconnected.get()) return
             try {
-                out.write((JSONObject().put("type", type).put("data", data).toString() + "\\n").toByteArray(Charsets.UTF_8))
+                out.write((JSONObject().put("type", type).put("data", data).toString() + "\n").toByteArray(Charsets.UTF_8))
                 out.flush()
             } catch (_: Exception) {
                 clientDisconnected.set(true)
@@ -5193,7 +5193,7 @@ def clipboard_set(text):
                         .put("type", "done")
                         .put("exitCode", exitCode)
                         .put("durationMs", System.currentTimeMillis() - startedAt)
-                        .toString() + "\\n"
+                        .toString() + "\n"
                     ).toByteArray(Charsets.UTF_8))
                 out.flush()
             } catch (_: Exception) {
@@ -5205,7 +5205,7 @@ def clipboard_set(text):
             sendHeaders()
             if (!reserved) {
                 appendNativeLog("PythonPackage", "Rejected Termux pip operation because another process is active")
-                sendEvent("stderr", "Another Python process is active; retry after it finishes.\\n")
+                sendEvent("stderr", "Another Python process is active; retry after it finishes.\n")
                 sendDone(1)
                 return
             }
@@ -5412,7 +5412,7 @@ def clipboard_set(text):
                         preferBinary = request.optBoolean("preferBinary", false)
                     )
                     result.installedDistributions.forEach { installed ->
-                        sendEvent("stdout", "DroidPy 已提交 $installed 至 Termux 執行環境。\\n")
+                        sendEvent("stdout", "DroidPy 已提交 $installed 至 Termux 執行環境。\n")
                         val distributionName = installed.substringBefore("==").trim()
                         if (distributionName.isNotEmpty()) {
                             runCatching {
@@ -5430,7 +5430,7 @@ def clipboard_set(text):
                             }
                         }
                     }
-                    result.failure?.let { sendEvent("stderr", "$it\\n") }
+                    result.failure?.let { sendEvent("stderr", "$it\n") }
                     result.exitCode
                 }
                 "uninstall" -> {
@@ -5452,16 +5452,16 @@ def clipboard_set(text):
                     val removedCount = (if (overlayRemoved != null) 1 else 0) +
                         sharedResult.releasedPackageCount
                     if (removedCount == 0 && !legacyRemoved) {
-                        sendEvent("stderr", "Termux 執行環境沒有由 DroidPy 管理或舊版 pip 安裝的 $packageName 套件。\\n")
+                        sendEvent("stderr", "Termux 執行環境沒有由 DroidPy 管理或舊版 pip 安裝的 $packageName 套件。\n")
                         1
                     } else if (sharedResult.cleanupPending.isNotEmpty()) {
                         sendEvent(
                             "stderr",
-                            "已解除 $packageName 的 Termux 使用權，但有 ${sharedResult.cleanupPending.size} 個共享目錄待清理。\\n"
+                            "已解除 $packageName 的 Termux 使用權，但有 ${sharedResult.cleanupPending.size} 個共享目錄待清理。\n"
                         )
                         1
                     } else {
-                        sendEvent("stdout", "已從 Termux 執行環境卸載 $packageName。\\n")
+                        sendEvent("stdout", "已從 Termux 執行環境卸載 $packageName。\n")
                         0
                     }
                 }
@@ -5477,7 +5477,7 @@ def clipboard_set(text):
                 "PythonPackage",
                 "Termux pip operation failed type=${error.javaClass.simpleName}: ${error.message}"
             )
-            sendEvent("stderr", (error.message ?: "Termux pip operation failed") + "\\n")
+            sendEvent("stderr", (error.message ?: "Termux pip operation failed") + "\n")
             sendDone(1)
         } finally {
             if (reserved) {
