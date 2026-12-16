@@ -71,6 +71,30 @@ class PythonInstalledDistributionRecordTest {
     }
 
     @Test
+    fun mapsPipTargetShareSchemeRecordPathToStagingShare() = withStaging { root ->
+        val relative = "share/bash-completion/completions/yt-dlp"
+        val completion = File(root, relative).apply {
+            parentFile?.mkdirs()
+            writeText("# yt-dlp completion\n")
+        }
+        val record = createRecord(root, "../../$relative,,${completion.length()}\n")
+
+        val manifest = PythonInstalledDistributionRecord.read(root, record)
+
+        assertTrue(manifest.entries.any { it.relativePath == relative })
+        assertTrue(completion.isFile)
+    }
+
+    @Test
+    fun rejectsUnknownPipTargetSchemeParentRelativePaths() = withStaging { root ->
+        val record = createRecord(root, "../../etc/untrusted.conf,,\n")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            PythonInstalledDistributionRecord.read(root, record)
+        }
+    }
+
+    @Test
     fun rejectsUnsupportedParentRelativePipScriptPaths() = withStaging { root ->
         File(root, "bin/httpx").apply {
             parentFile?.mkdirs()

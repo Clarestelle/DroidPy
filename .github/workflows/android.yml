@@ -4,7 +4,7 @@ name: Android Build
 
 on:
   push:
-    branches: [main, fix/terminal-elapsed-duration-format, fix/restore-21237-baseline-python-slots, feature/shared-python-package-ownership, feature/python-process-isolation, feature/python-runtime-host, fix/runtime-overlay-bytecode-cache]
+    branches: [main, fix/terminal-elapsed-duration-format, fix/restore-21237-baseline-python-slots, feature/shared-python-package-ownership, feature/python-process-isolation, feature/python-runtime-host, fix/runtime-overlay-bytecode-cache, fix/yt-dlp-record-share-path]
     paths:
       - "app/**"
       - "terminal-view/**"
@@ -180,7 +180,7 @@ jobs:
           ACTUAL_CERT=$( "$APKSIGNER" verify --print-certs "$APK" 2>&1 | sed -nE 's/.*certificate SHA-256 digest: *([0-9A-Fa-f:]+).*/\1/ip' | head -n1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
           test "$ACTUAL_CERT" = "353F581792A659420EAF1E8EC278E7F5F78C8B13F767EA0A9E3DDEA682AEB818"
           BADGING=$("$AAPT" dump badging "$APK")
-          printf '%s\n' "$BADGING" | grep -F "package: name='org.droidpy.next.beta' versionCode='21599' versionName='2.0.0-Beta'"
+          printf '%s\n' "$BADGING" | grep -F "package: name='org.droidpy.next.beta' versionCode='21600' versionName='2.0.0-Beta'"
           cp "$APK" "release-apk/DroidPy-beta-arm64-2.0.0.apk"
           echo "Beta APK signature and package ID verified."
 
