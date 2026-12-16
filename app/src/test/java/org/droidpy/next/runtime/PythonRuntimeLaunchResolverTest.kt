@@ -82,6 +82,50 @@ class PythonRuntimeLaunchResolverTest {
     }
 
     @Test
+    fun keepsTheFirstRuntimePinnedForTheWholeAppProcessAfterSettingsSelectionChanges() {
+        val root = createTempDir(prefix = "python-process-runtime-")
+        try {
+            val registry = PythonRuntimeSlotRegistry(root)
+            fun install(slot: PythonRuntimeSlotRegistry.Slot, version: String) {
+                val runtimeDirectory = registry.slotDirectory(slot).apply { mkdirs() }
+                val minor = version.split('.')[1]
+                File(runtimeDirectory, "prefix/lib/libpython3.$minor.so").apply {
+                    parentFile?.mkdirs()
+                    writeBytes(byteArrayOf(1))
+                }
+                registry.recordVerifiedInstall(
+                    slot = slot,
+                    version = PythonRuntimeSlotRegistry.Version.parse(version),
+                    distribution = PythonRuntimeSlotRegistry.OFFICIAL_ANDROID_DISTRIBUTION,
+                    abi = PythonRuntimeSlotRegistry.ANDROID_ABI,
+                    androidApi = PythonRuntimeSlotRegistry.MIN_RUNTIME_ANDROID_API,
+                    soabi = "cpython-3$minor-aarch64-linux-android",
+                    archiveSha256 = version.replace(".", "").padEnd(64, 'a').take(64)
+                )
+            }
+
+            install(PythonRuntimeSlotRegistry.Slot.A, "3.15.3")
+            install(PythonRuntimeSlotRegistry.Slot.B, "3.14.11")
+            registry.activate(PythonRuntimeSlotRegistry.Slot.A)
+
+            val firstResolver = PythonRuntimeLaunchResolver(root, File(root, "usr"))
+            assertEquals("3.15.3", firstResolver.resolveOfficialRuntime()!!.version.toString())
+
+            // The setting is persisted for the next process, but this process already
+            // owns the 3.15 JNI runtime and must not resolve to the 3.14 slot mid-session.
+            registry.activate(PythonRuntimeSlotRegistry.Slot.B)
+            assertEquals(PythonRuntimeSlotRegistry.Slot.B, registry.snapshot().activeSlot)
+            assertEquals("3.15.3", firstResolver.resolveOfficialRuntime()!!.version.toString())
+
+            // New resolver instances in the same process must share the same pinned choice.
+            val secondResolver = PythonRuntimeLaunchResolver(root, File(root, "usr"))
+            assertEquals("3.15.3", secondResolver.resolveOfficialRuntime()!!.version.toString())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun doesNotSilentlyFallbackWhenActivatedOfficialRuntimeIsBroken() {
         val root = createTempDir(prefix = "python-launch-")
         try {
