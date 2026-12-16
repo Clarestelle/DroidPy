@@ -52,6 +52,7 @@
         </provider>
         <service
             android:name=".runtime.LongTaskService"
+            android:process=":python"
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />

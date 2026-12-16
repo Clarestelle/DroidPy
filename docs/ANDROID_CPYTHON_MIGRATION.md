@@ -14,6 +14,38 @@ The checksum is pinned from the official Python 3.14.11 release page. The CI pre
 
 This is a staged migration. The existing Termux prefix, Python 3.14.10 environment, package database, shell and PTY remain intact until the official runtime has passed the same end-to-end acceptance matrix. No existing user scripts or accepted behavior may be broken to accelerate the migration.
 
+
+## Isolated Python process decision
+
+The official CPython interpreter is hosted only by the Android service declared with
+`android:process=":python"`. The main/UI process must not load `libpython` or call the JNI
+embedding boundary. The service is the sole owner of the interpreter lifecycle and is started
+as a foreground service while a user-visible Python task or package transaction is active.
+
+The control plane uses Android Binder through a versioned `Messenger` contract. It carries
+commands, ordered output/diagnostic events, stdin and lifecycle notifications; it never exposes
+Binder handles, process IDs or authentication tokens to UI composables. The existing loopback
+HTTP routes remain as a compatibility facade for the terminal/PTY and existing clients while
+Python execution is moved behind the Binder-backed runtime gateway. PTY remains a real PTY; no
+ordinary-pipe replacement is permitted.
+
+The Python service owns both official-runtime script execution and official-runtime pip
+transactions. The Termux shell/PTY provider remains in its existing process and prefix. Both
+providers use the same app-private shared site-packages directory and the same durable
+`SharedPythonPackageRegistry`; per-runtime overlays remain separate. Registry coordination uses
+the existing OS-level `FileChannel` lock, with startup recovery required before accepting new
+package transactions. Pure-Python files may be shared; native extensions require a positive
+runtime-specific ABI/SOABI/Android-API compatibility decision and otherwise remain in that
+runtime's overlay with an explicit incompatibility result.
+
+Stop first requests cooperative interruption, waits up to two seconds, and then kills the
+isolated Python process if execution is still active. A killed or crashed process is discarded;
+its interpreter is never finalized and reused. The next Run creates a fresh service process.
+
+Initialization must use `PyConfig` / `Py_InitializeFromConfig`; the native layer must not mutate
+the process-global environment with `setenv`. Process startup must be process-aware because
+`Application.onCreate` executes in both the UI and isolated service processes.
+
 ## Important platform distinction
 
 The official CPython Android package is an embeddable runtime, not a drop-in Termux-style command-line Python installation. The supported application integration is to package/load `libpython3.x.so`, its dependent shared libraries and standard library, then initialize CPython through the embedding API from native Android code (JNI). Do not assume an official `python` executable exists or is supported.
