@@ -29,7 +29,14 @@ class PythonRuntimeLaunchResolver(
     fun resolveOfficialRuntime(): PythonRuntimeSlotRegistry.InstalledRuntime? {
         val root = filesRoot.canonicalFile
         require(root.isDirectory) { "DroidPy private files directory is unavailable" }
-        val selected = PythonRuntimeSlotRegistry(root).snapshot().activeRuntime() ?: return null
+        // Runtime selection is process-scoped: changing active_slot in settings only
+        // affects the next Android process. Every bridge request in this process must
+        // keep using the same CPython library that JNI has already loaded.
+        val selected = synchronized(processSelectionLock) {
+            processSelections.getOrPut(root.absolutePath) {
+                ProcessSelection(PythonRuntimeSlotRegistry(root).snapshot().activeRuntime())
+            }.runtime
+        } ?: return null
         val slotsRoot = File(root, "python-runtimes/slots").canonicalFile
         val directory = selected.runtimeDirectory.canonicalFile
         require(directory.toPath().startsWith(slotsRoot.toPath())) {
@@ -91,5 +98,14 @@ class PythonRuntimeLaunchResolver(
             Launch.Source.TERMUX,
             File(prefix, "bin").absolutePath
         )
+    }
+
+    private data class ProcessSelection(
+        val runtime: PythonRuntimeSlotRegistry.InstalledRuntime?
+    )
+
+    private companion object {
+        val processSelectionLock = Any()
+        val processSelections = mutableMapOf<String, ProcessSelection>()
     }
 }
