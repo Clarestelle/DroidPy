@@ -437,7 +437,6 @@ internal class OfficialPythonRuntimeSession(
             _droidpy_socket = socket.create_connection(("127.0.0.1", $port), timeout=20)
             _droidpy_socket.settimeout(None)
             _droidpy_input = _droidpy_socket.makefile("rb", buffering=0)
-
             def _droidpy_send_frame(frame_type, data):
                 if data:
                     _droidpy_socket.sendall(frame_type + struct.pack("!I", len(data)) + data)
@@ -570,9 +569,22 @@ internal class OfficialPythonRuntimeSession(
                 traceback.print_exc(file=_droidpy_stderr)
             except BaseException as error:
                 _droidpy_exit_code = 1
+                _droidpy_exception_type = type(error).__name__
+                if isinstance(error, ModuleNotFoundError):
+                    # Record only the bounded import name, never the exception message or paths.
+                    _droidpy_missing_module = getattr(error, "name", None)
+                    if (
+                        isinstance(_droidpy_missing_module, str)
+                        and 0 < len(_droidpy_missing_module) <= 96
+                        and all(
+                            char.isalnum() or char in "._-"
+                            for char in _droidpy_missing_module
+                        )
+                    ):
+                        _droidpy_exception_type += "_missing_" + _droidpy_missing_module
                 _droidpy_send_diagnostic(
                     "unhandled_exception",
-                    exception_type=type(error).__name__
+                    exception_type=_droidpy_exception_type
                 )
                 traceback.print_exc(file=_droidpy_stderr)
             finally:
