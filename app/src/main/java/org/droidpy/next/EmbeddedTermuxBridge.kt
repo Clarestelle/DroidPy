@@ -23,6 +23,7 @@ import org.droidpy.next.runtime.PythonRuntimeOverlayRegistry
 import org.droidpy.next.runtime.PythonRuntimeOverlayInstaller
 import org.droidpy.next.runtime.PythonStagedDistributionPlanner
 import org.droidpy.next.runtime.PythonSharedPackageUninstaller
+import org.droidpy.next.runtime.TermuxPythonPackageManager
 
 import android.Manifest
 import android.content.Context
@@ -2133,11 +2134,9 @@ def clipboard_set(text):
         val selectedOfficialRuntime = PythonRuntimeLaunchResolver(appContext.filesDir, usrDir)
             .resolveOfficialRuntime()
         env["DROIDPY_PYTHON_PROVIDER"] = if (selectedOfficialRuntime != null) "official-jni" else "termux"
-        if (selectedOfficialRuntime != null) {
-            // The token is inherited only by app-private terminal processes; never log it.
-            bridgeEndpoint?.url?.let { env["DROIDPY_BRIDGE_URL"] = it }
-            env["DROIDPY_BRIDGE_TOKEN"] = token
-        }
+        // These credentials are inherited only by app-private terminal processes; never log them.
+        bridgeEndpoint?.url?.let { env["DROIDPY_BRIDGE_URL"] = it }
+        env["DROIDPY_BRIDGE_TOKEN"] = token
         val clangBin = listOf(File(usrDir, "bin/clang"), File(usrDir, "bin/aarch64-linux-android-clang")).firstOrNull { it.exists() }
         if (clangBin != null) {
             clangBin.setExecutable(true, false)
@@ -2785,6 +2784,7 @@ def clipboard_set(text):
                 "/initialize-python",
                 "/install-stream",
                 "/official-pip-stream",
+                "/termux-pip-stream",
                 "/shell-stream",
                 "/environment-check",
                 "/files",
@@ -3942,6 +3942,10 @@ def clipboard_set(text):
 
                 method == "POST" && path == "/official-pip-stream" -> {
                     streamOfficialPythonPackageOperation(out, bodyJson)
+                }
+
+                method == "POST" && path == "/termux-pip-stream" -> {
+                    streamTermuxPythonPackageOperation(out, bodyJson)
                 }
 
                 method == "POST" && path == "/shell" -> {
@@ -5139,6 +5143,352 @@ def clipboard_set(text):
                     activeProcessStartedAt.set(0L)
                 }
                 activeOfficialPythonSession = null
+            }
+        }
+    }
+
+
+    /** Execute pip through the Termux interpreter's shared-package transaction. */
+    private fun streamTermuxPythonPackageOperation(out: OutputStream, request: JSONObject) {
+        val startedAt = System.currentTimeMillis()
+        val reserved = synchronized(activeProcessLock) {
+            if (activeProcess != null || activeProcessStarting || storageCleanupInProgress) {
+                false
+            } else {
+                activeProcessStopRequested = false
+                activeProcessStarting = true
+                activeProcessUsesPty = false
+                activeProcessPaused = false
+                activeProcessStartedAt.set(startedAt)
+                true
+            }
+        }
+
+        fun sendHeaders() {
+            out.write((
+                "HTTP/1.1 200 OK\\r\\n" +
+                    corsHeaders() +
+                    "Content-Type: application/x-ndjson; charset=utf-8\\r\\n" +
+                    "Connection: close\\r\\n\\r\\n"
+                ).toByteArray(Charsets.US_ASCII))
+            out.flush()
+        }
+
+        val clientDisconnected = AtomicBoolean(false)
+        fun sendEvent(type: String, data: String) {
+            if (clientDisconnected.get()) return
+            try {
+                out.write((JSONObject().put("type", type).put("data", data).toString() + "\\n").toByteArray(Charsets.UTF_8))
+                out.flush()
+            } catch (_: Exception) {
+                clientDisconnected.set(true)
+            }
+        }
+
+        fun sendDone(exitCode: Int) {
+            if (clientDisconnected.get()) return
+            try {
+                out.write((
+                    JSONObject()
+                        .put("type", "done")
+                        .put("exitCode", exitCode)
+                        .put("durationMs", System.currentTimeMillis() - startedAt)
+                        .toString() + "\\n"
+                    ).toByteArray(Charsets.UTF_8))
+                out.flush()
+            } catch (_: Exception) {
+                clientDisconnected.set(true)
+            }
+        }
+
+        try {
+            sendHeaders()
+            if (!reserved) {
+                appendNativeLog("PythonPackage", "Rejected Termux pip operation because another process is active")
+                sendEvent("stderr", "Another Python process is active; retry after it finishes.\\n")
+                sendDone(1)
+                return
+            }
+            check(
+                PythonRuntimeLaunchResolver(appContext.filesDir, usrDir).resolveOfficialRuntime() == null
+            ) { "Official JNI Python is selected; Termux pip transaction was refused" }
+
+            val runtimeInfo = probePythonRuntimeInfo(forceRefresh = true)
+                ?: throw IllegalStateException("Termux Python ABI/platform probe is unavailable")
+            val pythonExecutable = listOf(File(usrDir, "bin/python"), File(usrDir, "bin/python3"))
+                .firstOrNull { it.isFile && it.canExecute() }
+                ?: throw IllegalStateException("Termux Python executable is unavailable")
+            val layout = PythonPackageStoreLayout(appContext.filesDir)
+            val runtimeIdentity = runtimeInfo.toPackageStoreIdentity()
+            val directories = layout.directoriesFor(runtimeIdentity)
+            val requestingEnvironmentId = layout.environmentIdFor(runtimeIdentity)
+            val sharedRegistry = SharedPythonPackageRegistry(directories.sharedPurePython)
+            val userBase = File(workspaceDir.parentFile!!, "py_user")
+            val legacyUserSitePackages = File(
+                userBase,
+                "lib/python${runtimeInfo.minorVersion}/site-packages"
+            )
+            val baseEnvironment = buildEnv()
+            var activeTermuxProcess: Process? = null
+            val manager = TermuxPythonPackageManager(
+                pythonExecutable = pythonExecutable,
+                workingDirectory = workspaceDir,
+                baseEnvironment = baseEnvironment
+            ) { command, workingDirectory, environment, onOutput ->
+                if (activeProcessStopRequested) {
+                    -1
+                } else {
+                    val builder = ProcessBuilder(command)
+                        .directory(workingDirectory)
+                        .redirectErrorStream(true)
+                    builder.environment().clear()
+                    builder.environment().putAll(environment)
+                    val running = builder.start()
+                    activeTermuxProcess = running
+                    val stopImmediately = synchronized(activeProcessLock) {
+                        activeProcess = running
+                        activeProcessUsesPty = false
+                        activeProcessPaused = false
+                        activeProcessStopRequested
+                    }
+                    if (stopImmediately) killProcessTree(running)
+                    try {
+                        InputStreamReader(running.inputStream, Charsets.UTF_8).use { reader ->
+                            val buffer = CharArray(1024)
+                            while (true) {
+                                val count = reader.read(buffer)
+                                if (count < 0) break
+                                if (count > 0) onOutput(String(buffer, 0, count))
+                            }
+                        }
+                        running.waitFor()
+                        running.exitValue()
+                    } finally {
+                        try { running.inputStream.close() } catch (_: Exception) {}
+                        try { running.errorStream.close() } catch (_: Exception) {}
+                        try { running.outputStream.close() } catch (_: Exception) {}
+                        synchronized(activeProcessLock) {
+                            if (activeProcess === running) activeProcess = null
+                        }
+                        if (activeTermuxProcess === running) activeTermuxProcess = null
+                    }
+                }
+            }
+
+            val installedRuntimeSnapshot = PythonRuntimeSlotRegistry(appContext.filesDir).snapshot()
+            val runtimeIdentities = installedRuntimeSnapshot.installed.associateWith(
+                ::officialPythonPackageIdentityFor
+            )
+            val runtimeVersionsByEnvironmentId = runtimeIdentities.entries
+                .groupBy { (_, identity) -> layout.environmentIdFor(identity) }
+                .mapValues { (_, entries) ->
+                    entries.map { (installed, _) -> installed.version.toString() }.toSet()
+                }
+                .toMutableMap()
+            runtimeVersionsByEnvironmentId[requestingEnvironmentId] = setOf(runtimeInfo.version)
+            val runtimeOwnerIds = (
+                runtimeIdentities.values.map(layout::environmentIdFor).toSet() +
+                    requestingEnvironmentId +
+                    sharedRegistry.ownerEnvironmentIds()
+                )
+            val resolvedRuntimeVersions = PythonSharedRuntimeOwnerVersionResolver.resolve(
+                ownerEnvironmentIds = runtimeOwnerIds,
+                requestingEnvironmentId = requestingEnvironmentId,
+                runtimeVersionsByEnvironmentId = runtimeVersionsByEnvironmentId
+            )
+            val sharedRuntimeVersions = resolvedRuntimeVersions.orEmpty()
+            val sharedOwnerEnvironmentIds = if (resolvedRuntimeVersions != null) {
+                runtimeVersionsByEnvironmentId.keys.toSet()
+            } else {
+                setOf(requestingEnvironmentId)
+            }
+            appendNativeLog(
+                "PythonPackage",
+                "Termux shared compatibility inventory owners=${runtimeOwnerIds.size} " +
+                    "runtime=${runtimeInfo.version} resolvedVersions=${sharedRuntimeVersions.sorted().joinToString()} " +
+                    "sharedOwners=${sharedOwnerEnvironmentIds.size} sharedEligible=${sharedRuntimeVersions.isNotEmpty()}"
+            )
+
+            fun createPackageTransaction(): OfficialPythonPackageTransaction =
+                OfficialPythonPackageTransaction(
+                    runtimeSitePackages = directories.runtimeSitePackages,
+                    stagingRoot = File(appContext.cacheDir, "python-package-staging"),
+                    installToStaging = { name, staging, isUpgrade, allowTrustedHost, preferBinary, output ->
+                        manager.installToStaging(
+                            packageName = name,
+                            stagingDirectory = staging,
+                            runtimeSitePackages = directories.runtimeSitePackages,
+                            upgrade = isUpgrade,
+                            trustedHost = allowTrustedHost,
+                            preferBinary = preferBinary,
+                            onOutput = output
+                        )
+                    },
+                    discover = { staging ->
+                        PythonStagedDistributionDiscovery.discover(
+                            stagingDirectory = staging,
+                            runtimePythonVersion = runtimeInfo.version
+                        ) { specifier, version ->
+                            manager.evaluateRequiresPython(specifier, setOf(version))[version] == true
+                        }
+                    },
+                    runtimePythonVersions = sharedRuntimeVersions,
+                    evaluateRequiresPython = { specifier, versions ->
+                        manager.evaluateRequiresPython(specifier, versions)
+                    },
+                    sharedOwnerPackageNames = {
+                        sharedRegistry.packagesFor(requestingEnvironmentId).map { it.name }.toSet()
+                    },
+                    existingSharedPaths = { replacingPackageNames ->
+                        sharedRegistry.existingInstalledPaths(
+                            excludingEnvironmentId = requestingEnvironmentId,
+                            replacingPackageNames = replacingPackageNames
+                        )
+                    },
+                    publishShared = { staging, plan ->
+                        val sharedResult = PythonSharedPackageInstaller(sharedRegistry).install(
+                            stagingDirectory = staging,
+                            plan = plan,
+                            sharedSitePackages = directories.sharedPurePython,
+                            environmentId = requestingEnvironmentId,
+                            compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython(),
+                            additionalEnvironmentIds = sharedOwnerEnvironmentIds - requestingEnvironmentId
+                        )
+                        val overlayRegistry = PythonRuntimeOverlayRegistry(directories.runtimeSitePackages)
+                        val normalizedName = plan.distribution.lowercase().replace(Regex("[-_.]+"), "-")
+                        val existingOverlay = overlayRegistry.installedDistributions()
+                            .any { it.name == normalizedName }
+                        if (plan.runtimeSpecificFiles.isNotEmpty()) {
+                            val consoleScriptPlan = plan.copy(
+                                placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+                                reason = "Generated console scripts are runtime-specific",
+                                files = plan.runtimeSpecificFiles,
+                                runtimeSpecificFiles = emptyList()
+                            )
+                            if (existingOverlay) {
+                                PythonRuntimeOverlayInstaller.upgrade(
+                                    stagingDirectory = staging,
+                                    plan = consoleScriptPlan,
+                                    runtimeSitePackages = directories.runtimeSitePackages
+                                )
+                            } else {
+                                PythonRuntimeOverlayInstaller.install(
+                                    stagingDirectory = staging,
+                                    plan = consoleScriptPlan,
+                                    runtimeSitePackages = directories.runtimeSitePackages
+                                )
+                            }
+                        } else if (existingOverlay) {
+                            overlayRegistry.uninstall(plan.distribution)
+                        }
+                        appendNativeLog(
+                            "PythonPackage",
+                            "Termux shared package committed name=$normalizedName owners=${sharedResult.installedPackage.owners.size} " +
+                                "runtimeScripts=${plan.runtimeSpecificFiles.size}"
+                        )
+                        if (sharedResult.cleanupPending.isNotEmpty()) {
+                            appendNativeLog(
+                                "PythonPackage",
+                                "Termux shared package cleanup pending count=${sharedResult.cleanupPending.size}"
+                            )
+                        }
+                    }
+                )
+
+            val operation = request.optString("operation").trim().lowercase()
+            val trustedHost = request.optBoolean("trustedHost", false)
+            appendNativeLog(
+                "PythonPackage",
+                "Termux pip operation started operation=$operation runtime=${runtimeInfo.version}"
+            )
+            val exitCode = when (operation) {
+                "install", "upgrade" -> {
+                    val packageName = request.optString("package").trim()
+                    val result = createPackageTransaction().install(
+                        packageName = packageName,
+                        upgrade = operation == "upgrade",
+                        trustedHost = trustedHost,
+                        onOutput = { sendEvent("stdout", it) },
+                        preferBinary = request.optBoolean("preferBinary", false)
+                    )
+                    result.installedDistributions.forEach { installed ->
+                        sendEvent("stdout", "DroidPy 已提交 $installed 至 Termux 執行環境。\\n")
+                        val distributionName = installed.substringBefore("==").trim()
+                        if (distributionName.isNotEmpty()) {
+                            runCatching {
+                                manager.uninstallLegacyUserDistribution(
+                                    packageName = distributionName,
+                                    userBaseRoot = userBase,
+                                    legacySitePackages = legacyUserSitePackages
+                                )
+                            }.onFailure { cleanupError ->
+                                appendNativeLog(
+                                    "PythonPackage",
+                                    "Legacy Termux package cleanup deferred name=$distributionName " +
+                                        "type=${cleanupError.javaClass.simpleName}"
+                                )
+                            }
+                        }
+                    }
+                    result.failure?.let { sendEvent("stderr", "$it\\n") }
+                    result.exitCode
+                }
+                "uninstall" -> {
+                    val packageName = request.optString("package").trim()
+                    OfficialPythonPackageManager.buildUninstallArguments(packageName)
+                    // Remove the legacy user-site copy first. If its RECORD is unsafe, fail closed
+                    // without releasing the managed owner and allowing the old copy to reappear.
+                    val legacyRemoved = manager.uninstallLegacyUserDistribution(
+                        packageName = packageName,
+                        userBaseRoot = userBase,
+                        legacySitePackages = legacyUserSitePackages
+                    )
+                    val overlayRemoved = PythonRuntimeOverlayRegistry(directories.runtimeSitePackages)
+                        .uninstall(packageName)
+                    val sharedResult = PythonSharedPackageUninstaller(sharedRegistry).uninstall(
+                        packageName = packageName,
+                        environmentId = requestingEnvironmentId
+                    )
+                    val removedCount = (if (overlayRemoved != null) 1 else 0) +
+                        sharedResult.releasedPackageCount
+                    if (removedCount == 0 && !legacyRemoved) {
+                        sendEvent("stderr", "Termux 執行環境沒有由 DroidPy 管理或舊版 pip 安裝的 $packageName 套件。\\n")
+                        1
+                    } else if (sharedResult.cleanupPending.isNotEmpty()) {
+                        sendEvent(
+                            "stderr",
+                            "已解除 $packageName 的 Termux 使用權，但有 ${sharedResult.cleanupPending.size} 個共享目錄待清理。\\n"
+                        )
+                        1
+                    } else {
+                        sendEvent("stdout", "已從 Termux 執行環境卸載 $packageName。\\n")
+                        0
+                    }
+                }
+                else -> throw IllegalArgumentException("Unsupported Termux pip operation")
+            }
+            appendNativeLog(
+                "PythonPackage",
+                "Termux pip operation finished operation=$operation exitCode=$exitCode"
+            )
+            sendDone(exitCode)
+        } catch (error: Exception) {
+            appendNativeLog(
+                "PythonPackage",
+                "Termux pip operation failed type=${error.javaClass.simpleName}: ${error.message}"
+            )
+            sendEvent("stderr", (error.message ?: "Termux pip operation failed") + "\\n")
+            sendDone(1)
+        } finally {
+            if (reserved) {
+                synchronized(activeProcessLock) {
+                    activeProcess = null
+                    activeProcessStarting = false
+                    activeProcessUsesPty = false
+                    activeProcessPaused = false
+                    activeProcessStopRequested = false
+                }
+                activeProcessStartedAt.set(0L)
             }
         }
     }
