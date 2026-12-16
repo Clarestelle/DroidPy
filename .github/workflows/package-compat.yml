@@ -1,13 +1,8 @@
 name: Package compatibility matrix
 
+# Manual-only: Android Build is the sole push-triggered workflow. This keeps
+# the two workflows from competing for GitHub's single pending concurrency slot.
 on:
-  push:
-    branches: ["main"]
-    paths:
-      - "app/src/main/java/org/droidpy/next/ui/settings/NativePackageCatalog.kt"
-      - "app/src/main/assets/python/**"
-      - "scripts/package_compat_smoke.py"
-      - ".github/workflows/package-compat.yml"
   workflow_dispatch:
 
 permissions:
