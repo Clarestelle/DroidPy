@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -53,6 +54,8 @@ fun NativeOfficialPythonRuntimeScreen(
     var installProgress by remember { mutableStateOf<OfficialPythonRuntimeInstaller.Progress?>(null) }
     var installMessage by remember { mutableStateOf<String?>(null) }
     var cancelRequested by remember { mutableStateOf(false) }
+    var showRuntimeSwitchDialog by remember { mutableStateOf(false) }
+    var requestedRuntimeSlot by remember { mutableStateOf<PythonRuntimeSlotRegistry.Slot?>(null) }
 
     suspend fun refresh() {
         refreshing = true
@@ -109,24 +112,59 @@ fun NativeOfficialPythonRuntimeScreen(
         }
     }
 
-    fun activateRuntime(slot: PythonRuntimeSlotRegistry.Slot) {
+    fun requestRuntimeSwitch(slot: PythonRuntimeSlotRegistry.Slot?) {
+        if (installingVersion != null || refreshing) return
+        requestedRuntimeSlot = slot
+        showRuntimeSwitchDialog = true
+    }
+
+    fun applyRuntimeSelection(slot: PythonRuntimeSlotRegistry.Slot?) {
         if (installingVersion != null || refreshing) return
         scope.launch {
             installMessage = null
             try {
+                val registry = PythonRuntimeSlotRegistry(filesRoot)
                 val updated = withContext(Dispatchers.IO) {
-                    PythonRuntimeSlotRegistry(filesRoot).activate(slot)
+                    if (slot == null) registry.deactivate() else registry.activate(slot)
                 }
                 snapshot = updated
-                installMessage = "已將槽位 ${slot.key.uppercase()} 設為預設 Python。若目前 App 程序已載入另一個官方版本，請重新啟動 DroidPy 後切換生效。"
+                installMessage = if (slot == null) {
+                    "已切回 Termux Python。請完全停止 DroidPy，再重新開啟，切換才會生效。"
+                } else {
+                    "已將槽位 ${slot.key.uppercase()} 設為預設 Python。請完全停止 DroidPy，再重新開啟，切換才會生效。"
+                }
             } catch (error: Exception) {
-                installMessage = "切換預設版本失敗：${error.message ?: error.javaClass.simpleName}"
+                installMessage = "切換 Python 環境失敗：${error.message ?: error.javaClass.simpleName}"
             }
         }
     }
 
     LaunchedEffect(filesRoot.absolutePath) { refresh() }
     WorkspaceBackHandler(onBack = onClose)
+
+    if (showRuntimeSwitchDialog) {
+        AlertDialog(
+            onDismissRequest = { showRuntimeSwitchDialog = false },
+            title = { Text("切換 Python 環境") },
+            text = {
+                Text(
+                    "目前執行中的 Python 可能已載入記憶體，無法在同一個 App 程序內安全替換。確認切換後，必須完全停止 DroidPy，再重新開啟，新的環境才會生效。切換前請先儲存程式並停止執行中的工作。"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val target = requestedRuntimeSlot
+                        showRuntimeSwitchDialog = false
+                        applyRuntimeSelection(target)
+                    }
+                ) { Text("確認切換") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRuntimeSwitchDialog = false }) { Text("取消") }
+            }
+        )
+    }
 
     Surface(modifier.fillMaxSize(), color = settingsContainerColor()) {
         Column(
@@ -173,20 +211,7 @@ fun NativeOfficialPythonRuntimeScreen(
                         if (active != null) {
                             TextButton(
                                 enabled = installingVersion == null && !refreshing,
-                                onClick = {
-                                    scope.launch {
-                                        installMessage = null
-                                        try {
-                                            val updated = withContext(Dispatchers.IO) {
-                                                PythonRuntimeSlotRegistry(filesRoot).deactivate()
-                                            }
-                                            snapshot = updated
-                                            installMessage = "已切回 Termux Python。請完全重新啟動 DroidPy，讓目前載入的官方 CPython JNI 執行環境卸載後生效。"
-                                        } catch (error: Exception) {
-                                            installMessage = "切回 Termux Python 失敗：${error.message ?: error.javaClass.simpleName}"
-                                        }
-                                    }
-                                }
+                                onClick = { requestRuntimeSwitch(null) }
                             ) {
                                 Text("切回 Termux Python")
                             }
@@ -221,7 +246,7 @@ fun NativeOfficialPythonRuntimeScreen(
                                 } else if (current.activeSlot != installed.slot) {
                                     Button(
                                         enabled = installingVersion == null && !refreshing,
-                                        onClick = { activateRuntime(installed.slot) }
+                                        onClick = { requestRuntimeSwitch(installed.slot) }
                                     ) {
                                         Text("設為預設執行版本")
                                     }
