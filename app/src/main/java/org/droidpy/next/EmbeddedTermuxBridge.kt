@@ -5540,14 +5540,17 @@ def clipboard_set(text):
         val startedAt = System.currentTimeMillis()
         val port = bridgeEndpoint?.port ?: error("Bridge endpoint is unavailable")
         val crawlerToken = UUID.randomUUID().toString()
-        val reserved = synchronized(activeProcessLock) {
-            if (activeProcess != null || activeProcessStarting || storageCleanupInProgress) {
-                false
-            } else {
-                activeProcessStopRequested = false
-                activeProcessStarting = true
-                activeProcessUsesPty = true
-                true
+        val reservationFailure = synchronized(activeProcessLock) {
+            when {
+                activeProcess != null -> "active_process"
+                activeProcessStarting -> "process_starting"
+                storageCleanupInProgress -> "storage_cleanup"
+                else -> {
+                    activeProcessStopRequested = false
+                    activeProcessStarting = true
+                    activeProcessUsesPty = true
+                    null
+                }
             }
         }
 
@@ -5581,10 +5584,17 @@ def clipboard_set(text):
         }
         val eventSink: (JSONObject) -> Boolean = { event -> sendJsonEvent(event) }
 
-        if (!reserved) {
+        if (reservationFailure != null) {
+            appendNativeLog(
+                "Exec",
+                "Python execution rejected reason=$reservationFailure"
+            )
             try {
                 sendHeaders()
-                // Keep the overlap guard silent in the terminal UI; the native log records the rejection.
+                sendEvent(
+                    "stderr",
+                    "DroidPy：目前有另一項 Shell／Python 操作正在執行，請等它完成後再執行。\n"
+                )
             } catch (_: Exception) {
             }
             sendDone(1)
