@@ -4,7 +4,7 @@ name: Android Build
 
 on:
   push:
-    branches: [main, fix/terminal-elapsed-duration-format, fix/restore-21237-baseline-python-slots, feature/shared-python-package-ownership, feature/python-process-isolation]
+    branches: [main, fix/terminal-elapsed-duration-format, fix/restore-21237-baseline-python-slots, feature/shared-python-package-ownership, feature/python-process-isolation, feature/python-runtime-host]
     paths:
       - "app/**"
       - "terminal-view/**"
