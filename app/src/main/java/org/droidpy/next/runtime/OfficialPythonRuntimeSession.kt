@@ -217,7 +217,8 @@ internal class OfficialPythonRuntimeSession(
         workingDirectory: File,
         onOutput: (String) -> Unit
     ): Int {
-        val workDir = workingDirectory.canonicalFile        require(workDir.isDirectory) { "Python source working directory is missing" }
+        val workDir = workingDirectory.canonicalFile
+        require(workDir.isDirectory) { "Python source working directory is missing" }
         val runner = File.createTempFile(".droidpy-source-", ".py", workDir)
         return try {
             runner.writeText(source, StandardCharsets.UTF_8)
