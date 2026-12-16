@@ -2069,29 +2069,29 @@ def clipboard_set(text):
             .map { File(it, "site-packages") }
             .filter { it.isDirectory }
             .map { it.absolutePath }
-        // Only compatibility-verified shared packages owned by this exact Termux
-        // interpreter are exposed. Keep user and PREFIX packages ahead of shared paths.
-        val termuxSharedSitePackages = if (includeSharedPackagePaths) {
+        // Managed runtime-overlay and compatibility-verified shared packages must
+        // precede legacy PYTHONUSERBASE and PREFIX copies. Otherwise an older pip install
+        // can shadow the managed version (or reappear after a managed uninstall).
+        val termuxManagedSitePackages = if (includeSharedPackagePaths) {
             probePythonRuntimeInfo()?.let { runtimeInfo ->
                 runCatching {
                     PythonPackageStoreLayout(appContext.filesDir)
                         .importPathsFor(runtimeInfo.toPackageStoreIdentity())
-                        .drop(1)
                         .filter { it.isDirectory }
                         .map { it.absolutePath }
                 }.onFailure { failure ->
                     appendNativeLog(
                         "PythonPackage",
-                        "Termux shared import paths unavailable: ${failure.javaClass.simpleName}"
+                        "Termux managed import paths unavailable: ${failure.javaClass.simpleName}"
                     )
                 }.getOrDefault(emptyList())
             } ?: emptyList()
         } else emptyList()
         val pythonPath = (
             listOf(droidLib, workspaceDir.absolutePath) +
+                termuxManagedSitePackages +
                 pythonUserSitePackages +
-                termuxSystemSitePackages +
-                termuxSharedSitePackages
+                termuxSystemSitePackages
             )
             .distinct()
             .joinToString(File.pathSeparator)
