@@ -24,7 +24,7 @@ internal class OfficialPythonRuntimeSession(
     private val executeCode: (String) -> Int,
     private val interruptRuntime: () -> Unit,
     private val setPausedRuntime: (Boolean) -> Boolean = { false }
-) : Closeable {
+) : PythonRuntimeExecutor, Closeable {
     private val runtimeExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "DroidPy-Official-CPython").apply { isDaemon = true }
     }
@@ -212,7 +212,7 @@ internal class OfficialPythonRuntimeSession(
     }
 
     /** Execute generated, trusted Python source through the same isolated runtime channel. */
-    fun executeSource(
+    override fun executeSource(
         source: String,
         workingDirectory: File,
         onOutput: (String) -> Unit
@@ -236,7 +236,7 @@ internal class OfficialPythonRuntimeSession(
      * Execute a Python module as if it had been invoked with `python -m <module>`.
      * Arguments are passed as Python argv values, never through a shell command.
      */
-    fun executeModule(
+    override fun executeModule(
         module: String,
         arguments: List<String>,
         workingDirectory: File,

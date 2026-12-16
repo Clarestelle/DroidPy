@@ -24,7 +24,7 @@ internal class OfficialPythonPackageEnvironment(
 
     fun ensurePip(
         runtimePrefix: File,
-        session: OfficialPythonRuntimeSession,
+        session: PythonRuntimeExecutor,
         workingDirectory: File
     ): Status {
         val prefix = runtimePrefix.canonicalFile
@@ -77,7 +77,7 @@ internal class OfficialPythonPackageEnvironment(
     }
 
     private fun probePipVersion(
-        session: OfficialPythonRuntimeSession,
+        session: PythonRuntimeExecutor,
         workingDirectory: File
     ): String? {
         val output = StringBuilder()

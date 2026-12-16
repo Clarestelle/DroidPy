@@ -9,7 +9,7 @@ import org.json.JSONObject
  * bundled with the selected runtime's pip. Unknown or invalid results fail closed.
  */
 internal class PythonRequiresPythonEvaluator(
-    private val session: OfficialPythonRuntimeSession,
+    private val session: PythonRuntimeExecutor,
     private val workingDirectory: File
 ) {
     fun evaluate(specifier: String, pythonVersions: Set<String>): Map<String, Boolean> {

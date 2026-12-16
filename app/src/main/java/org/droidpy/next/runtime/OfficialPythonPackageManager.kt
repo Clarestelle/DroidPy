@@ -10,7 +10,7 @@ import org.json.JSONArray
  * interpolated into a shell command.
  */
 internal class OfficialPythonPackageManager(
-    private val session: OfficialPythonRuntimeSession,
+    private val session: PythonRuntimeExecutor,
     private val workingDirectory: File,
     private val targetDirectory: File? = null,
     private val additionalModuleSearchPaths: List<File> = emptyList()
