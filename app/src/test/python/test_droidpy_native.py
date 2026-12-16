@@ -162,8 +162,8 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
 
             def __iter__(self):
                 return iter([
-                    json.dumps({"type": "stdout", "data": "Staging sample-package\\n"}).encode("utf-8") + b"\\n",
-                    json.dumps({"type": "done", "exitCode": 0}).encode("utf-8") + b"\\n",
+                    json.dumps({"type": "stdout", "data": "Staging sample-package\n"}).encode("utf-8") + b"\n",
+                    json.dumps({"type": "done", "exitCode": 0}).encode("utf-8") + b"\n",
                 ])
 
         def fake_urlopen(request, timeout):
@@ -224,8 +224,8 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
 
             def __iter__(self):
                 return iter([
-                    json.dumps({"type": "stdout", "data": "Uninstalled sample-package\\n"}).encode("utf-8") + b"\\n",
-                    json.dumps({"type": "done", "exitCode": 0}).encode("utf-8") + b"\\n",
+                    json.dumps({"type": "stdout", "data": "Uninstalled sample-package\n"}).encode("utf-8") + b"\n",
+                    json.dumps({"type": "done", "exitCode": 0}).encode("utf-8") + b"\n",
                 ])
 
         def fake_urlopen(request, timeout):

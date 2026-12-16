@@ -480,7 +480,7 @@ def _stream_pip_bridge_operation(
                 try:
                     event = json.loads(line)
                 except json.JSONDecodeError:
-                    sys.stderr.write("DroidPy：套件橋接回傳無法辨識的事件。\\n")
+                    sys.stderr.write("DroidPy：套件橋接回傳無法辨識的事件。\n")
                     sys.stderr.flush()
                     continue
                 event_type = event.get("type")
