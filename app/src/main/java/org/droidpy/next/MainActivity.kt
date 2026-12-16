@@ -1442,7 +1442,15 @@ private fun WorkspaceFoundation(
                 !useLandscapeSplit && !showEditor -> { showEditor = true; rootExitGate.reset() }
                 else -> {
                     if (rootExitGate.registerBack(SystemClock.elapsedRealtime())) {
-                        hostActivity?.moveTaskToBack(true)
+                        hostActivity?.let { activity ->
+                                    DroidPyLogStore.append(
+                                        activity.applicationContext,
+                                        "AppExit",
+                                        "INFO",
+                                        "root_exit_confirmed action=finish_and_remove_task"
+                                    )
+                                    activity.finishAndRemoveTask()
+                                }
                     } else {
                         android.widget.Toast.makeText(
                             appContext,
@@ -1483,7 +1491,15 @@ private fun WorkspaceFoundation(
                                 // Root back-swipes follow the same two-step exit rule as Android Back.
                                 navigationDragHandled = true
                                 if (rootExitGate.registerBack(SystemClock.elapsedRealtime())) {
-                                    hostActivity?.moveTaskToBack(true)
+                                    hostActivity?.let { activity ->
+                                    DroidPyLogStore.append(
+                                        activity.applicationContext,
+                                        "AppExit",
+                                        "INFO",
+                                        "root_exit_confirmed action=finish_and_remove_task"
+                                    )
+                                    activity.finishAndRemoveTask()
+                                }
                                 } else {
                                     android.widget.Toast.makeText(
                                         appContext,
