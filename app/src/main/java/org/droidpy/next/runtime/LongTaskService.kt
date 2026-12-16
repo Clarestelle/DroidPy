@@ -16,16 +16,24 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Process
 import androidx.core.app.NotificationCompat
+import java.io.File
+import java.util.concurrent.Executors
 import org.droidpy.next.R
 
 /**
  * Foreground-service and Binder boundary for the isolated Python process.
  *
- * This first slice establishes process ownership and a versioned Messenger handshake.
- * Native CPython and runtime commands are attached behind this Binder endpoint in the
- * following migration step; the UI process must never load libpython itself.
+ * Only this process may construct OfficialPythonRuntimeHost and load libpython.
+ * Runtime work is serialized off the main thread; Messenger replies retain request IDs.
  */
 class LongTaskService : Service() {
+    private val runtimeExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "DroidPy-Python-Service").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var runtimeHost: OfficialPythonRuntimeHost? = null
+
     private val incomingMessenger: Messenger by lazy {
         Messenger(Handler(Looper.getMainLooper()) { message ->
             when (message.what) {
@@ -36,9 +44,20 @@ class LongTaskService : Service() {
                             putInt(PythonRuntimeIpc.KEY_PROTOCOL_VERSION, PythonRuntimeIpc.PROTOCOL_VERSION)
                             putInt(PythonRuntimeIpc.KEY_PROCESS_ID, Process.myPid())
                             putString(PythonRuntimeIpc.KEY_PROCESS_NAME, Application.getProcessName())
+                            message.data.getString(PythonRuntimeIpc.KEY_REQUEST_ID)?.let {
+                                putString(PythonRuntimeIpc.KEY_REQUEST_ID, it)
+                            }
                         }
                     }
                     runCatching { replyTo.send(reply) }
+                    true
+                }
+                PythonRuntimeIpc.MESSAGE_INITIALIZE -> {
+                    handleInitialize(message)
+                    true
+                }
+                PythonRuntimeIpc.MESSAGE_CLOSE -> {
+                    handleClose(message)
                     true
                 }
                 else -> false
@@ -77,11 +96,97 @@ class LongTaskService : Service() {
             }
             else -> stopSelf(startId)
         }
-        // The process is recreated on demand. Never ask Android to resurrect a stale interpreter.
         return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder = incomingMessenger.binder
+
+    override fun onDestroy() {
+        runtimeHost?.close()
+        runtimeHost = null
+        runtimeExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun handleInitialize(request: Message) {
+        val replyTo = request.replyTo ?: return
+        val payload = request.data
+        val requestId = payload.getString(PythonRuntimeIpc.KEY_REQUEST_ID).orEmpty()
+        val protocolVersion = payload.getInt(PythonRuntimeIpc.KEY_PROTOCOL_VERSION, -1)
+        if (requestId.isBlank() || protocolVersion != PythonRuntimeIpc.PROTOCOL_VERSION) {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_INITIALIZED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, "Unsupported or missing IPC request envelope")
+            }
+            return
+        }
+
+        val prefixPath = payload.getString(PythonRuntimeIpc.KEY_RUNTIME_PREFIX).orEmpty()
+        val expectedVersion = payload.getString(PythonRuntimeIpc.KEY_EXPECTED_VERSION).orEmpty()
+        if (prefixPath.isBlank() || expectedVersion.isBlank()) {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_INITIALIZED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, "Runtime prefix and expected version are required")
+            }
+            return
+        }
+
+        runtimeExecutor.execute {
+            try {
+                val host = runtimeHost ?: OfficialPythonRuntimeHost(filesDir).also { runtimeHost = it }
+                val version = host.initialize(File(prefixPath), expectedVersion)
+                sendReply(replyTo, PythonRuntimeIpc.MESSAGE_INITIALIZED, requestId) {
+                    putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, true)
+                    putString(PythonRuntimeIpc.KEY_RUNTIME_VERSION, version)
+                    putInt(PythonRuntimeIpc.KEY_PROCESS_ID, Process.myPid())
+                    putString(PythonRuntimeIpc.KEY_PROCESS_NAME, Application.getProcessName())
+                }
+            } catch (error: Exception) {
+                sendReply(replyTo, PythonRuntimeIpc.MESSAGE_INITIALIZED, requestId) {
+                    putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                    putString(
+                        PythonRuntimeIpc.KEY_ERROR,
+                        "${error.javaClass.simpleName}: ${error.message.orEmpty()}".take(1000)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleClose(request: Message) {
+        val replyTo = request.replyTo ?: return
+        val requestId = request.data.getString(PythonRuntimeIpc.KEY_REQUEST_ID).orEmpty()
+        runtimeExecutor.execute {
+            try {
+                runtimeHost?.close()
+                runtimeHost = null
+                sendReply(replyTo, PythonRuntimeIpc.MESSAGE_CLOSED, requestId) {
+                    putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, true)
+                }
+            } catch (error: Exception) {
+                sendReply(replyTo, PythonRuntimeIpc.MESSAGE_CLOSED, requestId) {
+                    putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                    putString(PythonRuntimeIpc.KEY_ERROR, error.javaClass.simpleName)
+                }
+            }
+        }
+    }
+
+    private fun sendReply(
+        target: Messenger,
+        what: Int,
+        requestId: String,
+        populate: Bundle.() -> Unit
+    ) {
+        val reply = Message.obtain(null, what).apply {
+            data = Bundle().apply {
+                putInt(PythonRuntimeIpc.KEY_PROTOCOL_VERSION, PythonRuntimeIpc.PROTOCOL_VERSION)
+                putString(PythonRuntimeIpc.KEY_REQUEST_ID, requestId)
+                populate()
+            }
+        }
+        runCatching { target.send(reply) }
+    }
 
     private fun buildNotification(taskName: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
