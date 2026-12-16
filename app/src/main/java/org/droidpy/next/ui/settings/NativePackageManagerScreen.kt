@@ -272,14 +272,14 @@ fun NativePackageManagerScreen(
         path: String,
         body: JSONObject,
         label: String,
-        timeoutMs: Int = if (path == "/install-stream" || path == "/shell-stream" || path == "/official-pip-stream") 900000 else 180000,
+        timeoutMs: Int = if (path == "/install-stream" || path == "/shell-stream" || path == "/official-pip-stream" || path == "/termux-pip-stream") 900000 else 180000,
     ) {
         if (busy) return
         busy = true
         showOperationDialog = true
         output = label + "\n" + (if (zh) "正在連線並等待套件輸出…\n" else "Connecting and waiting for package output…\n")
         try {
-            if (path == "/install-stream" || path == "/shell-stream" || path == "/official-pip-stream" || path == "/environment-check") {
+            if (path == "/install-stream" || path == "/shell-stream" || path == "/official-pip-stream" || path == "/termux-pip-stream" || path == "/environment-check") {
                 val result = packageStream(endpoint, token, path, body, timeoutMs) { streamed ->
                     output = label + "\n" + streamed
                 }
@@ -301,6 +301,23 @@ fun NativePackageManagerScreen(
             val detail = e.message ?: "Unknown error"
             if (!output.contains(detail)) output += "\n" + (if (zh) "操作失敗：" else "Operation failed: ") + detail
         } finally { busy = false }
+    }
+
+    suspend fun runPipPackageOperation(operation: String, packageName: String, label: String) {
+        val path = if (pythonProvider == "official-jni") {
+            "/official-pip-stream"
+        } else {
+            "/termux-pip-stream"
+        }
+        runOperation(
+            path,
+            JSONObject()
+                .put("operation", operation)
+                .put("package", packageName)
+                .put("trustedHost", trustedHost),
+            label,
+            timeoutMs = 900000
+        )
     }
 
     LaunchedEffect(endpoint, token) { refreshInventory() }
@@ -641,23 +658,11 @@ fun NativePackageManagerScreen(
                                         }
                                         TextButton(enabled = !busy && pipOperationsAvailable, onClick = {
                                             scope.launch {
-                                                if (pythonProvider == "official-jni") {
-                                                    runOperation(
-                                                        "/official-pip-stream",
-                                                        JSONObject().put("operation", "upgrade")
-                                                            .put("package", item.name)
-                                                            .put("trustedHost", trustedHost),
-                                                        (if (zh) "更新 " else "Upgrade ") + item.name,
-                                                        timeoutMs = 900000
-                                                    )
-                                                } else {
-                                                    val command = "python -m pip install --upgrade" +
-                                                        (if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else "") +
-                                                        " " + quotePackage(item.name)
-                                                    runOperation("/shell-stream", JSONObject().put("command", command),
-                                                        (if (zh) "更新 " else "Upgrade ") + item.name,
-                                                        timeoutMs = 900000)
-                                                }
+                                                runPipPackageOperation(
+                                                    "upgrade",
+                                                    item.name,
+                                                    (if (zh) "更新 " else "Upgrade ") + item.name
+                                                )
                                             }
                                         }) { Text(if (zh) "更新" else "Update") }
                                     }
@@ -738,12 +743,10 @@ fun NativePackageManagerScreen(
                             onClick = {
                                 val name = packageName.trim()
                                 scope.launch {
-                                    if (source == "pip" && pythonProvider == "official-jni") {
-                                        runOperation(
-                                            "/official-pip-stream",
-                                            JSONObject().put("operation", "install")
-                                                .put("package", name)
-                                                .put("trustedHost", trustedHost),
+                                    if (source == "pip") {
+                                        runPipPackageOperation(
+                                            "install",
+                                            name,
                                             (if (zh) "安裝 " else "Installing ") + name
                                         )
                                     } else {
@@ -763,14 +766,11 @@ fun NativePackageManagerScreen(
                             onClick = {
                                 val name = packageName.trim()
                                 scope.launch {
-                                    if (source == "pip" && pythonProvider == "official-jni") {
-                                        runOperation(
-                                            "/official-pip-stream",
-                                            JSONObject().put("operation", "upgrade")
-                                                .put("package", name)
-                                                .put("trustedHost", trustedHost),
-                                            (if (zh) "更新 " else "Upgrade ") + name,
-                                            timeoutMs = 900000
+                                    if (source == "pip") {
+                                        runPipPackageOperation(
+                                            "upgrade",
+                                            name,
+                                            (if (zh) "更新 " else "Upgrade ") + name
                                         )
                                     } else {
                                         runOperation("/install-stream",
@@ -934,14 +934,11 @@ fun NativePackageManagerScreen(
                                                     onClick = {
                                                         source = if (item.mode == "pkg") "apt" else "pip"
                                                         scope.launch {
-                                                            if (item.mode == "pip" && pythonProvider == "official-jni") {
-                                                                runOperation(
-                                                                    "/official-pip-stream",
-                                                                    JSONObject().put("operation", "install")
-                                                                        .put("package", item.target)
-                                                                        .put("trustedHost", trustedHost),
-                                                                    (if (zh) "安裝 " else "Installing ") + item.name,
-                                                                    timeoutMs = 900000
+                                                            if (item.mode == "pip") {
+                                                                runPipPackageOperation(
+                                                                    "install",
+                                                                    item.target,
+                                                                    (if (zh) "安裝 " else "Installing ") + item.name
                                                                 )
                                                             } else {
                                                                 runOperation(
