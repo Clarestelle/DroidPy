@@ -240,10 +240,10 @@ internal class OfficialPythonRuntimeSession(
         module: String,
         arguments: List<String>,
         workingDirectory: File,
-        moduleSearchPaths: List<File> = emptyList(),
-        bridgeUrl: String = "",
-        bridgeToken: String = "",
-        isCancelled: () -> Boolean = { false },
+        moduleSearchPaths: List<File>,
+        bridgeUrl: String,
+        bridgeToken: String,
+        isCancelled: () -> Boolean,
         onOutput: (String) -> Unit
     ): Int {
         val workDir = workingDirectory.canonicalFile
