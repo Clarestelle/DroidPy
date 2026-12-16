@@ -4926,11 +4926,32 @@ def clipboard_set(text):
                         runtimeVersionsByEnvironmentId[legacyEnvironmentId] =
                             setOf(legacyRuntimeInfo.version)
                     }
-                    val runtimeOwnerIds = (
+                    val knownRuntimeOwnerIds = (
                         runtimeIdentities.values.map(layout::environmentIdFor).toSet() +
-                            listOfNotNull(legacyEnvironmentId) +
-                            sharedRegistry.ownerEnvironmentIds()
+                            listOfNotNull(legacyEnvironmentId)
                         )
+                    val ownerReconciliation = PythonSharedPackageOwnerReconciler(sharedRegistry).reconcile(
+                        validEnvironmentIds = knownRuntimeOwnerIds,
+                        preserveProviders = if (termuxPythonInstalled && legacyRuntimeInfo == null) {
+                            setOf("termux")
+                        } else {
+                            emptySet()
+                        }
+                    )
+                    if (ownerReconciliation.prunedOwnerIds.isNotEmpty() ||
+                        ownerReconciliation.cleanupPending.isNotEmpty() ||
+                        ownerReconciliation.failures.isNotEmpty()
+                    ) {
+                        appendNativeLog(
+                            "PythonPackage",
+                            "Shared owner reconciliation pruned=${ownerReconciliation.prunedOwnerIds.size} " +
+                                "released=${ownerReconciliation.releasedPackageCount} " +
+                                "deleted=${ownerReconciliation.deletedDirectories.size} " +
+                                "cleanupPending=${ownerReconciliation.cleanupPending.size} " +
+                                "failures=${ownerReconciliation.failures.size}"
+                        )
+                    }
+                    val runtimeOwnerIds = knownRuntimeOwnerIds + sharedRegistry.ownerEnvironmentIds()
                     val resolvedRuntimeVersions = PythonSharedRuntimeOwnerVersionResolver.resolve(
                         ownerEnvironmentIds = runtimeOwnerIds,
                         requestingEnvironmentId = requestingEnvironmentId,
@@ -5290,11 +5311,27 @@ def clipboard_set(text):
                 }
                 .toMutableMap()
             runtimeVersionsByEnvironmentId[requestingEnvironmentId] = setOf(runtimeInfo.version)
-            val runtimeOwnerIds = (
+            val knownRuntimeOwnerIds = (
                 runtimeIdentities.values.map(layout::environmentIdFor).toSet() +
-                    requestingEnvironmentId +
-                    sharedRegistry.ownerEnvironmentIds()
+                    requestingEnvironmentId
                 )
+            val ownerReconciliation = PythonSharedPackageOwnerReconciler(sharedRegistry).reconcile(
+                validEnvironmentIds = knownRuntimeOwnerIds
+            )
+            if (ownerReconciliation.prunedOwnerIds.isNotEmpty() ||
+                ownerReconciliation.cleanupPending.isNotEmpty() ||
+                ownerReconciliation.failures.isNotEmpty()
+            ) {
+                appendNativeLog(
+                    "PythonPackage",
+                    "Shared owner reconciliation pruned=${ownerReconciliation.prunedOwnerIds.size} " +
+                        "released=${ownerReconciliation.releasedPackageCount} " +
+                        "deleted=${ownerReconciliation.deletedDirectories.size} " +
+                        "cleanupPending=${ownerReconciliation.cleanupPending.size} " +
+                        "failures=${ownerReconciliation.failures.size}"
+                )
+            }
+            val runtimeOwnerIds = knownRuntimeOwnerIds + sharedRegistry.ownerEnvironmentIds()
             val resolvedRuntimeVersions = PythonSharedRuntimeOwnerVersionResolver.resolve(
                 ownerEnvironmentIds = runtimeOwnerIds,
                 requestingEnvironmentId = requestingEnvironmentId,
