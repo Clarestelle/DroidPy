@@ -5,8 +5,8 @@ plugins {
 }
 
 // Keep Beta's internal version code sequential and independent of CI run numbers.
-// Next approved Beta build: 21600.
-val betaVersionCode = 21600
+// Next approved Beta build: 21604.
+val betaVersionCode = 21604
 
 android {
     namespace = "org.droidpy.next"

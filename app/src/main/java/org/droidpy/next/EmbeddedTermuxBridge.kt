@@ -2355,6 +2355,39 @@ def clipboard_set(text):
         return PipInventory(pipNames.sorted(), metadataComplete)
     }
 
+    /**
+     * Collects the selected official runtime's complete pip view, including only shared
+     * distributions registered to that exact runtime identity. This keeps post-script
+     * reconciliation provider-aware instead of treating the Termux prefix as authoritative.
+     */
+    private fun collectInstalledOfficialPipInventory(): PipInventory {
+        val runtime = PythonRuntimeLaunchResolver(appContext.filesDir, usrDir)
+            .resolveOfficialRuntime()
+            ?: return PipInventory(emptyList(), false)
+        return runCatching {
+            val session = officialPythonSessionFor(runtime)
+            val layout = PythonPackageStoreLayout(appContext.filesDir)
+            val identity = officialPythonPackageIdentityFor(runtime)
+            val directories = layout.directoriesFor(identity)
+            val sharedImportPaths = layout.importPathsFor(identity).drop(1)
+            val packages = OfficialPythonPackageManager(
+                session = session,
+                workingDirectory = workspaceDir,
+                targetDirectory = directories.runtimeSitePackages,
+                additionalModuleSearchPaths = sharedImportPaths
+            ).listInstalled()
+            PipInventory(
+                packages.map { normalizePipPkgName(it.name) }.distinct().sorted(),
+                complete = true
+            )
+        }.onFailure { error ->
+            appendNativeLog(
+                "Package",
+                "Official Python package inventory failed type=${error.javaClass.simpleName}: ${error.message}"
+            )
+        }.getOrDefault(PipInventory(emptyList(), false))
+    }
+
     private fun collectInstalledPipNames(): List<String> = collectInstalledPipInventory().names
 
     private fun calcDirSize(target: File): Long {
@@ -5494,25 +5527,28 @@ def clipboard_set(text):
         // Scripts may install or uninstall packages through pip/pkg subprocesses.
         // Reconcile after every script, including one that fails later after a
         // successful install (for example, an import immediately after pip install).
-        if (exitCode != -1 && usedOfficialPythonRuntime) {
-            appendNativeLog(
-                "Package",
-                "Post-script Termux package inventory reconciliation skipped; official Python inventory adapter is not connected yet"
-            )
-        } else if (exitCode != -1) {
-            val pipInventory = collectInstalledPipInventory()
+        if (exitCode != -1) {
+            val pipInventory = if (usedOfficialPythonRuntime) {
+                collectInstalledOfficialPipInventory()
+            } else {
+                collectInstalledPipInventory()
+            }
             val pkgInventory = collectInstalledPkgInventory()
+            val provider = if (usedOfficialPythonRuntime) "official-jni" else "termux"
             if (pipInventory.complete && pkgInventory.complete) {
                 val saved = savePackageBackupSnapshot(
                     pipInventory = pipInventory,
                     pkgInventory = pkgInventory,
                     forceShrink = true
                 )
-                appendNativeLog("Package", "Post-script package backup reconciliation saved=$saved")
+                appendNativeLog(
+                    "Package",
+                    "Post-script package backup reconciliation saved=$saved provider=$provider pipPackages=${pipInventory.names.size}"
+                )
             } else {
                 appendNativeLog(
                     "Package",
-                    "Post-script package backup reconciliation skipped; " +
+                    "Post-script package backup reconciliation skipped provider=$provider " +
                         "pipComplete=${pipInventory.complete} pkgComplete=${pkgInventory.complete}"
                 )
             }
