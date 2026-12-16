@@ -4,9 +4,13 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Keep Beta's internal version code sequential and independent of CI run numbers.
-// Next approved Beta build: 21604.
-val betaVersionCode = 21604
+// The CI allocator advances this persisted counter before every signed Beta APK build.
+val betaVersionCodeFile = rootProject.file("versioning/beta-version-code.txt")
+check(betaVersionCodeFile.isFile) {
+    "Missing versioning/beta-version-code.txt; refusing to build Beta with an implicit versionCode."
+}
+val betaVersionCode = betaVersionCodeFile.readText().trim().toIntOrNull()
+    ?: error("Invalid Beta versionCode in versioning/beta-version-code.txt")
 
 android {
     namespace = "org.droidpy.next"
@@ -103,7 +107,7 @@ android {
 }
 
 
-
+ 
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
