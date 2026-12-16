@@ -128,6 +128,63 @@ class TermuxPythonPackageManagerTest {
     }
 
     @Test
+    fun legacyUninstallUsesOnlyTheUserBaseSiteAndValidatesItsRoot() {
+        val root = Files.createTempDirectory("droidpy-termux-userbase").toFile()
+        try {
+            val site = File(root, "lib/python3.14/site-packages").apply { mkdirs() }
+            var command = emptyList<String>()
+            val manager = TermuxPythonPackageManager(
+                pythonExecutable = File(root, "python"),
+                workingDirectory = root,
+                baseEnvironment = emptyMap()
+            ) { args, _, _, output ->
+                command = args
+                output(
+                    TermuxPythonPackageManager.LEGACY_UNINSTALL_RESULT_PREFIX +
+                        """{"removed":true}""" + "\n"
+                )
+                0
+            }
+
+            assertTrue(manager.uninstallLegacyUserDistribution("httpx", root, site))
+            assertEquals("-c", command[1])
+            assertTrue(command[2].contains("metadata.distributions(path=[str(_site)])"))
+            assertTrue(command[2].contains("RECORD escapes PYTHONUSERBASE"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacyUninstallRejectsSiteOutsideUserBaseBeforeRunningPython() {
+        val root = Files.createTempDirectory("droidpy-termux-userbase").toFile()
+        val outside = Files.createTempDirectory("droidpy-termux-userbase-outside").toFile()
+        try {
+            var executed = false
+            val manager = TermuxPythonPackageManager(
+                pythonExecutable = File(root, "python"),
+                workingDirectory = root,
+                baseEnvironment = emptyMap()
+            ) { _, _, _, _ ->
+                executed = true
+                0
+            }
+
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                manager.uninstallLegacyUserDistribution(
+                    "httpx",
+                    root,
+                    File(outside, "site-packages").apply { mkdirs() }
+                )
+            }
+            org.junit.Assert.assertFalse(executed)
+        } finally {
+            root.deleteRecursively()
+            outside.deleteRecursively()
+        }
+    }
+
+    @Test
     fun missingEvaluatorResultFailsClosed() {
         val root = Files.createTempDirectory("droidpy-termux-pip").toFile()
         try {

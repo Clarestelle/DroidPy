@@ -85,6 +85,46 @@ internal class TermuxPythonPackageManager(
         }
     }
 
+    /**
+     * Removes only a legacy pip distribution under DroidPy's PYTHONUSERBASE.
+     * RECORD paths are resolved and validated before any file is deleted; Termux PREFIX
+     * packages and the managed overlay/shared stores are never considered.
+     */
+    fun uninstallLegacyUserDistribution(
+        packageName: String,
+        userBaseRoot: File,
+        legacySitePackages: File
+    ): Boolean {
+        OfficialPythonPackageManager.buildUninstallArguments(packageName)
+        val root = userBaseRoot.canonicalFile
+        val site = legacySitePackages.canonicalFile
+        require(site.toPath() != root.toPath() && site.toPath().startsWith(root.toPath())) {
+            "Legacy user site-packages directory is outside PYTHONUSERBASE"
+        }
+        if (!site.isDirectory) return false
+
+        val payload = JSONObject()
+            .put("package", packageName)
+            .put("userBase", root.absolutePath)
+            .put("sitePackages", site.absolutePath)
+            .toString()
+        val output = StringBuilder()
+        val exitCode = execute(
+            listOf(pythonExecutable.absolutePath, "-c", buildLegacyUninstallSource(payload)),
+            workingDirectory,
+            pipEnvironment(),
+            { chunk -> output.append(chunk) }
+        )
+        check(exitCode == 0) {
+            "Legacy Termux user-site uninstall failed (exit=$exitCode): ${output.toString().take(800)}"
+        }
+        val resultLine = output.lineSequence()
+            .lastOrNull { it.startsWith(LEGACY_UNINSTALL_RESULT_PREFIX) }
+            ?: throw IllegalStateException("Legacy Termux user-site uninstall returned no result")
+        return JSONObject(resultLine.removePrefix(LEGACY_UNINSTALL_RESULT_PREFIX))
+            .optBoolean("removed", false)
+    }
+
     private fun pipEnvironment(): Map<String, String> = baseEnvironment.toMutableMap().apply {
         // Prevent machine/user pip.conf files from silently changing the isolated transaction.
         // Preserve PIP_CERT, SSL_CERT_FILE, proxy and other bridge-provided transport settings.
@@ -116,6 +156,60 @@ internal class TermuxPythonPackageManager(
             arguments.add(1, "--ignore-installed")
             return arguments
         }
+
+        const val LEGACY_UNINSTALL_RESULT_PREFIX = "DROIDPY_LEGACY_USER_UNINSTALL_RESULT="
+
+        internal fun buildLegacyUninstallSource(payload: String): String = """
+            import importlib.metadata as metadata
+            import json
+            import os
+            from pathlib import Path
+            import re
+
+            _payload = json.loads(${JSONObject.quote(payload)})
+            _root = Path(_payload["userBase"]).resolve()
+            _site = Path(_payload["sitePackages"]).resolve()
+            if not _site.is_relative_to(_root):
+                raise RuntimeError("Legacy site-packages path escaped PYTHONUSERBASE")
+            _wanted = re.sub(r"[-_.]+", "-", _payload["package"]).lower()
+            _matches = [
+                _dist for _dist in metadata.distributions(path=[str(_site)])
+                if re.sub(r"[-_.]+", "-", (_dist.metadata.get("Name") or "")).lower() == _wanted
+            ]
+            if not _matches:
+                print(${JSONObject.quote(LEGACY_UNINSTALL_RESULT_PREFIX)} + json.dumps({"removed": False}))
+                raise SystemExit(0)
+            if len(_matches) != 1:
+                raise RuntimeError("Multiple legacy user-site distributions match the package")
+            _dist = _matches[0]
+            _entries = _dist.files
+            if not _entries:
+                raise RuntimeError("Legacy distribution has no safe RECORD inventory")
+            _targets = []
+            for _entry in _entries:
+                _target = Path(os.path.abspath(str(_dist.locate_file(_entry))))
+                if not _target.is_relative_to(_root):
+                    raise RuntimeError("Legacy distribution RECORD escapes PYTHONUSERBASE")
+                if not _target.parent.resolve().is_relative_to(_root):
+                    raise RuntimeError("Legacy distribution RECORD traverses a symbolic link")
+                if _target.is_symlink():
+                    _targets.append(_target)
+                elif _target.exists():
+                    if not _target.resolve().is_relative_to(_root) or not _target.is_file():
+                        raise RuntimeError("Legacy distribution RECORD contains an unsafe file")
+                    _targets.append(_target)
+            for _target in dict.fromkeys(_targets):
+                if _target.is_symlink() or _target.is_file():
+                    _target.unlink()
+            for _current, _directories, _files in os.walk(_root, topdown=False, followlinks=False):
+                _directory = Path(_current)
+                if _directory != _root and not _directory.is_symlink():
+                    try:
+                        _directory.rmdir()
+                    except OSError:
+                        pass
+            print(${JSONObject.quote(LEGACY_UNINSTALL_RESULT_PREFIX)} + json.dumps({"removed": True}))
+        """.trimIndent()
 
         internal fun buildRequiresPythonSource(payload: String): String = """
             import json
