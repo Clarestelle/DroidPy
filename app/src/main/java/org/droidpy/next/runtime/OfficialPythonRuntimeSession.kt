@@ -24,7 +24,7 @@ internal class OfficialPythonRuntimeSession(
     private val executeCode: (String) -> Int,
     private val interruptRuntime: () -> Unit,
     private val setPausedRuntime: (Boolean) -> Boolean = { false }
-) : PythonRuntimeExecutor, Closeable {
+) : PythonRuntimeSession {
     private val runtimeExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "DroidPy-Official-CPython").apply { isDaemon = true }
     }
@@ -41,10 +41,10 @@ internal class OfficialPythonRuntimeSession(
     @Volatile private var activeSocket: Socket? = null
     @Volatile private var executionActive = false
 
-    val isInputReady: Boolean
+    override val isInputReady: Boolean
         get() = activeSocket != null
 
-    fun initialize(): String {
+    override fun initialize(): String {
         check(!closed.get()) { "Official Python runtime session is closed" }
         initializedVersion?.let { return it }
         val version = runtimeExecutor.submit<String> {
@@ -54,16 +54,16 @@ internal class OfficialPythonRuntimeSession(
         return version
     }
 
-    fun execute(
+    override fun execute(
         script: File,
         workingDirectory: File,
-        arguments: List<String> = emptyList(),
-        bridgeUrl: String = "",
-        bridgeToken: String = "",
-        isCancelled: () -> Boolean = { false },
+        arguments: List<String>,
+        bridgeUrl: String,
+        bridgeToken: String,
+        isCancelled: () -> Boolean,
         onOutput: (String) -> Unit,
-        onDiagnostic: (JSONObject) -> Unit = {},
-        scriptSearchPaths: List<File> = emptyList()
+        onDiagnostic: (JSONObject) -> Unit,
+        scriptSearchPaths: List<File>
     ): Int {
         executionLock.lock()
         try {
@@ -354,7 +354,7 @@ internal class OfficialPythonRuntimeSession(
         return "$runnerPrefix\n$moduleExecution"
     }
 
-    fun writeInput(data: String) {
+    override fun writeInput(data: String) {
         val socket = activeSocket ?: throw IllegalStateException("Official Python terminal input is not ready")
         synchronized(inputLock) {
             socket.getOutputStream().write(data.toByteArray(StandardCharsets.UTF_8))
@@ -367,13 +367,13 @@ internal class OfficialPythonRuntimeSession(
      * The native runtime applies the request at the next Python line event; blocking native
      * extension calls finish before the pause takes effect.
      */
-    fun setPaused(paused: Boolean): Boolean {
+    override fun setPaused(paused: Boolean): Boolean {
         if (closed.get() || !executionActive || activeSocket == null) return false
         return runCatching { setPausedRuntime(paused) }.getOrDefault(false)
     }
 
     /** Interrupt the running script; optionally close stdin for a Stop request. */
-    fun interrupt(closeInput: Boolean = false): Boolean =
+    override fun interrupt(closeInput: Boolean): Boolean =
         if (closed.get()) false else interruptActive(closeInput)
 
     /** Internal variant also used by close() after it has atomically marked the session closed. */

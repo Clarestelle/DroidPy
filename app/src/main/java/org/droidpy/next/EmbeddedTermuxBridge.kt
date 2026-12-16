@@ -100,9 +100,9 @@ class EmbeddedTermuxBridge(
     private val legacyRuntimeProbeLock = Any()
     @Volatile private var legacyRuntimeProbeCompleted = false
     @Volatile private var cachedLegacyRuntimeInfo: PythonLegacyRuntimeInfo? = null
-    @Volatile private var officialPythonSession: OfficialPythonRuntimeSession? = null
+    @Volatile private var officialPythonSession: PythonRuntimeSession? = null
     @Volatile private var officialPythonSessionKey: String? = null
-    @Volatile private var activeOfficialPythonSession: OfficialPythonRuntimeSession? = null
+    @Volatile private var activeOfficialPythonSession: PythonRuntimeSession? = null
     @Volatile private var storageCleanupInProgress: Boolean = false
     private val atomicFileWriteLock = Any()
     private val activeProcessInputLock = Any()
@@ -4766,7 +4766,7 @@ def clipboard_set(text):
 
     private fun officialPythonSessionFor(
         runtime: PythonRuntimeSlotRegistry.InstalledRuntime
-    ): OfficialPythonRuntimeSession {
+    ): PythonRuntimeSession {
         val minorVersion = "3.${runtime.version.minor}"
         require(minorVersion == "3.14" || minorVersion == "3.15") {
             "Official Android CPython ${runtime.version} is not supported by the current JNI runtime"
