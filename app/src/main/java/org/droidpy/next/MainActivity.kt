@@ -173,6 +173,13 @@ private fun traceEditorInput(context: Context, event: String, details: String = 
     )
 }
 
+private fun traceAppExit(context: Context, event: String, details: String = "") {
+    val elapsed = SystemClock.elapsedRealtime()
+    val message = "event=$event elapsedRealtimeMs=$elapsed ${details.take(900)}"
+    DroidPyLogStore.append(context, "AppExit", "INFO", message)
+    Log.i("DroidPyAppExit", message)
+}
+
 private fun hasDroidPySharedStorageAccess(context: Context): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
         context.applicationInfo.targetSdkVersion >= Build.VERSION_CODES.R
@@ -287,11 +294,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        traceAppExit(applicationContext, "activity_on_pause", "isFinishing=$isFinishing isChangingConfigurations=$isChangingConfigurations")
+        super.onPause()
+    }
+
+    override fun onStop() {
+        traceAppExit(applicationContext, "activity_on_stop", "isFinishing=$isFinishing isChangingConfigurations=$isChangingConfigurations")
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        traceAppExit(applicationContext, "activity_on_destroy_enter", "isFinishing=$isFinishing isChangingConfigurations=$isChangingConfigurations")
         // Do not clear during configuration recreation (for example, rotation).
         // A real activity close clears this session; next launch also clears on bridge start.
         if (!isChangingConfigurations) termuxRuntimeManager.clearSessionLogs()
         super.onDestroy()
+        traceAppExit(applicationContext, "activity_on_destroy_complete", "isFinishing=$isFinishing")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1432,6 +1451,11 @@ private fun WorkspaceFoundation(
         // Back first closes the active surface / returns from terminal to editor.
         // Only two consecutive Back presses at the root workspace exit the app.
         WorkspaceBackHandler(enabled = true) {
+            traceAppExit(
+                appContext,
+                "android_back_handler_entered",
+                "showNewFileDialog=$showNewFileDialog showExamples=$showExamples showProjectFiles=$showProjectFiles showCrawlerBrowser=$showCrawlerBrowser settingsToolOpen=${settingsTool != null} showSettings=$showSettings showEditor=$showEditor useLandscapeSplit=$useLandscapeSplit"
+            )
             when {
                 showNewFileDialog -> { showNewFileDialog = false; rootExitGate.reset() }
                 showExamples -> { showExamples = false; rootExitGate.reset() }
@@ -1441,16 +1465,21 @@ private fun WorkspaceFoundation(
                 showSettings -> { showSettings = false; rootExitGate.reset() }
                 !useLandscapeSplit && !showEditor -> { showEditor = true; rootExitGate.reset() }
                 else -> {
-                    if (rootExitGate.registerBack(SystemClock.elapsedRealtime())) {
-                        hostActivity?.let { activity ->
-                                    DroidPyLogStore.append(
-                                        activity.applicationContext,
-                                        "AppExit",
-                                        "INFO",
-                                        "root_exit_confirmed action=finish_and_remove_task"
-                                    )
-                                    activity.finishAndRemoveTask()
-                                }
+                    val backAtMs = SystemClock.elapsedRealtime()
+                    val exitConfirmed = rootExitGate.registerBack(backAtMs)
+                    traceAppExit(
+                        appContext,
+                        if (exitConfirmed) "android_back_second_press_confirmed" else "android_back_first_press_registered",
+                        "source=workspace_back_handler timeoutMs=2000 backAtMs=$backAtMs"
+                    )
+                    if (exitConfirmed) {
+                        val activity = hostActivity
+                        if (activity != null) {
+                            traceAppExit(activity.applicationContext, "finish_and_remove_task_invoked", "source=android_back_handler")
+                            activity.finishAndRemoveTask()
+                        } else {
+                            traceAppExit(appContext, "finish_and_remove_task_skipped", "source=android_back_handler reason=host_activity_null")
+                        }
                     } else {
                         android.widget.Toast.makeText(
                             appContext,
@@ -1471,9 +1500,19 @@ private fun WorkspaceFoundation(
                     onDragStart = { start ->
                         navigationDragDistance = 0f
                         navigationDragHandled = false
+                        val startedAtSystemBackEdge = GesturePolicy.isSystemBackEdge(
+                            start.x, size.width.toFloat(), systemBackEdgeWidthPx
+                        )
                         navigationDragOwned = GesturePolicy.canStartWorkspaceNavigation(start.x, size.width.toFloat(), systemBackEdgeWidthPx) &&
                             GesturePolicy.allowsWorkspaceNavigationSwipe(isWide, useLandscapeSplit) &&
                             gestureCoordinator.tryAcquire(GestureOwner.WORKSPACE_NAVIGATION)
+                        if (startedAtSystemBackEdge) {
+                            traceAppExit(
+                                appContext,
+                                "workspace_edge_pointer_observed",
+                                "startX=${start.x} width=${size.width} edgeWidthPx=$systemBackEdgeWidthPx customSwipeAccepted=$navigationDragOwned"
+                            )
+                        }
                     },
                     onHorizontalDrag = { change, delta ->
                         if (navigationDragOwned &&
@@ -1490,16 +1529,21 @@ private fun WorkspaceFoundation(
                             } else if (navigationDragDistance >= navigationDragThreshold && showEditor) {
                                 // Root back-swipes follow the same two-step exit rule as Android Back.
                                 navigationDragHandled = true
-                                if (rootExitGate.registerBack(SystemClock.elapsedRealtime())) {
-                                    hostActivity?.let { activity ->
-                                    DroidPyLogStore.append(
-                                        activity.applicationContext,
-                                        "AppExit",
-                                        "INFO",
-                                        "root_exit_confirmed action=finish_and_remove_task"
-                                    )
-                                    activity.finishAndRemoveTask()
-                                }
+                                val backAtMs = SystemClock.elapsedRealtime()
+                                val exitConfirmed = rootExitGate.registerBack(backAtMs)
+                                traceAppExit(
+                                    appContext,
+                                    if (exitConfirmed) "workspace_swipe_second_back_confirmed" else "workspace_swipe_first_back_registered",
+                                    "source=workspace_navigation_swipe backAtMs=$backAtMs distancePx=$navigationDragDistance"
+                                )
+                                if (exitConfirmed) {
+                                    val activity = hostActivity
+                                    if (activity != null) {
+                                        traceAppExit(activity.applicationContext, "finish_and_remove_task_invoked", "source=workspace_navigation_swipe")
+                                        activity.finishAndRemoveTask()
+                                    } else {
+                                        traceAppExit(appContext, "finish_and_remove_task_skipped", "source=workspace_navigation_swipe reason=host_activity_null")
+                                    }
                                 } else {
                                     android.widget.Toast.makeText(
                                         appContext,
