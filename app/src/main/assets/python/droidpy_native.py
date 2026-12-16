@@ -384,20 +384,50 @@ def _parse_official_pip_install_arguments(pip_arguments: list[str]) -> tuple[str
     return ("upgrade" if upgrade else "install"), package, prefer_binary
 
 
-def _run_official_pip_install(
-    pip_arguments: list[str],
+def _parse_pip_operation(arguments: list[str]) -> tuple[str, str, bool]:
+    """Parse one safe install/upgrade or explicit non-interactive uninstall."""
+    if not arguments:
+        raise ValueError("用法：pip install PACKAGE 或 pip uninstall -y PACKAGE")
+    action = arguments[0].strip().lower()
+    if action in ("install", "upgrade"):
+        operation, package, prefer_binary = _parse_official_pip_install_arguments(arguments[1:])
+        return ("upgrade" if action == "upgrade" or operation == "upgrade" else "install"), package, prefer_binary
+    if action == "uninstall":
+        confirm = False
+        packages: list[str] = []
+        for argument in arguments[1:]:
+            if argument in ("-y", "--yes"):
+                confirm = True
+            elif argument.startswith("-"):
+                raise ValueError(f"pip uninstall 暫不支援參數：{argument}；請使用 -y/--yes。")
+            else:
+                packages.append(argument)
+        if not confirm:
+            raise ValueError("為避免互動輸入卡住，請使用 pip uninstall -y PACKAGE。")
+        if len(packages) != 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", packages[0]):
+            raise ValueError("目前一次只接受一個有效的套件名稱進行卸載。")
+        return "uninstall", packages[0], False
+    raise ValueError("目前只支援 pip install、pip upgrade 與 pip uninstall -y。")
+
+
+def _stream_pip_bridge_operation(
+    operation: str,
+    package: str,
+    prefer_binary: bool,
     *,
+    endpoint: str,
+    provider_label: str,
     environ=None,
     urlopen=None,
 ) -> int:
-    """Forward a supported terminal pip install to the authenticated local bridge."""
+    """Send one pip operation to the authenticated loopback bridge and stream NDJSON output."""
     environment = os.environ if environ is None else environ
     bridge_url = environment.get("DROIDPY_BRIDGE_URL", "").strip()
     bridge_token = environment.get("DROIDPY_BRIDGE_TOKEN", "").strip()
     if not bridge_url or not bridge_token:
         print(
-            "DroidPy：官方 CPython 已選定，但本機套件橋接尚未就緒；"
-            "未改用 Termux Python，也未執行安裝。",
+            f"DroidPy：{provider_label} 已選定，但本機套件橋接尚未就緒；"
+            "未執行直接 pip 操作。",
             file=sys.stderr,
         )
         return 1
@@ -420,12 +450,6 @@ def _run_official_pip_install(
         print("DroidPy：拒絕不安全的本機套件橋接位址。", file=sys.stderr)
         return 1
 
-    try:
-        operation, package, prefer_binary = _parse_official_pip_install_arguments(pip_arguments)
-    except ValueError as error:
-        print(f"DroidPy：{error}", file=sys.stderr)
-        return 2
-
     request_body = json.dumps(
         {
             "operation": operation,
@@ -437,7 +461,7 @@ def _run_official_pip_install(
         separators=(",", ":"),
     ).encode("utf-8")
     request = urllib.request.Request(
-        bridge_url.rstrip("/") + "/official-pip-stream",
+        bridge_url.rstrip("/") + endpoint,
         data=request_body,
         headers={
             "Content-Type": "application/json; charset=utf-8",
@@ -456,7 +480,7 @@ def _run_official_pip_install(
                 try:
                     event = json.loads(line)
                 except json.JSONDecodeError:
-                    sys.stderr.write("DroidPy：官方套件橋接回傳無法辨識的事件。\n")
+                    sys.stderr.write("DroidPy：套件橋接回傳無法辨識的事件。\\n")
                     sys.stderr.flush()
                     continue
                 event_type = event.get("type")
@@ -470,20 +494,77 @@ def _run_official_pip_install(
                 elif event_type == "done":
                     done_exit_code = int(event.get("exitCode", 1))
         if done_exit_code is None:
-            print("DroidPy：官方套件橋接中斷，未收到完成狀態。", file=sys.stderr)
+            print(f"DroidPy：{provider_label} 套件橋接中斷，未收到完成狀態。", file=sys.stderr)
             return 1
         return done_exit_code
     except urllib.error.HTTPError as error:
         detail = error.read(2048).decode("utf-8", "replace")
-        print(f"DroidPy：官方套件橋接拒絕請求（HTTP {error.code}）。{detail}", file=sys.stderr)
+        print(f"DroidPy：{provider_label} 套件橋接拒絕請求（HTTP {error.code}）。{detail}", file=sys.stderr)
         return 1
     except (OSError, urllib.error.URLError, TimeoutError) as error:
         print(
-            f"DroidPy：無法連接官方套件橋接（{error.__class__.__name__}）。"
-            "未改用 Termux Python。",
+            f"DroidPy：無法連接{provider_label}套件橋接（{error.__class__.__name__}）。"
+            "未執行直接 pip 操作。",
             file=sys.stderr,
         )
         return 1
+
+
+def _run_official_pip_install(
+    pip_arguments: list[str],
+    *,
+    environ=None,
+    urlopen=None,
+) -> int:
+    """Forward the existing official-runtime install syntax to its authenticated bridge."""
+    try:
+        operation, package, prefer_binary = _parse_official_pip_install_arguments(pip_arguments)
+    except ValueError as error:
+        print(f"DroidPy：{error}", file=sys.stderr)
+        return 2
+    return _stream_pip_bridge_operation(
+        operation,
+        package,
+        prefer_binary,
+        endpoint="/official-pip-stream",
+        provider_label="官方 CPython",
+        environ=environ,
+        urlopen=urlopen,
+    )
+
+
+def _run_official_pip_operation(arguments: list[str], *, environ=None, urlopen=None) -> int:
+    try:
+        operation, package, prefer_binary = _parse_pip_operation(arguments)
+    except ValueError as error:
+        print(f"DroidPy：{error}", file=sys.stderr)
+        return 2
+    return _stream_pip_bridge_operation(
+        operation,
+        package,
+        prefer_binary,
+        endpoint="/official-pip-stream",
+        provider_label="官方 CPython",
+        environ=environ,
+        urlopen=urlopen,
+    )
+
+
+def _run_termux_pip_operation(arguments: list[str], *, environ=None, urlopen=None) -> int:
+    try:
+        operation, package, prefer_binary = _parse_pip_operation(arguments)
+    except ValueError as error:
+        print(f"DroidPy：{error}", file=sys.stderr)
+        return 2
+    return _stream_pip_bridge_operation(
+        operation,
+        package,
+        prefer_binary,
+        endpoint="/termux-pip-stream",
+        provider_label="Termux Python",
+        environ=environ,
+        urlopen=urlopen,
+    )
 
 
 def pip_install_without_toolchain(
@@ -499,9 +580,16 @@ def pip_install_without_toolchain(
         return 2
 
     environment = os.environ if environ is None else environ
-    if environment.get("DROIDPY_PYTHON_PROVIDER") == "official-jni":
+    provider = environment.get("DROIDPY_PYTHON_PROVIDER")
+    if provider == "official-jni":
         return _run_official_pip_install(
             pip_arguments,
+            environ=environment,
+            urlopen=urlopen,
+        )
+    if provider == "termux":
+        return _run_termux_pip_operation(
+            ["install", *pip_arguments],
             environ=environment,
             urlopen=urlopen,
         )
@@ -525,12 +613,31 @@ def pip_install_without_toolchain(
     return status
 
 
+def pip_operation_without_toolchain(arguments: list[str], *, environ=None, urlopen=None) -> int:
+    """Route terminal pip install/uninstall through the selected provider's transaction."""
+    if not arguments:
+        print("用法：pip install PACKAGE 或 pip uninstall -y PACKAGE", file=sys.stderr)
+        return 2
+    environment = os.environ if environ is None else environ
+    provider = environment.get("DROIDPY_PYTHON_PROVIDER")
+    if provider == "official-jni":
+        return _run_official_pip_operation(arguments, environ=environment, urlopen=urlopen)
+    if provider == "termux":
+        return _run_termux_pip_operation(arguments, environ=environment, urlopen=urlopen)
+    if arguments[0].lower() == "install":
+        return pip_install_without_toolchain(arguments[1:], environ=environment, urlopen=urlopen)
+    print("DroidPy：目前的 Python provider 不支援此受控 pip 操作。", file=sys.stderr)
+    return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="droidpy-native")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("doctor", help="檢查 Android／Python ABI 相容性")
     pip_install = sub.add_parser("pip-install", help="安裝套件；不會安裝或管理原生編譯工具")
     pip_install.add_argument("pip_args", nargs=argparse.REMAINDER)
+    pip_operation = sub.add_parser("pip-operation", help="透過套件交易橋接安裝、升級或卸載套件")
+    pip_operation.add_argument("pip_args", nargs=argparse.REMAINDER)
     record = sub.add_parser("apt-record-files", help="記錄 APT 套件安裝檔案")
     record.add_argument("deb")
     record.add_argument("payload")
@@ -545,6 +652,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "pip-install":
         pip_args = args.pip_args[1:] if args.pip_args[:1] == ["--"] else args.pip_args
         return pip_install_without_toolchain(pip_args)
+    if args.action == "pip-operation":
+        pip_args = args.pip_args[1:] if args.pip_args[:1] == ["--"] else args.pip_args
+        return pip_operation_without_toolchain(pip_args)
     if args.action == "apt-record-files":
         return record_apt_manifest(args.deb, args.payload)
     if args.action == "apt-remove-files":

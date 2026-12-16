@@ -150,6 +150,122 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
         self.assertIn("Collecting sample-package", stdout.getvalue())
         self.assertIn("warning", stderr.getvalue())
 
+    def test_termux_provider_streams_terminal_install_through_termux_transaction(self):
+        captured = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def __iter__(self):
+                return iter([
+                    json.dumps({"type": "stdout", "data": "Staging sample-package\\n"}).encode("utf-8") + b"\\n",
+                    json.dumps({"type": "done", "exitCode": 0}).encode("utf-8") + b"\\n",
+                ])
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["token"] = request.get_header("X-droidpy-token")
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            status = droidpy_native.pip_install_without_toolchain(
+                ["--upgrade", "--prefer-binary", "sample-package>=1.2"],
+                environ={
+                    "DROIDPY_PYTHON_PROVIDER": "termux",
+                    "DROIDPY_BRIDGE_URL": "http://127.0.0.1:8767",
+                    "DROIDPY_BRIDGE_TOKEN": "termux-test-token",
+                },
+                urlopen=fake_urlopen,
+            )
+
+        self.assertEqual(status, 0)
+        self.assertEqual(captured["url"], "http://127.0.0.1:8767/termux-pip-stream")
+        self.assertEqual(captured["token"], "termux-test-token")
+        self.assertEqual(captured["body"], {
+            "operation": "upgrade",
+            "package": "sample-package>=1.2",
+            "trustedHost": False,
+            "preferBinary": True,
+        })
+        self.assertIn("Staging sample-package", stdout.getvalue())
+
+    def test_termux_uninstall_requires_explicit_yes_before_network(self):
+        calls = []
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            status = droidpy_native.pip_operation_without_toolchain(
+                ["uninstall", "sample-package"],
+                environ={
+                    "DROIDPY_PYTHON_PROVIDER": "termux",
+                    "DROIDPY_BRIDGE_URL": "http://127.0.0.1:8767",
+                    "DROIDPY_BRIDGE_TOKEN": "termux-test-token",
+                },
+                urlopen=lambda *_args, **_kwargs: calls.append(True),
+            )
+        self.assertEqual(status, 2)
+        self.assertEqual(calls, [])
+        self.assertIn("pip uninstall -y", output.getvalue())
+
+    def test_termux_uninstall_is_forwarded_to_termux_transaction(self):
+        captured = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def __iter__(self):
+                return iter([
+                    json.dumps({"type": "stdout", "data": "Uninstalled sample-package\\n"}).encode("utf-8") + b"\\n",
+                    json.dumps({"type": "done", "exitCode": 0}).encode("utf-8") + b"\\n",
+                ])
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        with redirect_stdout(io.StringIO()):
+            status = droidpy_native.pip_operation_without_toolchain(
+                ["uninstall", "-y", "sample-package"],
+                environ={
+                    "DROIDPY_PYTHON_PROVIDER": "termux",
+                    "DROIDPY_BRIDGE_URL": "http://127.0.0.1:8767",
+                    "DROIDPY_BRIDGE_TOKEN": "termux-test-token",
+                },
+                urlopen=fake_urlopen,
+            )
+
+        self.assertEqual(status, 0)
+        self.assertEqual(captured["url"], "http://127.0.0.1:8767/termux-pip-stream")
+        self.assertEqual(captured["body"], {
+            "operation": "uninstall",
+            "package": "sample-package",
+            "trustedHost": False,
+            "preferBinary": False,
+        })
+
+    def test_termux_provider_never_falls_back_when_bridge_is_missing(self):
+        calls = []
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            status = droidpy_native.pip_install_without_toolchain(
+                ["sample-package"],
+                run_command=lambda command: calls.append(command) or (0, ""),
+                environ={"DROIDPY_PYTHON_PROVIDER": "termux"},
+            )
+        self.assertEqual(status, 1)
+        self.assertEqual(calls, [])
+        self.assertIn("未執行直接 pip 操作", output.getvalue())
+
     def test_official_provider_never_falls_back_when_bridge_is_missing(self):
         calls = []
         output = io.StringIO()
@@ -161,7 +277,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
             )
         self.assertEqual(status, 1)
         self.assertEqual(calls, [])
-        self.assertIn("未改用 Termux Python", output.getvalue())
+        self.assertIn("未執行直接 pip 操作", output.getvalue())
 
     def test_official_provider_rejects_unsupported_pip_flags_before_network(self):
         calls = []

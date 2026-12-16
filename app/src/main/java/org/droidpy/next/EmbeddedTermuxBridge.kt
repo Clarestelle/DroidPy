@@ -1013,7 +1013,7 @@ class EmbeddedTermuxBridge(
             "pkg() { /system/bin/sh \"\$HOME/.droidpy_bin/pkg\" \"\$@\"; }",
             "pip() { /system/bin/sh \"\$HOME/.droidpy_bin/pip\" \"\$@\"; }",
             "pip3() { /system/bin/sh \"\$HOME/.droidpy_bin/pip3\" \"\$@\"; }",
-            "python() { if [ \"\${DROIDPY_PYTHON_PROVIDER:-termux}\" = \"official-jni\" ]; then \"\$PREFIX/bin/python3\" \"\$HOME/.droidpy_lib/droidpy_python.py\" \"\$@\"; else \"\$PREFIX/bin/python\" \"\$@\"; fi; }",
+            "python() { if [ \"\${DROIDPY_PYTHON_PROVIDER:-termux}\" = \"official-jni\" ]; then \"\$PREFIX/bin/python3\" \"\$HOME/.droidpy_lib/droidpy_python.py\" \"\$@\"; elif [ \"\${1:-}\" = \"-m\" ] && [ \"\${2:-}\" = \"pip\" ] && { [ \"\${3:-}\" = \"install\" ] || [ \"\${3:-}\" = \"uninstall\" ]; }; then shift 2; /system/bin/sh \"\$HOME/.droidpy_bin/pip\" \"\$@\"; else \"\$PREFIX/bin/python\" \"\$@\"; fi; }",
             "python3() { python \"\$@\"; }",
             "make() { /system/bin/sh \"\$HOME/.droidpy_bin/make\" \"\$@\"; }",
             "droidpy_native() { \"\$PREFIX/bin/python\" \"\$HOME/.droidpy_lib/droidpy_native.py\" \"\$@\"; }",
@@ -1591,9 +1591,8 @@ if not any(isinstance(f, _DroidPySitePackagesCacheRefreshFinder) for f in sys.me
             "if [ -d \"$prefix/etc/tls/certs\" ]; then export SSL_CERT_DIR=\"$prefix/etc/tls/certs\"; else export SSL_CERT_DIR=\"${d}HOME/tmp\"; fi",
             "export PYTHONUSERBASE=\"${pyUserDir.absolutePath}\"",
             "export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1 PIP_NO_CACHE_DIR=1",
-            "if [ \"${d}1\" = \"install\" ]; then",
-            "  shift",
-            "  exec \"${d}PY_BIN\" \"${d}DROID_LIB/droidpy_native.py\" pip-install -- \"${d}@\"",
+            "if [ \"${d}1\" = \"install\" ] || [ \"${d}1\" = \"uninstall\" ]; then",
+            "  exec \"${d}PY_BIN\" \"${d}DROID_LIB/droidpy_native.py\" pip-operation -- \"${d}@\"",
             "fi",
             "exec \"${d}PY_BIN\" -m pip \"${d}@\""
         ).joinToString("\n") + "\n"
@@ -5228,7 +5227,12 @@ def clipboard_set(text):
                 userBase,
                 "lib/python${runtimeInfo.minorVersion}/site-packages"
             )
-            val baseEnvironment = buildEnv()
+            val baseEnvironment = buildEnv().toMutableMap().apply {
+                // The bridge credential is needed by the shell-side pip dispatcher only.
+                // Never pass it into pip, package build backends, or arbitrary setup code.
+                remove("DROIDPY_BRIDGE_URL")
+                remove("DROIDPY_BRIDGE_TOKEN")
+            }
             var activeTermuxProcess: Process? = null
             val manager = TermuxPythonPackageManager(
                 pythonExecutable = pythonExecutable,
