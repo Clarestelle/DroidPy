@@ -16,6 +16,7 @@ on:
       - "gradlew.bat"
       - "scripts/**"
       - ".github/workflows/android.yml"
+      - ".github/workflows/package-compat.yml"
   workflow_dispatch:
 
 concurrency:
