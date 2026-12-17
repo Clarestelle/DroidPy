@@ -37,6 +37,12 @@ class TermuxRuntimeManager(context: Context) {
         get() = terminalHostOrNull() ?: error("Native runtime is not started")
 
     fun initializeAndStart() {
+        val cleanup = LegacyOfficialPythonDataCleanup.cleanup(appContext.filesDir)
+        android.util.Log.i(
+            TAG,
+            "Legacy Official CPython cleanup removedEntries=${cleanup.removedEntries} " +
+                "freedBytes=${cleanup.freedBytes} failures=${cleanup.failures} skipped=${cleanup.skippedTargets}"
+        )
         preparePrefix()
         synchronized(TermuxRuntimeManager::class.java) {
             val existing = retainedBridge
