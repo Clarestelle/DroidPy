@@ -7,14 +7,14 @@ A native Android Python development environment built with Kotlin, Jetpack Compo
 - **Application:** DroidPy 2.0
 - **Repository:** `sumengjin/DroidPy-2.0`
 - **Default branch:** `main`
-- **Latest CI-verified Beta baseline:** build **21646**, from source commit `c2993b9f5695b81d9a65713526a0bfb8a03af237` (Actions run #1646)
+- **Latest CI-verified Beta build:** [check the newest successful GitHub Actions run and Artifact](https://github.com/sumengjin/DroidPy-2.0/actions).
 - **Status:** active development; Beta only, no Stable release published
 - **Android:** minimum API 29 (Android 10+); ARM64 (`arm64-v8a`) package
 - **UI:** Kotlin + Jetpack Compose + Material 3
 - **Stable application ID:** `org.droidpy.next`
 - **Beta application ID:** `org.droidpy.next.beta`
 
-Build 21646 passed the Stable/Beta regression suite and signed APK verification in CI. This does not claim a physical-device test; device verification is tracked separately.
+The Android workflow validates Stable/Beta regression suites, Termux ARM64 bootstrap, APK package/versionCode and APK v2 signature. A green CI run does not imply a physical-device test.
 
 ## Build channels
 
@@ -50,7 +50,7 @@ GitHub Actions builds the signed Beta APK from pushes to `main`. The APK is ARM6
 
 - C++/Rust support currently means project model/storage, templates, tests, and package-catalog groundwork. **A complete native project UI and build/run workflow are not yet implemented.**
 - A Linux CPython smoke test is not proof of Android/Bionic wheel compatibility. See the compatibility matrix for per-package limitations.
-- Beta build 21646 is the latest CI-verified baseline; later source changes require a new successful build, and device verification must be recorded separately.
+- CI success does not imply physical-device verification; device tests must be recorded separately from workflow results.
 - Stable is not released. Do not treat a successful Beta build as a Stable release.
 
 ## Architecture and technical notes
