@@ -52,35 +52,36 @@ jobs:
             exit 1
           fi
 
-          # A source commit can accidentally restore an older counter file.
-          # Never reuse a versionCode that was already allocated on main.
-          HISTORICAL_MAX_VERSION_CODE="$(
-            git log origin/main --format=%s --grep='^ci: allocate Beta versionCode ' |
-              sed -nE 's/^ci: allocate Beta versionCode ([0-9]+)$/\1/p' |
-              sort -n |
-              tail -n1
+          # A rerun of the same Actions run must reuse its original versionCode.
+          # A genuinely new run receives exactly one increment.
+          RUN_ID="${GITHUB_RUN_ID:?Missing GitHub Actions run id}"
+          EXISTING_VERSION_CODE="$(
+            git log origin/main --format=%s |
+              grep -F " for run ${RUN_ID}" |
+              sed -nE "s/^ci: allocate Beta versionCode ([0-9]+) for run ${RUN_ID}$/\\1/p" |
+              head -n1
           )"
-          if [[ "$HISTORICAL_MAX_VERSION_CODE" =~ ^[0-9]+$ ]] &&
-            [ "$HISTORICAL_MAX_VERSION_CODE" -gt "$CURRENT_VERSION_CODE" ]; then
-            echo "::warning::Persisted Beta versionCode $CURRENT_VERSION_CODE is behind allocated history $HISTORICAL_MAX_VERSION_CODE; using the historical maximum."
-            CURRENT_VERSION_CODE="$HISTORICAL_MAX_VERSION_CODE"
-          fi
 
-          NEXT_VERSION_CODE=$((CURRENT_VERSION_CODE + 1))
-          if [ "$NEXT_VERSION_CODE" -gt 2100000000 ]; then
-            echo "::error::Beta versionCode exceeds Android's supported range"
-            exit 1
-          fi
+          if [[ "$EXISTING_VERSION_CODE" =~ ^[0-9]+$ ]]; then
+            NEXT_VERSION_CODE="$EXISTING_VERSION_CODE"
+            echo "Reusing Beta versionCode=$NEXT_VERSION_CODE for rerun of Actions run $RUN_ID"
+          else
+            NEXT_VERSION_CODE=$((CURRENT_VERSION_CODE + 1))
+            if [ "$NEXT_VERSION_CODE" -gt 2100000000 ]; then
+              echo "::error::Beta versionCode exceeds Android's supported range"
+              exit 1
+            fi
 
-          printf '%s\n' "$NEXT_VERSION_CODE" > "$VERSION_FILE"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$VERSION_FILE"
-          git commit -m "ci: allocate Beta versionCode $NEXT_VERSION_CODE"
-          git push origin HEAD:main
+            printf '%s\\n' "$NEXT_VERSION_CODE" > "$VERSION_FILE"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$VERSION_FILE"
+            git commit -m "ci: allocate Beta versionCode $NEXT_VERSION_CODE for run $RUN_ID"
+            git push origin HEAD:main
+            echo "Allocated new Beta versionCode=$NEXT_VERSION_CODE for Actions run $RUN_ID"
+          fi
 
           echo "version_code=$NEXT_VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "Allocated Beta versionCode=$NEXT_VERSION_CODE"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
