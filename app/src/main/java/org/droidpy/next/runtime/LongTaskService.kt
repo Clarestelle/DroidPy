@@ -17,8 +17,10 @@ import android.os.Messenger
 import android.os.Process
 import androidx.core.app.NotificationCompat
 import java.io.File
+import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
@@ -191,8 +193,18 @@ class LongTaskService : Service() {
 
         val scriptPath = payload.getString(PythonRuntimeIpc.KEY_SCRIPT_PATH).orEmpty()
         val workingPath = payload.getString(PythonRuntimeIpc.KEY_WORKING_DIRECTORY).orEmpty()
-        val arguments = parseStringArray(payload.getString(PythonRuntimeIpc.KEY_ARGUMENTS_JSON))
-        val searchPaths = parseStringArray(payload.getString(PythonRuntimeIpc.KEY_SCRIPT_SEARCH_PATHS_JSON))
+        val parsedArrays = runCatching {
+            parseStringArray(payload.getString(PythonRuntimeIpc.KEY_ARGUMENTS_JSON), MAX_ARGUMENTS) to
+                parseStringArray(payload.getString(PythonRuntimeIpc.KEY_SCRIPT_SEARCH_PATHS_JSON), MAX_SEARCH_PATHS)
+        }.getOrElse { error ->
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTE_ACCEPTED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, error.message ?: "Invalid Python execution arguments")
+            }
+            return
+        }
+        val arguments = parsedArrays.first
+        val searchPaths = parsedArrays.second
         val bridgeUrl = payload.getString(PythonRuntimeIpc.KEY_BRIDGE_URL).orEmpty()
         val bridgeToken = payload.getString(PythonRuntimeIpc.KEY_BRIDGE_TOKEN).orEmpty()
 
@@ -244,7 +256,8 @@ class LongTaskService : Service() {
             putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, true)
         }
 
-        runtimeExecutor.execute {
+        try {
+            runtimeExecutor.execute {
             try {
                 val session = runtimeHost?.requireSession()
                     ?: throw IllegalStateException("Official CPython is not initialized in :python")
@@ -277,12 +290,20 @@ class LongTaskService : Service() {
                     putInt(PythonRuntimeIpc.KEY_EXIT_CODE, 1)
                     putString(
                         PythonRuntimeIpc.KEY_ERROR,
-                        "\${error.javaClass.simpleName}: \${error.message.orEmpty()}".take(1000)
+                        "${error.javaClass.simpleName}: ${error.message.orEmpty()}".take(1000)
                     )
                 }
             } finally {
                 activeExecutionCancelled.compareAndSet(cancellation, null)
                 activeExecutionId.compareAndSet(requestId, null)
+            }
+            }
+        } catch (error: RejectedExecutionException) {
+            activeExecutionCancelled.compareAndSet(cancellation, null)
+            activeExecutionId.compareAndSet(requestId, null)
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTION_COMPLETED, requestId) {
+                putInt(PythonRuntimeIpc.KEY_EXIT_CODE, 1)
+                putString(PythonRuntimeIpc.KEY_ERROR, "Python service is shutting down")
             }
         }
     }
@@ -348,10 +369,11 @@ class LongTaskService : Service() {
         requestId.isNotBlank() &&
             payload.getInt(PythonRuntimeIpc.KEY_PROTOCOL_VERSION, -1) == PythonRuntimeIpc.PROTOCOL_VERSION
 
-    private fun parseStringArray(encoded: String?): List<String> {
+    private fun parseStringArray(encoded: String?, maxItems: Int): List<String> {
         if (encoded.isNullOrBlank()) return emptyList()
+        require(encoded.length <= MAX_JSON_CHARS) { "Python request array is too large" }
         val array = JSONArray(encoded)
-        require(array.length() <= MAX_SEARCH_PATHS) { "Python request contains too many search paths or arguments" }
+        require(array.length() <= maxItems) { "Python request contains too many entries" }
         return (0 until array.length()).map { index ->
             array.getString(index).also {
                 require(it.isNotBlank() && it.length <= 8192) { "Python request contains an invalid path or argument" }
@@ -382,8 +404,19 @@ class LongTaskService : Service() {
         return canonical
     }
 
-    private fun isLoopbackBridgeUrl(value: String): Boolean =
-        value.isEmpty() || value.startsWith("http://127.0.0.1:") || value.startsWith("http://localhost:")
+    private fun isLoopbackBridgeUrl(value: String): Boolean {
+        if (value.isEmpty()) return true
+        return runCatching {
+            val uri = URI(value)
+            uri.scheme == "http" &&
+                (uri.host == "127.0.0.1" || uri.host == "localhost") &&
+                uri.userInfo == null &&
+                uri.port in 1..65535 &&
+                (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") &&
+                uri.rawQuery == null &&
+                uri.rawFragment == null
+        }.getOrDefault(false)
+    }
 
     private fun handleClose(request: Message) {
         val replyTo = request.replyTo ?: return
@@ -449,6 +482,8 @@ class LongTaskService : Service() {
     companion object {
         private const val MAX_OUTPUT_CHARS = 16 * 1024
         private const val MAX_INPUT_CHARS = 64 * 1024
+        private const val MAX_JSON_CHARS = 1024 * 1024
+        private const val MAX_ARGUMENTS = 128
         private const val MAX_SEARCH_PATHS = 64
 
         const val ACTION_START = "org.droidpy.next.action.START_LONG_TASK"
