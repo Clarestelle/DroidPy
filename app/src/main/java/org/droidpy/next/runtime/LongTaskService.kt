@@ -53,6 +53,10 @@ class LongTaskService : Service() {
                             putInt(PythonRuntimeIpc.KEY_PROTOCOL_VERSION, PythonRuntimeIpc.PROTOCOL_VERSION)
                             putInt(PythonRuntimeIpc.KEY_PROCESS_ID, Process.myPid())
                             putString(PythonRuntimeIpc.KEY_PROCESS_NAME, Application.getProcessName())
+                            putBoolean(
+                                PythonRuntimeIpc.KEY_INPUT_READY,
+                                runtimeHost?.let { host -> runCatching { host.requireSession().isInputReady }.getOrDefault(false) } ?: false
+                            )
                             message.data.getString(PythonRuntimeIpc.KEY_REQUEST_ID)?.let {
                                 putString(PythonRuntimeIpc.KEY_REQUEST_ID, it)
                             }
