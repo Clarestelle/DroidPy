@@ -5982,10 +5982,12 @@ def clipboard_set(text):
             val pkgInventory = collectInstalledPkgInventory()
             val provider = if (usedOfficialPythonRuntime) "official-jni" else "termux"
             if (pipInventory.complete && pkgInventory.complete) {
+                // Script reconciliation is automatic: an empty inventory must not
+                // erase a previously saved package list. Explicit uninstall and manual
+                // backup-save flows retain their intentional shrink behavior.
                 val saved = savePackageBackupSnapshot(
                     pipInventory = pipInventory,
-                    pkgInventory = pkgInventory,
-                    forceShrink = true
+                    pkgInventory = pkgInventory
                 )
                 appendNativeLog(
                     "Package",
