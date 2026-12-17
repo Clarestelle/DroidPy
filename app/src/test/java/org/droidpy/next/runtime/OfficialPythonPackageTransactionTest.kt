@@ -244,7 +244,6 @@ class OfficialPythonPackageTransactionTest {
                 },
                 runtimePythonVersions = setOf("3.14.10", "3.15.3"),
                 evaluateRequiresPython = { _, versions -> versions.associateWith { true } },
-                sharedOwnerPackageNames = { setOf("httpx") },
                 publishShared = { _, plan -> sharedPlan = plan },
                 publish = { _, plan, _ -> overlayPlan = plan }
             )
@@ -259,6 +258,92 @@ class OfficialPythonPackageTransactionTest {
             )
             assertEquals(listOf("bin/httpx"), sharedPlan?.runtimeSpecificFiles?.map { it.relativePath })
             assertEquals(null, overlayPlan)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun existingRegisteredOverlayCanBeMigratedToSharedByPublisher() {
+        val root = Files.createTempDirectory("droidpy-package-overlay-to-shared").toFile()
+        try {
+            val overlay = File(root, "overlay").apply { mkdirs() }
+            val oldPackageFile = File(overlay, "demo/__init__.py").apply {
+                parentFile?.mkdirs()
+                writeText("value = 1\\n")
+            }
+            val oldRecordFile = File(overlay, "demo-1.0.dist-info/RECORD").apply {
+                parentFile?.mkdirs()
+                writeText("demo/__init__.py,,\\ndemo-1.0.dist-info/RECORD,,")
+            }
+            val oldPlan = PythonStagedDistributionPlanner.DistributionPlan(
+                distribution = "demo",
+                version = "1.0",
+                placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
+                reason = "previous runtime-specific installation",
+                files = listOf(
+                    PythonStagedDistributionPlanner.PlannedFile(oldPackageFile, "demo/__init__.py", null, null),
+                    PythonStagedDistributionPlanner.PlannedFile(
+                        oldRecordFile, "demo-1.0.dist-info/RECORD", null, null
+                    )
+                )
+            )
+            PythonRuntimeOverlayRegistry(overlay).registerInstalled(
+                plan = oldPlan,
+                promotedFiles = listOf(oldPackageFile, oldRecordFile)
+            )
+
+            val stagingRoot = File(root, "staging").apply { mkdirs() }
+            var sharedPlan: PythonStagedDistributionPlanner.DistributionPlan? = null
+            var overlayPublicationAttempted = false
+            val transaction = OfficialPythonPackageTransaction(
+                runtimeSitePackages = overlay,
+                stagingRoot = stagingRoot,
+                installToStaging = { _, staging, _, _, _, _ ->
+                    File(staging, "demo/__init__.py").apply {
+                        parentFile?.mkdirs()
+                        writeText("value = 2\\n")
+                    }
+                    File(staging, "demo-2.0.dist-info/RECORD").apply {
+                        parentFile?.mkdirs()
+                        writeText("demo/__init__.py,,\\ndemo-2.0.dist-info/RECORD,,")
+                    }
+                    0
+                },
+                discover = { staging ->
+                    val record = File(staging, "demo-2.0.dist-info/RECORD")
+                    listOf(
+                        PythonStagedDistributionPlanner.StagedDistribution(
+                            inspection = PythonWheelCompatibilityInspector.Inspection(
+                                "demo",
+                                "2.0",
+                                null,
+                                PythonWheelCompatibilityInspector.Placement.SHARED_PURE_PYTHON_CANDIDATE,
+                                null
+                            ),
+                            manifest = PythonInstalledDistributionRecord.read(staging, record)
+                        )
+                    )
+                },
+                runtimePythonVersions = setOf("3.14.10", "3.15.3"),
+                evaluateRequiresPython = { _, versions -> versions.associateWith { true } },
+                publishShared = { _, plan ->
+                    sharedPlan = plan
+                    PythonRuntimeOverlayRegistry(overlay).uninstall(plan.distribution)
+                },
+                publish = { _, _, _ -> overlayPublicationAttempted = true }
+            )
+
+            val result = transaction.install("demo", true, false, {})
+
+            assertEquals(0, result.exitCode)
+            assertEquals(PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON, sharedPlan?.placement)
+            assertEquals(
+                emptyList<PythonRuntimeOverlayRegistry.InstalledDistribution>(),
+                PythonRuntimeOverlayRegistry(overlay).installedDistributions()
+            )
+            assertFalse(oldPackageFile.exists())
+            assertFalse(overlayPublicationAttempted)
         } finally {
             root.deleteRecursively()
         }

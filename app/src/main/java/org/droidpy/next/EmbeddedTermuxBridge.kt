@@ -25,6 +25,7 @@ import org.droidpy.next.runtime.PythonRuntimeOverlayInstaller
 import org.droidpy.next.runtime.PythonStagedDistributionPlanner
 import org.droidpy.next.runtime.PythonSharedPackageUninstaller
 import org.droidpy.next.runtime.PythonSharedPackageOwnerReconciler
+import org.droidpy.next.runtime.PythonSharedPackageOwnerEligibility
 import org.droidpy.next.runtime.TermuxPythonPackageManager
 
 import android.Manifest
@@ -4905,6 +4906,14 @@ def clipboard_set(text):
                     val runtimeIdentities = installedRuntimeSnapshot.installed.associateWith(
                         ::officialPythonPackageIdentityFor
                     )
+                    val runtimeSitePackagesByEnvironmentId = runtimeIdentities.values
+                        .associate { identity ->
+                            layout.environmentIdFor(identity) to
+                                layout.directoriesFor(identity).runtimeSitePackages
+                        }
+                        .toMutableMap()
+                    runtimeSitePackagesByEnvironmentId[requestingEnvironmentId] =
+                        directories.runtimeSitePackages
                     val runtimeVersionsByEnvironmentId = runtimeIdentities.entries
                         .groupBy { (_, identity) -> layout.environmentIdFor(identity) }
                         .mapValues { (_, entries) ->
@@ -4927,6 +4936,10 @@ def clipboard_set(text):
                     if (legacyRuntimeInfo != null && legacyEnvironmentId != null) {
                         runtimeVersionsByEnvironmentId[legacyEnvironmentId] =
                             setOf(legacyRuntimeInfo.version)
+                        legacyRuntimeIdentity?.let { identity ->
+                            runtimeSitePackagesByEnvironmentId[legacyEnvironmentId] =
+                                layout.directoriesFor(identity).runtimeSitePackages
+                        }
                     }
                     val knownRuntimeOwnerIds = (
                         runtimeIdentities.values.map(layout::environmentIdFor).toSet() +
@@ -5004,9 +5017,6 @@ def clipboard_set(text):
                         evaluateRequiresPython = { specifier, versions ->
                             requiresPythonEvaluator.evaluate(specifier, versions)
                         },
-                        sharedOwnerPackageNames = {
-                            sharedRegistry.packagesFor(requestingEnvironmentId).map { it.name }.toSet()
-                        },
                         existingSharedPaths = { replacingPackageNames ->
                             sharedRegistry.existingInstalledPaths(
                                 excludingEnvironmentId = requestingEnvironmentId,
@@ -5014,16 +5024,40 @@ def clipboard_set(text):
                             )
                         },
                         publishShared = { staging, plan ->
+                            val normalizedName = plan.distribution.lowercase().replace(Regex("[-_.]+"), "-")
+                            val overlayPackageNamesByEnvironmentId = runtimeSitePackagesByEnvironmentId.mapValues {
+                                (_, sitePackages) ->
+                                runCatching {
+                                    PythonRuntimeOverlayRegistry(sitePackages)
+                                        .installedDistributions()
+                                        .map { it.name }
+                                        .toSet()
+                                }.getOrElse { setOf(normalizedName) }
+                            }
+                            val eligibleSharedOwnerEnvironmentIds =
+                                PythonSharedPackageOwnerEligibility.resolve(
+                                    requestingEnvironmentId = requestingEnvironmentId,
+                                    compatibleEnvironmentIds = sharedOwnerEnvironmentIds,
+                                    overlayPackageNamesByEnvironmentId = overlayPackageNamesByEnvironmentId,
+                                    packageName = normalizedName
+                                )
+                            val deferredOverlayOwners =
+                                sharedOwnerEnvironmentIds - eligibleSharedOwnerEnvironmentIds
+                            if (deferredOverlayOwners.isNotEmpty()) {
+                                appendNativeLog(
+                                    "PythonPackage",
+                                    "Shared package deferred owners with existing overlays count=${deferredOverlayOwners.size}"
+                                )
+                            }
                             val sharedResult = PythonSharedPackageInstaller(sharedRegistry).install(
                                 stagingDirectory = staging,
                                 plan = plan,
                                 sharedSitePackages = directories.sharedPurePython,
                                 environmentId = requestingEnvironmentId,
                                 compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython(),
-                                additionalEnvironmentIds = sharedOwnerEnvironmentIds - requestingEnvironmentId
+                                additionalEnvironmentIds = eligibleSharedOwnerEnvironmentIds - requestingEnvironmentId
                             )
                             val overlayRegistry = PythonRuntimeOverlayRegistry(directories.runtimeSitePackages)
-                            val normalizedName = plan.distribution.lowercase().replace(Regex("[-_.]+"), "-")
                             val existingOverlay = overlayRegistry.installedDistributions()
                                 .any { it.name == normalizedName }
                             if (plan.runtimeSpecificFiles.isNotEmpty()) {
@@ -5306,6 +5340,14 @@ def clipboard_set(text):
             val runtimeIdentities = installedRuntimeSnapshot.installed.associateWith(
                 ::officialPythonPackageIdentityFor
             )
+            val runtimeSitePackagesByEnvironmentId = runtimeIdentities.values
+                .associate { identity ->
+                    layout.environmentIdFor(identity) to
+                        layout.directoriesFor(identity).runtimeSitePackages
+                }
+                .toMutableMap()
+            runtimeSitePackagesByEnvironmentId[requestingEnvironmentId] =
+                directories.runtimeSitePackages
             val runtimeVersionsByEnvironmentId = runtimeIdentities.entries
                 .groupBy { (_, identity) -> layout.environmentIdFor(identity) }
                 .mapValues { (_, entries) ->
@@ -5379,9 +5421,6 @@ def clipboard_set(text):
                     evaluateRequiresPython = { specifier, versions ->
                         manager.evaluateRequiresPython(specifier, versions)
                     },
-                    sharedOwnerPackageNames = {
-                        sharedRegistry.packagesFor(requestingEnvironmentId).map { it.name }.toSet()
-                    },
                     existingSharedPaths = { replacingPackageNames ->
                         sharedRegistry.existingInstalledPaths(
                             excludingEnvironmentId = requestingEnvironmentId,
@@ -5389,16 +5428,40 @@ def clipboard_set(text):
                         )
                     },
                     publishShared = { staging, plan ->
+                        val normalizedName = plan.distribution.lowercase().replace(Regex("[-_.]+"), "-")
+                        val overlayPackageNamesByEnvironmentId = runtimeSitePackagesByEnvironmentId.mapValues {
+                            (_, sitePackages) ->
+                            runCatching {
+                                PythonRuntimeOverlayRegistry(sitePackages)
+                                    .installedDistributions()
+                                    .map { it.name }
+                                    .toSet()
+                            }.getOrElse { setOf(normalizedName) }
+                        }
+                        val eligibleSharedOwnerEnvironmentIds =
+                            PythonSharedPackageOwnerEligibility.resolve(
+                                requestingEnvironmentId = requestingEnvironmentId,
+                                compatibleEnvironmentIds = sharedOwnerEnvironmentIds,
+                                overlayPackageNamesByEnvironmentId = overlayPackageNamesByEnvironmentId,
+                                packageName = normalizedName
+                            )
+                        val deferredOverlayOwners =
+                            sharedOwnerEnvironmentIds - eligibleSharedOwnerEnvironmentIds
+                        if (deferredOverlayOwners.isNotEmpty()) {
+                            appendNativeLog(
+                                "PythonPackage",
+                                "Termux shared package deferred owners with existing overlays count=${deferredOverlayOwners.size}"
+                            )
+                        }
                         val sharedResult = PythonSharedPackageInstaller(sharedRegistry).install(
                             stagingDirectory = staging,
                             plan = plan,
                             sharedSitePackages = directories.sharedPurePython,
                             environmentId = requestingEnvironmentId,
                             compatibilityKey = PythonSharedPackageCompatibilityKey.universalPurePython(),
-                            additionalEnvironmentIds = sharedOwnerEnvironmentIds - requestingEnvironmentId
+                            additionalEnvironmentIds = eligibleSharedOwnerEnvironmentIds - requestingEnvironmentId
                         )
                         val overlayRegistry = PythonRuntimeOverlayRegistry(directories.runtimeSitePackages)
-                        val normalizedName = plan.distribution.lowercase().replace(Regex("[-_.]+"), "-")
                         val existingOverlay = overlayRegistry.installedDistributions()
                             .any { it.name == normalizedName }
                         if (plan.runtimeSpecificFiles.isNotEmpty()) {

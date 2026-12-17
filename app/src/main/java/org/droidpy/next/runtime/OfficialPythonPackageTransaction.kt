@@ -25,7 +25,6 @@ internal class OfficialPythonPackageTransaction(
     private val runtimePythonVersions: Set<String> = emptySet(),
     private val evaluateRequiresPython: ((specifier: String, versions: Set<String>) -> Map<String, Boolean>)? = null,
     private val existingSharedPaths: ((replacingPackageNames: Set<String>) -> Set<String>)? = null,
-    private val sharedOwnerPackageNames: (() -> Set<String>)? = null,
     private val publishShared: ((
         stagingDirectory: File,
         plan: PythonStagedDistributionPlanner.DistributionPlan
@@ -113,30 +112,13 @@ internal class OfficialPythonPackageTransaction(
             require(plans.isNotEmpty()) { "No installable distributions were discovered" }
 
             val registry = PythonRuntimeOverlayRegistry(runtimeSitePackages)
-            val sharedOwnedNames = sharedOwnerPackageNames?.invoke()
-                .orEmpty()
-                .map(::normalizeName)
-                .toSet()
             val overlayRegisteredNames = registry.installedDistributions()
                 .map { normalizeName(it.name) }
                 .toSet()
-            val blockingRegisteredNames = overlayRegisteredNames - sharedOwnedNames
 
-            plans.forEach { originalPlan ->
-                // Keep an existing overlay package in that overlay. Moving it to shared storage
-                // before safely releasing its old RECORD-owned files could shadow the new copy.
-                val plan = if (
-                    originalPlan.placement == PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON &&
-                    normalizeName(originalPlan.distribution) in blockingRegisteredNames
-                ) {
-                    originalPlan.copy(
-                        placement = PythonStagedDistributionPlanner.Placement.RUNTIME_OVERLAY,
-                        reason = "Existing runtime overlay retained to prevent stale import shadowing",
-                        files = originalPlan.files + originalPlan.runtimeSpecificFiles,
-                        runtimeSpecificFiles = emptyList()
-                    )
-                } else originalPlan
-
+            // Shared publication commits the common copy first; its provider callback then
+            // retires this runtime's previous overlay copy through the rollback-safe journal.
+            plans.forEach { plan ->
                 if (
                     plan.placement == PythonStagedDistributionPlanner.Placement.SHARED_PURE_PYTHON &&
                     publishShared != null
