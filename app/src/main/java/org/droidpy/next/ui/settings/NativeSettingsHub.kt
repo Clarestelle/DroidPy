@@ -51,6 +51,7 @@ fun NativeSettingsHub(
     // Single-purpose categories open their actual screen directly from the Settings index.
     // The content pane still opens on Appearance by default, but that default
     // must not look like a user-selected category.
+    val directCategories = setOf("套件管理", "日誌管理", "關於 DroidPy")
     var category by remember {
         mutableStateOf(initialCategory
             ?.takeIf { it in settingsCategoryTitles && it !in directCategories }
