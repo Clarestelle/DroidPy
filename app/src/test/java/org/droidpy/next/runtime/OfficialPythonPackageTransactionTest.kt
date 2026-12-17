@@ -270,11 +270,11 @@ class OfficialPythonPackageTransactionTest {
             val overlay = File(root, "overlay").apply { mkdirs() }
             val oldPackageFile = File(overlay, "demo/__init__.py").apply {
                 parentFile?.mkdirs()
-                writeText("value = 1\\n")
+                writeText("value = 1\n")
             }
             val oldRecordFile = File(overlay, "demo-1.0.dist-info/RECORD").apply {
                 parentFile?.mkdirs()
-                writeText("demo/__init__.py,,\\ndemo-1.0.dist-info/RECORD,,")
+                writeText("demo/__init__.py,,\ndemo-1.0.dist-info/RECORD,,")
             }
             val oldPlan = PythonStagedDistributionPlanner.DistributionPlan(
                 distribution = "demo",
@@ -302,11 +302,11 @@ class OfficialPythonPackageTransactionTest {
                 installToStaging = { _, staging, _, _, _, _ ->
                     File(staging, "demo/__init__.py").apply {
                         parentFile?.mkdirs()
-                        writeText("value = 2\\n")
+                        writeText("value = 2\n")
                     }
                     File(staging, "demo-2.0.dist-info/RECORD").apply {
                         parentFile?.mkdirs()
-                        writeText("demo/__init__.py,,\\ndemo-2.0.dist-info/RECORD,,")
+                        writeText("demo/__init__.py,,\ndemo-2.0.dist-info/RECORD,,")
                     }
                     0
                 },
