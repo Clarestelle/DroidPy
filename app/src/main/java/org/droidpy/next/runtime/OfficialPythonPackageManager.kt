@@ -2,6 +2,7 @@ package org.droidpy.next.runtime
 
 import java.io.File
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Runs pip commands inside the selected official CPython session.
@@ -88,11 +89,11 @@ internal class OfficialPythonPackageManager(
 
     fun listInstalled(): List<InstalledPackage> {
         val packagesBySearchPath = pipModuleSearchPaths.map { path ->
-            val result = executeCaptured(buildListInstalledArguments(listOf(path)))
+            val result = executeSourceCaptured(buildInstalledInventorySource(path))
             check(result.exitCode == 0) {
-                "pip inventory failed for ${path.name} (exit=${result.exitCode}): ${result.output.take(1200)}"
+                "Python package inventory failed for ${path.name} (exit=${result.exitCode}): ${result.output.takeLast(4000)}"
             }
-            parseInstalledPackages(result.output)
+            parseInstalledPackageInventory(result.output)
         }
         return prioritizeInstalledPackagesBySearchPath(packagesBySearchPath)
     }
@@ -125,15 +126,57 @@ internal class OfficialPythonPackageManager(
         return CommandResult(exitCode, output.toString())
     }
 
+    private fun executeSourceCaptured(source: String): CommandResult {
+        val output = StringBuilder()
+        val exitCode = session.executeSource(source, workingDirectory) { output.append(it) }
+        return CommandResult(exitCode, output.toString())
+    }
+
     private data class CommandResult(val exitCode: Int, val output: String)
 
     companion object {
-        internal fun buildListInstalledArguments(paths: List<File>): List<String> = buildList {
-            add("list")
-            add("--format=json")
-            paths.distinctBy { it.canonicalPath }.forEach { path ->
-                addAll(listOf("--path", path.canonicalPath))
-            }
+        /**
+         * Reads installed distributions directly from their metadata directories.
+         * This avoids pip's JSON formatter inside the long-lived embedded interpreter.
+         */
+        internal fun buildInstalledInventorySource(path: File): String {
+            val pathLiteral = JSONObject.quote(path.canonicalPath)
+            return """
+                import importlib.metadata
+                import json
+                import sys
+
+                _droidpy_package_path = $pathLiteral
+                if _droidpy_package_path not in sys.path:
+                    sys.path.insert(0, _droidpy_package_path)
+
+                _droidpy_packages = []
+                for _droidpy_distribution in importlib.metadata.distributions(
+                    path=[_droidpy_package_path]
+                ):
+                    try:
+                        _droidpy_name = _droidpy_distribution.metadata.get("Name")
+                        _droidpy_version = _droidpy_distribution.version
+                        if _droidpy_name and _droidpy_version:
+                            _droidpy_packages.append({
+                                "name": str(_droidpy_name),
+                                "version": str(_droidpy_version)
+                            })
+                    except Exception:
+                        continue
+
+                _droidpy_packages.sort(
+                    key=lambda item: item["name"].casefold()
+                )
+                print(
+                    "DROIDPY_PACKAGE_INVENTORY="
+                    + json.dumps(
+                        _droidpy_packages,
+                        ensure_ascii=True,
+                        separators=(",", ":")
+                    )
+                )
+            """.trimIndent()
         }
 
         internal fun buildListOutdatedArguments(paths: List<File>, trustedHost: Boolean): List<String> = buildList {
@@ -250,6 +293,15 @@ internal class OfficialPythonPackageManager(
             .distinctBy { normalizePackageName(it.name) }
             .sortedBy { it.name.lowercase() }
 
+        internal fun parseInstalledPackageInventory(output: String): List<InstalledPackage> {
+            val payload = output.lineSequence()
+                .map { it.trim() }
+                .lastOrNull { it.startsWith(INSTALLED_INVENTORY_MARKER) }
+                ?.removePrefix(INSTALLED_INVENTORY_MARKER)
+                ?: throw IllegalArgumentException("Python returned no package inventory marker")
+            return parseInstalledPackages(payload)
+        }
+
         internal fun parseInstalledPackages(output: String): List<InstalledPackage> {
             val array = parsePackageArray(output)
             return (0 until array.length()).mapNotNull { index ->
@@ -275,6 +327,8 @@ internal class OfficialPythonPackageManager(
                 if (current == latest) null else OutdatedPackage(name, current, latest)
             }.sortedBy { it.name.lowercase() }
         }
+
+        private const val INSTALLED_INVENTORY_MARKER = "DROIDPY_PACKAGE_INVENTORY="
 
         private fun parsePackageArray(output: String): JSONArray {
             val start = output.indexOf('[')

@@ -174,22 +174,43 @@ class OfficialPythonPackageManagerTest {
     }
 
     @Test
-    fun listsPackagesFromRuntimeOverlayAndEveryOwnedSharedDirectory() {
+    fun buildsMetadataInventoryProbeForEachSelectedPackageDirectory() {
+        val root = java.nio.file.Files.createTempDirectory("droidpy-package-list-paths").toFile()
+        try {
+            val overlay = java.io.File(root, "overlay with spaces").apply { mkdirs() }
+            val source = OfficialPythonPackageManager.buildInstalledInventorySource(overlay)
+
+            assertTrue(source.contains("import importlib.metadata"))
+            assertTrue(source.contains(overlay.canonicalPath))
+            assertTrue(source.contains("importlib.metadata.distributions"))
+            assertTrue(source.contains("DROIDPY_PACKAGE_INVENTORY="))
+            assertFalse(source.contains("pip list"))
+            assertFalse(source.contains("--format=json"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun parsesMetadataInventoryMarkerAndPackageVersions() {
+        val packages = OfficialPythonPackageManager.parseInstalledPackageInventory(
+            """startup output
+            DROIDPY_PACKAGE_INVENTORY=[{"name":"HTTPX","version":"0.28.1"},{"name":"idna","version":"3.10"}]
+            """.trimIndent()
+        )
+
+        assertEquals(listOf("HTTPX", "idna"), packages.map { it.name })
+        assertEquals("0.28.1", packages.first().version)
+    }
+
+    @Test
+    fun buildsOutdatedPackageQueryForEveryOwnedSharedDirectory() {
         val root = java.nio.file.Files.createTempDirectory("droidpy-package-list-paths").toFile()
         try {
             val overlay = java.io.File(root, "overlay").apply { mkdirs() }
             val sharedA = java.io.File(root, "shared-a").apply { mkdirs() }
             val sharedB = java.io.File(root, "shared-b").apply { mkdirs() }
 
-            assertEquals(
-                listOf(
-                    "list", "--format=json",
-                    "--path", overlay.canonicalPath,
-                    "--path", sharedA.canonicalPath,
-                    "--path", sharedB.canonicalPath
-                ),
-                OfficialPythonPackageManager.buildListInstalledArguments(listOf(overlay, sharedA, sharedB))
-            )
             assertEquals(
                 listOf(
                     "list", "--outdated", "--format=json",
