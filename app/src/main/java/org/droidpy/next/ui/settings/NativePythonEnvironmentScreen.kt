@@ -82,8 +82,8 @@ fun NativePythonEnvironmentScreen(
         Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (zh) "Termux Python 狀態" else "Termux Python status", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                if (zh) "查看舊版內嵌 Termux Python 的執行狀態；官方 CPython 版本請從「官方 Python 安裝」管理。"
-                else "Manage DroidPy's embedded Termux Python runtime and view its native bridge status.",
+                if (zh) "查看 DroidPy 內嵌 Termux Python 的執行狀態與診斷資訊。"
+                else "View the status and diagnostics for DroidPy's embedded Termux Python runtime.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Card(
