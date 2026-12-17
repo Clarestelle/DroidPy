@@ -57,9 +57,14 @@ jobs:
           RUN_ID="${GITHUB_RUN_ID:?Missing GitHub Actions run id}"
           EXISTING_VERSION_CODE="$(
             git log origin/main --format=%s |
-              grep -F " for run ${RUN_ID}" |
-              sed -nE "s/^ci: allocate Beta versionCode ([0-9]+) for run ${RUN_ID}$/\\1/p" |
-              head -n1
+              awk -v run_id="$RUN_ID" '
+                $0 ~ "^ci: allocate Beta versionCode [0-9]+ for run " run_id "$" {
+                  sub(/^ci: allocate Beta versionCode /, "")
+                  sub(" for run " run_id "$", "")
+                  print
+                  exit
+                }
+              '
           )"
 
           if [[ "$EXISTING_VERSION_CODE" =~ ^[0-9]+$ ]]; then
@@ -68,11 +73,11 @@ jobs:
           else
             NEXT_VERSION_CODE=$((CURRENT_VERSION_CODE + 1))
             if [ "$NEXT_VERSION_CODE" -gt 2100000000 ]; then
-              echo "::error::Beta versionCode exceeds Android's supported range"
+              echo "::error::Beta versionCode exceeds Android supported range"
               exit 1
             fi
 
-            printf '%s\\n' "$NEXT_VERSION_CODE" > "$VERSION_FILE"
+            printf '%s\n' "$NEXT_VERSION_CODE" > "$VERSION_FILE"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add "$VERSION_FILE"
@@ -80,7 +85,6 @@ jobs:
             git push origin HEAD:main
             echo "Allocated new Beta versionCode=$NEXT_VERSION_CODE for Actions run $RUN_ID"
           fi
-
           echo "version_code=$NEXT_VERSION_CODE" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
