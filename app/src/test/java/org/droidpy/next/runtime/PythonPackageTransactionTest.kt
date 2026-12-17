@@ -7,7 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class OfficialPythonPackageTransactionTest {
+class PythonPackageTransactionTest {
     @Test
     fun batchUpgradeStopsOnFirstFailureAndKeepsEarlierSuccessfulPublications() {
         val root = Files.createTempDirectory("droidpy-package-batch-upgrade").toFile()
@@ -17,13 +17,13 @@ class OfficialPythonPackageTransactionTest {
             val requested = mutableListOf<String>()
             val published = mutableListOf<String>()
             var currentPackage = ""
-            val transaction = OfficialPythonPackageTransaction(
+            val transaction = PythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
                 installToStaging = { name, staging, _, _, _, _ ->
                     requested += name
                     currentPackage = name
-                    if (name == "beta") return@OfficialPythonPackageTransaction 19
+                    if (name == "beta") return@PythonPackageTransaction 19
                     val metadata = File(staging, "$name-1.0.dist-info").apply { mkdirs() }
                     File(staging, "$name.py").writeText("value = 1")
                     File(metadata, "RECORD").writeText("")
@@ -75,7 +75,7 @@ class OfficialPythonPackageTransactionTest {
             val stagingRoot = File(root, "staging").apply { mkdirs() }
             var discovered = false
             var published = false
-            val transaction = OfficialPythonPackageTransaction(
+            val transaction = PythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
                 installToStaging = { _, staging, _, _, _, _ ->
@@ -109,7 +109,7 @@ class OfficialPythonPackageTransactionTest {
             val overlay = File(root, "overlay").apply { mkdirs() }
             val stagingRoot = File(root, "staging").apply { mkdirs() }
             var published = false
-            val transaction = OfficialPythonPackageTransaction(
+            val transaction = PythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
                 installToStaging = { _, _, _, _, _, _ -> 0 },
@@ -136,7 +136,7 @@ class OfficialPythonPackageTransactionTest {
             val overlay = File(root, "overlay").apply { mkdirs() }
             val stagingRoot = File(root, "staging").apply { mkdirs() }
             var publishedPlan: PythonStagedDistributionPlanner.DistributionPlan? = null
-            val transaction = OfficialPythonPackageTransaction(
+            val transaction = PythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
                 installToStaging = { _, staging, _, _, _, _ ->
@@ -208,7 +208,7 @@ class OfficialPythonPackageTransactionTest {
             val stagingRoot = File(root, "staging").apply { mkdirs() }
             var sharedPlan: PythonStagedDistributionPlanner.DistributionPlan? = null
             var overlayPlan: PythonStagedDistributionPlanner.DistributionPlan? = null
-            val transaction = OfficialPythonPackageTransaction(
+            val transaction = PythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
                 installToStaging = { _, staging, _, _, _, _ ->
@@ -296,7 +296,7 @@ class OfficialPythonPackageTransactionTest {
             val stagingRoot = File(root, "staging").apply { mkdirs() }
             var sharedPlan: PythonStagedDistributionPlanner.DistributionPlan? = null
             var overlayPublicationAttempted = false
-            val transaction = OfficialPythonPackageTransaction(
+            val transaction = PythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
                 installToStaging = { _, staging, _, _, _, _ ->
@@ -355,7 +355,7 @@ class OfficialPythonPackageTransactionTest {
         try {
             val overlay = File(root, "overlay").apply { mkdirs() }
             val stagingRoot = File(overlay, "staging").apply { mkdirs() }
-            val transaction = OfficialPythonPackageTransaction(
+            val transaction = PythonPackageTransaction(
                 runtimeSitePackages = overlay,
                 stagingRoot = stagingRoot,
                 installToStaging = { _, _, _, _, _, _ -> error("must not run") },

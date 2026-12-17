@@ -10,7 +10,7 @@ import java.nio.file.Files
  * version inventory and a PEP 440 evaluator. Missing or unresolved owner context fails closed
  * to the requesting runtime overlay.
  */
-internal class OfficialPythonPackageTransaction(
+internal class PythonPackageTransaction(
     private val runtimeSitePackages: File,
     private val stagingRoot: File,
     private val installToStaging: (

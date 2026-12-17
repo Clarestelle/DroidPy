@@ -11,7 +11,7 @@ import org.droidpy.next.runtime.OfficialPythonPackageEnvironment
 import org.droidpy.next.runtime.OfficialPythonRuntimeSession
 import org.droidpy.next.runtime.PythonRuntimeSlotRegistry
 import org.droidpy.next.runtime.OfficialPythonPackageManager
-import org.droidpy.next.runtime.OfficialPythonPackageTransaction
+import org.droidpy.next.runtime.PythonPackageTransaction
 import org.droidpy.next.runtime.PythonRequiresPythonEvaluator
 import org.droidpy.next.runtime.PythonStagedDistributionDiscovery
 import org.droidpy.next.runtime.PythonPackageStoreLayout
@@ -4899,7 +4899,7 @@ def clipboard_set(text):
             val operation = request.optString("operation").trim().lowercase()
             appendNativeLog("PythonPackage", "Official pip operation started operation=$operation runtime=${runtime.version}")
 
-            val createPackageTransaction: () -> OfficialPythonPackageTransaction = {
+            val createPackageTransaction: () -> PythonPackageTransaction = {
                     val pythonVersion = session.initialize()
                     val requiresPythonEvaluator = PythonRequiresPythonEvaluator(session, workspaceDir)
                     val installedRuntimeSnapshot = PythonRuntimeSlotRegistry(appContext.filesDir).snapshot()
@@ -4992,7 +4992,7 @@ def clipboard_set(text):
                             "sharedOwners=${sharedOwnerEnvironmentIds.size} " +
                             "sharedEligible=${sharedRuntimeVersions.isNotEmpty()}"
                     )
-                    val transaction = OfficialPythonPackageTransaction(
+                    val transaction = PythonPackageTransaction(
                         runtimeSitePackages = directories.runtimeSitePackages,
                         stagingRoot = File(appContext.cacheDir, "python-package-staging"),
                         installToStaging = { name, staging, isUpgrade, allowTrustedHost, preferBinary, output ->
@@ -5394,8 +5394,8 @@ def clipboard_set(text):
                     "sharedOwners=${sharedOwnerEnvironmentIds.size} sharedEligible=${sharedRuntimeVersions.isNotEmpty()}"
             )
 
-            fun createPackageTransaction(): OfficialPythonPackageTransaction =
-                OfficialPythonPackageTransaction(
+            fun createPackageTransaction(): PythonPackageTransaction =
+                PythonPackageTransaction(
                     runtimeSitePackages = directories.runtimeSitePackages,
                     stagingRoot = File(appContext.cacheDir, "python-package-staging"),
                     installToStaging = { name, staging, isUpgrade, allowTrustedHost, preferBinary, output ->
