@@ -45,6 +45,7 @@ internal object PythonRuntimeIpc {
     const val KEY_PROCESS_NAME = "process_name"
     const val KEY_ACCEPTED = "accepted"
     const val KEY_ERROR = "error"
+    const val KEY_INPUT_READY = "input_ready"
 
     // Runtime initialization.
     const val KEY_RUNTIME_PREFIX = "runtime_prefix"
