@@ -99,12 +99,6 @@ jobs:
           # The action's default "tools" package is obsolete and no longer exists.
           packages: "platform-tools"
 
-      - name: Install Android NDK and CMake
-        run: |
-          set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1"
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -116,7 +110,6 @@ jobs:
       - name: Validate crawler monitor Python tests
         run: |
           python3 -m py_compile app/src/main/assets/python/droidpy_crawler_monitor.py
-          python3 -c "import ast; from pathlib import Path; ast.parse(Path('app/src/main/assets/python/droidpy_python.py').read_text(encoding='utf-8'))"
           PYTHONPATH=app/src/main/assets/python python3 -m unittest discover -s app/src/test/python -v
 
       - name: Validate real HTTPX sync and async integration
@@ -125,19 +118,6 @@ jobs:
         run: |
           PYTHONPATH=app/src/main/assets/python python3 -m py_compile app/src/main/assets/examples/DroidPy_HTTPX_診斷測試.py
           PYTHONPATH=app/src/main/assets/python python3 app/src/main/assets/examples/DroidPy_HTTPX_診斷測試.py
-
-      - name: Validate official CPython Android ARM64 artifact (staging only)
-        run: bash scripts/verify_official_cpython_android.sh
-
-      - name: Compile ARM64 CPython instrumentation test APKs
-        run: |
-          set -euo pipefail
-          PREFIX="${RUNNER_TEMP}/droidpy-official-cpython-3.14.11/prefix"
-          test -f "${PREFIX}/lib/libpython3.14.so"
-          gradle --no-daemon :app:assembleBetaDebug :app:assembleBetaDebugAndroidTest
-          test -s app/build/outputs/apk/beta/debug/app-beta-debug.apk
-          test -s app/build/outputs/apk/androidTest/beta/debug/app-beta-debug-androidTest.apk
-          echo "Instrumentation APKs compiled. Device execution is intentionally not claimed on this x86_64 build runner."
 
       - name: Run Stable and Beta regression tests
         run: gradle --no-daemon :app:testStableReleaseUnitTest :app:testBetaReleaseUnitTest :terminal-view:testReleaseUnitTest --stacktrace

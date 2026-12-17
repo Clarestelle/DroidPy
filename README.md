@@ -7,14 +7,14 @@ A native Android Python development environment built with Kotlin, Jetpack Compo
 - **Application:** DroidPy 2.0
 - **Repository:** `sumengjin/DroidPy-2.0`
 - **Default branch:** `main`
-- **Current verified baseline:** Beta build **1351**, based on main commit `38b3b76726345627b482a8b0c1d297425e10fdcc`
+- **Latest CI-verified Beta baseline:** build **21646**, from source commit `c2993b9f5695b81d9a65713526a0bfb8a03af237` (Actions run #1646)
 - **Status:** active development; Beta only, no Stable release published
 - **Android:** minimum API 29 (Android 10+); ARM64 (`arm64-v8a`) package
 - **UI:** Kotlin + Jetpack Compose + Material 3
 - **Stable application ID:** `org.droidpy.next`
 - **Beta application ID:** `org.droidpy.next.beta`
 
-Build 1351 has been confirmed tested on a physical device by the project owner. That confirmation applies to the tested Beta build; it does not mean every planned feature in this document is complete or device-verified.
+Build 21646 passed the Stable/Beta regression suite and signed APK verification in CI. This does not claim a physical-device test; device verification is tracked separately.
 
 ## Build channels
 
@@ -33,9 +33,8 @@ GitHub Actions builds the signed Beta APK from pushes to `main`. The APK is ARM6
 
 - Native Android application shell and Compose-based UI foundation.
 - Embedded Termux-compatible prefix, shell/PTY bridge, and package-management integration.
-- Python 3.14.10 in the current Termux environment, with health probing and runtime/package routing.
+- Python 3.14.10 in the current Termux environment, with health probing and package-management integration.
 - Stable and Beta product flavors with separate application IDs and loopback bridge ports.
-- CPython Android migration groundwork and an isolated runtime-slot registry; the official embedded CPython provider is not yet the production execution path.
 - Python package catalog and compatibility policy, documented in [Package compatibility](docs/PACKAGE_COMPATIBILITY.md).
 - Separate native-code project storage and starter templates for C++20/CMake and Rust/Cargo, including path-safety checks and repository tests.
 - On-demand Termux toolchain catalog entries for native development (compiler/build tools are not bundled into the APK).
@@ -43,7 +42,6 @@ GitHub Actions builds the signed Beta APK from pushes to `main`. The APK is ARM6
 ### In progress / not yet complete
 
 - Finish wiring and validating the native editor/terminal workspace and adaptive phone/tablet behavior.
-- Complete official Android CPython embedding through JNI and prove parity before changing the default Python execution provider.
 - Add the C++/Rust project browser, create/import flow, multi-file editor integration, build actions, and run lifecycle.
 - Validate native compilation and execution on physical Android devices, including Android 11 and Android 13.
 - Continue package installation, upgrade, rollback, and compatibility testing in the embedded environment.
@@ -52,13 +50,12 @@ GitHub Actions builds the signed Beta APK from pushes to `main`. The APK is ARM6
 
 - C++/Rust support currently means project model/storage, templates, tests, and package-catalog groundwork. **A complete native project UI and build/run workflow are not yet implemented.**
 - A Linux CPython smoke test is not proof of Android/Bionic wheel compatibility. See the compatibility matrix for per-package limitations.
-- The official Android CPython distribution is a migration target, not a replacement already active in the production run path.
-- Beta 1351 is the current owner-tested baseline; later source changes require a new successful build and device test before being described as verified.
+- Beta build 21646 is the latest CI-verified baseline; later source changes require a new successful build, and device verification must be recorded separately.
 - Stable is not released. Do not treat a successful Beta build as a Stable release.
 
 ## Architecture and technical notes
 
-- [Android CPython migration plan](docs/ANDROID_CPYTHON_MIGRATION.md)
+- [Preserved Official ARM64 CPython source (separate repository)](https://github.com/sumengjin/DroidPy-CPython) — archived outside the DroidPy 2.0 runtime for possible future development.
 - [Python package compatibility matrix](docs/PACKAGE_COMPATIBILITY.md)
 - [Native C++ / Rust project foundation](docs/architecture/NATIVE_CODE_PROJECTS.md)
 

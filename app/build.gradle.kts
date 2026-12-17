@@ -15,7 +15,6 @@ val betaVersionCode = betaVersionCodeFile.readText().trim().toIntOrNull()
 android {
     namespace = "org.droidpy.next"
     compileSdk = 35
-    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "org.droidpy.next"
@@ -24,17 +23,10 @@ android {
         versionCode = 21237
         versionName = "2.0.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
         // DroidPy ships only the official ARM64 Termux bootstrap. Avoid packaging
         // unused emulator ABIs into the APK.
         ndk {
             abiFilters += setOf("arm64-v8a")
-        }
-        externalNativeBuild {
-            cmake {
-                cppFlags += "-std=c++17"
-            }
         }
     }
 
@@ -84,13 +76,6 @@ android {
         }
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -115,7 +100,6 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(project(":terminal-view"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("org.apache.commons:commons-compress:1.27.1")
     implementation(libs.androidx.webkit)
 
     implementation(platform(libs.androidx.compose.bom))
@@ -129,6 +113,4 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
