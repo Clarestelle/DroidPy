@@ -17,7 +17,11 @@ import android.os.Messenger
 import android.os.Process
 import androidx.core.app.NotificationCompat
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONArray
 import org.droidpy.next.R
 
 /**
@@ -33,6 +37,9 @@ class LongTaskService : Service() {
 
     @Volatile
     private var runtimeHost: OfficialPythonRuntimeHost? = null
+
+    private val activeExecutionId = AtomicReference<String?>(null)
+    private val activeExecutionCancelled = AtomicReference<AtomicBoolean?>(null)
 
     private val incomingMessenger: Messenger by lazy {
         Messenger(Handler(Looper.getMainLooper()) { message ->
@@ -58,6 +65,22 @@ class LongTaskService : Service() {
                 }
                 PythonRuntimeIpc.MESSAGE_CLOSE -> {
                     handleClose(message)
+                    true
+                }
+                PythonRuntimeIpc.MESSAGE_EXECUTE -> {
+                    handleExecute(message)
+                    true
+                }
+                PythonRuntimeIpc.MESSAGE_WRITE_INPUT -> {
+                    handleWriteInput(message)
+                    true
+                }
+                PythonRuntimeIpc.MESSAGE_SET_PAUSED -> {
+                    handleSetPaused(message)
+                    true
+                }
+                PythonRuntimeIpc.MESSAGE_INTERRUPT -> {
+                    handleInterrupt(message)
                     true
                 }
                 else -> false
@@ -153,6 +176,215 @@ class LongTaskService : Service() {
         }
     }
 
+
+    private fun handleExecute(request: Message) {
+        val replyTo = request.replyTo ?: return
+        val payload = request.data
+        val requestId = payload.getString(PythonRuntimeIpc.KEY_REQUEST_ID).orEmpty()
+        if (!isValidEnvelope(payload, requestId)) {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTE_ACCEPTED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, "Unsupported or missing IPC request envelope")
+            }
+            return
+        }
+
+        val scriptPath = payload.getString(PythonRuntimeIpc.KEY_SCRIPT_PATH).orEmpty()
+        val workingPath = payload.getString(PythonRuntimeIpc.KEY_WORKING_DIRECTORY).orEmpty()
+        val arguments = parseStringArray(payload.getString(PythonRuntimeIpc.KEY_ARGUMENTS_JSON))
+        val searchPaths = parseStringArray(payload.getString(PythonRuntimeIpc.KEY_SCRIPT_SEARCH_PATHS_JSON))
+        val bridgeUrl = payload.getString(PythonRuntimeIpc.KEY_BRIDGE_URL).orEmpty()
+        val bridgeToken = payload.getString(PythonRuntimeIpc.KEY_BRIDGE_TOKEN).orEmpty()
+
+        val script = runCatching { validatePrivatePath(scriptPath, "script", mustBeDirectory = false) }.getOrElse {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTE_ACCEPTED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, it.message ?: "Invalid script path")
+            }
+            return
+        }
+        val workingDirectory = runCatching {
+            validatePrivatePath(workingPath, "working directory", mustBeDirectory = true)
+        }.getOrElse {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTE_ACCEPTED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, it.message ?: "Invalid working directory")
+            }
+            return
+        }
+        val safeSearchPaths = runCatching {
+            searchPaths.map { validatePrivatePath(it, "script search path", mustBeDirectory = true) }
+        }.getOrElse {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTE_ACCEPTED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, it.message ?: "Invalid script search path")
+            }
+            return
+        }
+        if (arguments.size > 128 || arguments.any { it.length > 8192 } ||
+            bridgeToken.length > 256 || !isLoopbackBridgeUrl(bridgeUrl)
+        ) {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTE_ACCEPTED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, "Python execution request exceeds the supported envelope")
+            }
+            return
+        }
+
+        val cancellation = AtomicBoolean(false)
+        if (!activeExecutionId.compareAndSet(null, requestId)) {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTE_ACCEPTED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, "Another Python execution is already active")
+            }
+            return
+        }
+        activeExecutionCancelled.set(cancellation)
+        sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTE_ACCEPTED, requestId) {
+            putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, true)
+        }
+
+        runtimeExecutor.execute {
+            try {
+                val session = runtimeHost?.requireSession()
+                    ?: throw IllegalStateException("Official CPython is not initialized in :python")
+                val exitCode = session.execute(
+                    script = script,
+                    workingDirectory = workingDirectory,
+                    arguments = arguments,
+                    bridgeUrl = bridgeUrl,
+                    bridgeToken = bridgeToken,
+                    isCancelled = { cancellation.get() },
+                    onOutput = { output ->
+                        output.chunked(MAX_OUTPUT_CHARS).forEach { chunk ->
+                            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_OUTPUT, requestId) {
+                                putString(PythonRuntimeIpc.KEY_OUTPUT, chunk)
+                            }
+                        }
+                    },
+                    onDiagnostic = { diagnostic ->
+                        sendReply(replyTo, PythonRuntimeIpc.MESSAGE_DIAGNOSTIC, requestId) {
+                            putString(PythonRuntimeIpc.KEY_DIAGNOSTIC_JSON, diagnostic.toString())
+                        }
+                    },
+                    scriptSearchPaths = safeSearchPaths
+                )
+                sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTION_COMPLETED, requestId) {
+                    putInt(PythonRuntimeIpc.KEY_EXIT_CODE, exitCode)
+                }
+            } catch (error: Exception) {
+                sendReply(replyTo, PythonRuntimeIpc.MESSAGE_EXECUTION_COMPLETED, requestId) {
+                    putInt(PythonRuntimeIpc.KEY_EXIT_CODE, 1)
+                    putString(
+                        PythonRuntimeIpc.KEY_ERROR,
+                        "\${error.javaClass.simpleName}: \${error.message.orEmpty()}".take(1000)
+                    )
+                }
+            } finally {
+                activeExecutionCancelled.compareAndSet(cancellation, null)
+                activeExecutionId.compareAndSet(requestId, null)
+            }
+        }
+    }
+
+    private fun handleWriteInput(request: Message) {
+        val replyTo = request.replyTo ?: return
+        val requestId = request.data.getString(PythonRuntimeIpc.KEY_REQUEST_ID).orEmpty()
+        try {
+            require(isValidEnvelope(request.data, requestId)) { "Unsupported IPC request envelope" }
+            val input = request.data.getString(PythonRuntimeIpc.KEY_INPUT).orEmpty()
+            require(input.length <= MAX_INPUT_CHARS) { "Python input exceeds the supported size" }
+            runtimeHost?.requireSession()?.writeInput(input)
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_INPUT_WRITTEN, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, true)
+            }
+        } catch (error: Exception) {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_INPUT_WRITTEN, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, error.message ?: "Python input was rejected")
+            }
+        }
+    }
+
+    private fun handleSetPaused(request: Message) {
+        val replyTo = request.replyTo ?: return
+        val requestId = request.data.getString(PythonRuntimeIpc.KEY_REQUEST_ID).orEmpty()
+        try {
+            require(isValidEnvelope(request.data, requestId)) { "Unsupported IPC request envelope" }
+            val paused = request.data.getBoolean(PythonRuntimeIpc.KEY_PAUSED)
+            val changed = runtimeHost?.requireSession()?.setPaused(paused) == true
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_PAUSE_CHANGED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, changed)
+                putBoolean(PythonRuntimeIpc.KEY_PAUSED, paused && changed)
+            }
+        } catch (error: Exception) {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_PAUSE_CHANGED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, error.message ?: "Python pause request failed")
+            }
+        }
+    }
+
+    private fun handleInterrupt(request: Message) {
+        val replyTo = request.replyTo ?: return
+        val requestId = request.data.getString(PythonRuntimeIpc.KEY_REQUEST_ID).orEmpty()
+        try {
+            require(isValidEnvelope(request.data, requestId)) { "Unsupported IPC request envelope" }
+            activeExecutionCancelled.get()?.set(true)
+            val closeInput = request.data.getBoolean(PythonRuntimeIpc.KEY_CLOSE_INPUT, false)
+            val interrupted = runtimeHost?.requireSession()?.interrupt(closeInput) == true
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_INTERRUPTED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, interrupted)
+            }
+        } catch (error: Exception) {
+            sendReply(replyTo, PythonRuntimeIpc.MESSAGE_INTERRUPTED, requestId) {
+                putBoolean(PythonRuntimeIpc.KEY_ACCEPTED, false)
+                putString(PythonRuntimeIpc.KEY_ERROR, error.message ?: "Python interrupt request failed")
+            }
+        }
+    }
+
+    private fun isValidEnvelope(payload: Bundle, requestId: String): Boolean =
+        requestId.isNotBlank() &&
+            payload.getInt(PythonRuntimeIpc.KEY_PROTOCOL_VERSION, -1) == PythonRuntimeIpc.PROTOCOL_VERSION
+
+    private fun parseStringArray(encoded: String?): List<String> {
+        if (encoded.isNullOrBlank()) return emptyList()
+        val array = JSONArray(encoded)
+        require(array.length() <= MAX_SEARCH_PATHS) { "Python request contains too many search paths or arguments" }
+        return (0 until array.length()).map { index ->
+            array.getString(index).also {
+                require(it.isNotBlank() && it.length <= 8192) { "Python request contains an invalid path or argument" }
+            }
+        }
+    }
+
+    private fun validatePrivatePath(path: String, label: String, mustBeDirectory: Boolean): File {
+        require(path.isNotBlank()) { "Python $label path is missing" }
+        val root = filesDir.canonicalFile
+        val candidate = File(path).absoluteFile
+        require(!Files.isSymbolicLink(candidate.toPath())) { "Python $label cannot be a symbolic link" }
+        val canonical = candidate.canonicalFile
+        require(canonical.toPath().startsWith(root.toPath()) && canonical != root) {
+            "Python $label must remain inside app-private storage"
+        }
+        var current = root
+        val relative = root.toPath().relativize(canonical.toPath())
+        for (segment in relative) {
+            current = File(current, segment.toString())
+            require(!Files.isSymbolicLink(current.toPath())) {
+                "Python $label cannot traverse symbolic links"
+            }
+        }
+        require(if (mustBeDirectory) canonical.isDirectory else canonical.isFile) {
+            "Python $label is missing"
+        }
+        return canonical
+    }
+
+    private fun isLoopbackBridgeUrl(value: String): Boolean =
+        value.isEmpty() || value.startsWith("http://127.0.0.1:") || value.startsWith("http://localhost:")
+
     private fun handleClose(request: Message) {
         val replyTo = request.replyTo ?: return
         val requestId = request.data.getString(PythonRuntimeIpc.KEY_REQUEST_ID).orEmpty()
@@ -215,6 +447,10 @@ class LongTaskService : Service() {
     }
 
     companion object {
+        private const val MAX_OUTPUT_CHARS = 16 * 1024
+        private const val MAX_INPUT_CHARS = 64 * 1024
+        private const val MAX_SEARCH_PATHS = 64
+
         const val ACTION_START = "org.droidpy.next.action.START_LONG_TASK"
         const val ACTION_STOP = "org.droidpy.next.action.STOP_LONG_TASK"
         const val EXTRA_TASK_NAME = "org.droidpy.next.extra.TASK_NAME"
