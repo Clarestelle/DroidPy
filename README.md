@@ -49,13 +49,12 @@ GitHub Actions builds the signed Beta APK from pushes to `main`. The APK is ARM6
 ### Explicit limitations
 
 - C++/Rust support currently means project model/storage, templates, tests, and package-catalog groundwork. **A complete native project UI and build/run workflow are not yet implemented.**
-- A Linux CPython smoke test is not proof of Android/Bionic wheel compatibility. See the compatibility matrix for per-package limitations.
+- A Linux Python smoke test is not proof of Android/Bionic wheel compatibility. See the compatibility matrix for per-package limitations.
 - CI success does not imply physical-device verification; device tests must be recorded separately from workflow results.
 - Stable is not released. Do not treat a successful Beta build as a Stable release.
 
 ## Architecture and technical notes
 
-- [Preserved Official ARM64 CPython source (separate repository)](https://github.com/sumengjin/DroidPy-CPython) — archived outside the DroidPy 2.0 runtime for possible future development.
 - [Python package compatibility matrix](docs/PACKAGE_COMPATIBILITY.md)
 - [Native C++ / Rust project foundation](docs/architecture/NATIVE_CODE_PROJECTS.md)
 
