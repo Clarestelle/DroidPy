@@ -5484,20 +5484,20 @@ def clipboard_set(text):
                         .filter { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")) }
                         .distinctBy { it.lowercase().replace(Regex("[-_.]+"), "-") }
                     if (requestedNames.size != targets.size) {
-                        sendEvent("stderr", "已略過格式不合法或重複的套件名稱。\\n")
+                        sendEvent("stderr", "已略過格式不合法或重複的套件名稱。\n")
                     }
                     if (targets.isEmpty()) {
-                        sendEvent("stdout", "沒有可批次更新的 PyPI 套件。\\n")
+                        sendEvent("stdout", "沒有可批次更新的 PyPI 套件。\n")
                         0
                     } else {
-                        sendEvent("stdout", "準備逐一安全升級 ${targets.size} 個 Termux PyPI 套件。\\n")
+                        sendEvent("stdout", "準備逐一安全升級 ${targets.size} 個 Termux PyPI 套件。\n")
                         val result = createPackageTransaction().upgradeAll(
                             packageNames = targets,
                             trustedHost = trustedHost,
                             onOutput = { sendEvent("stdout", it) }
                         )
                         result.installedDistributions.forEach { installed ->
-                            sendEvent("stdout", "DroidPy 已提交 $installed 至 Termux 執行環境。\\n")
+                            sendEvent("stdout", "DroidPy 已提交 $installed 至 Termux 執行環境。\n")
                             val distributionName = installed.substringBefore("==").trim()
                             if (distributionName.isNotEmpty()) {
                                 runCatching {
@@ -5515,7 +5515,7 @@ def clipboard_set(text):
                                 }
                             }
                         }
-                        result.failure?.let { sendEvent("stderr", "$it\\n") }
+                        result.failure?.let { sendEvent("stderr", "$it\n") }
                         result.exitCode
                     }
                 }

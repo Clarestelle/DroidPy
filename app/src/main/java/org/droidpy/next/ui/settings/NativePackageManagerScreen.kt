@@ -1031,7 +1031,7 @@ fun NativePackageManagerScreen(
                                         val protected = if (source == "apt") installedName.lowercase() in protectedAptPackages else installedName.lowercase() in protectedPipPackages
                                         TextButton(
                                             enabled = !busy && !protected &&
-                                                (source == "apt" || (pipOperationsAvailable && pythonProvider != "official-jni")),
+                                                (source == "apt" || pipOperationsAvailable),
                                             onClick = {
                                                 removePackageName = installedName
                                                 removePackageSource = source
