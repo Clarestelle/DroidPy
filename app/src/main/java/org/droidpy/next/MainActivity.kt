@@ -111,7 +111,6 @@ import org.droidpy.next.ui.settings.NativeSettingsHub
 import org.droidpy.next.ui.settings.NativeWorkspaceFilesScreen
 import org.droidpy.next.ui.settings.NativePackageManagerScreen
 import org.droidpy.next.ui.settings.NativePythonEnvironmentScreen
-import org.droidpy.next.ui.settings.NativeOfficialPythonRuntimeScreen
 import org.droidpy.next.ui.settings.NativeStorageManagerScreen
 import org.droidpy.next.ui.settings.performNativeStorageCleanup
 import org.droidpy.next.ui.settings.storageRequest
@@ -2076,11 +2075,6 @@ private fun WorkspaceFoundation(
                 onClose = { settingsTool = null },
                 modifier = Modifier.fillMaxSize()
             )
-            "officialPython" -> NativeOfficialPythonRuntimeScreen(
-                filesRoot = appContext.filesDir,
-                onClose = { settingsTool = null },
-                modifier = Modifier.fillMaxSize()
-            )
             "about" -> NativeAboutScreen(
                 versionName = org.droidpy.next.BuildConfig.VERSION_NAME,
                 internalVersionCode = org.droidpy.next.BuildConfig.VERSION_CODE.toLong(),
@@ -2197,7 +2191,6 @@ private fun WorkspaceFoundation(
             onEditorSymbolBarChange = { editorSymbolBar = it; editorPreferences.edit().putBoolean("symbol_bar", it).apply() },
             onOpenPackageManager = { settingsTool = "packages" },
             onOpenPythonEnvironment = { settingsTool = "python" },
-            onOpenOfficialPythonRuntime = { settingsTool = "officialPython" },
             storageCleanupBusy = storageCleanupBusy,
             storageCleanupMessage = storageCleanupMessage,
             onCleanupStorage = { category ->
