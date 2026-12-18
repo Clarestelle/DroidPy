@@ -137,6 +137,72 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn('previous_inside = getattr(_LOCAL, "inside", False)', handoff_block)
         self.assertIn("_LOCAL.inside = previous_inside", handoff_block)
 
+    def test_requests_handoff_restores_state_after_denial_and_bridge_exception(self):
+        import requests
+
+        original_session_send = requests.sessions.Session.send
+        original_adapter_send = requests.adapters.HTTPAdapter.send
+        original_installed = monitor._INSTALLED
+        original_inside = getattr(monitor._LOCAL, "inside", False)
+        original_pause = monitor._PAUSE_EVENT.is_set()
+
+        def fake_adapter_send(adapter, request, **kwargs):
+            result = requests.Response()
+            result.status_code = 403
+            result.url = request.url
+            result.headers["Content-Type"] = "text/html"
+            result._content = b"challenge"
+            result.request = request
+            return result
+
+        try:
+            monitor._INSTALLED = False
+            monitor._LOCAL.inside = False
+            monitor._PAUSE_EVENT.set()
+            requests.adapters.HTTPAdapter.send = fake_adapter_send
+
+            with (
+                mock.patch.object(monitor, "_fetch_egress_proxy_url", return_value=None),
+                mock.patch.object(monitor, "_browser_state", return_value=None),
+                mock.patch.object(monitor, "_apply_browser_state"),
+                mock.patch.object(monitor, "_classify", return_value="challenge"),
+                mock.patch.object(monitor, "_diagnostic"),
+            ):
+                self.assertTrue(monitor._install_requests())
+
+                with mock.patch.object(
+                    monitor, "_request_browser_session",
+                    return_value={"approved": False},
+                ) as handoff:
+                    with requests.Session() as session:
+                        denied_response = session.get(
+                            "https://example.test/protected", timeout=2
+                        )
+                    self.assertEqual(denied_response.status_code, 403)
+                    handoff.assert_called_once()
+                    self.assertFalse(monitor._LOCAL.inside)
+                    self.assertTrue(monitor._PAUSE_EVENT.is_set())
+
+                with mock.patch.object(
+                    monitor, "_request_browser_session",
+                    side_effect=RuntimeError("bridge unavailable"),
+                ) as handoff:
+                    with requests.Session() as session:
+                        with self.assertRaisesRegex(RuntimeError, "bridge unavailable"):
+                            session.get("https://example.test/protected", timeout=2)
+                    handoff.assert_called_once()
+                    self.assertFalse(monitor._LOCAL.inside)
+                    self.assertTrue(monitor._PAUSE_EVENT.is_set())
+        finally:
+            requests.sessions.Session.send = original_session_send
+            requests.adapters.HTTPAdapter.send = original_adapter_send
+            monitor._INSTALLED = original_installed
+            monitor._LOCAL.inside = original_inside
+            if original_pause:
+                monitor._PAUSE_EVENT.set()
+            else:
+                monitor._PAUSE_EVENT.clear()
+
     def test_401_requires_login_and_emits_redacted_diagnostic(self):
         with mock.patch.object(monitor, "_diagnostic") as diagnostic:
             result = monitor._classify(response(
