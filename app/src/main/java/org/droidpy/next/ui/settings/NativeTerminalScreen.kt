@@ -1021,7 +1021,29 @@ fun NativeTerminalScreen(
                             return true
                         }
                         if (pythonConnected && pipComplete && pkgComplete) {
-                            runCatching { runtimeGateway.savePackageBackup() }
+                            val hasStoragePermission = backup.optBoolean("hasStoragePermission")
+                            val durableBackupAvailable = backup.optBoolean("durableBackupAvailable")
+                            if (hasStoragePermission && !durableBackupAvailable) {
+                                val saveStartedAtMs = android.os.SystemClock.elapsedRealtime()
+                                runCatching { runtimeGateway.savePackageBackup() }
+                                    .onSuccess {
+                                        terminalHost.logDiagnostic(
+                                            "TerminalPerf",
+                                            "startupPackageBackupSaveMs=\${android.os.SystemClock.elapsedRealtime() - saveStartedAtMs}"
+                                        )
+                                    }
+                                    .onFailure { saveError ->
+                                        terminalHost.logDiagnostic(
+                                            "PackageBackup",
+                                            "startupPackageBackupSaveFailed error=\${saveError.message ?: saveError.javaClass.simpleName}"
+                                        )
+                                    }
+                            } else {
+                                terminalHost.logDiagnostic(
+                                    "PackageBackup",
+                                    "startupPackageBackupSaveSkipped durableBackupAvailable=$durableBackupAvailable hasStoragePermission=$hasStoragePermission"
+                                )
+                            }
                         }
                         return false
                     }
