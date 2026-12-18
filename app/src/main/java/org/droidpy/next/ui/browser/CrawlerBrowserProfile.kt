@@ -55,6 +55,51 @@ internal object CrawlerBrowserProfile {
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
     /**
+     * Persist the cleanup intent before the Activity is finished. If Android
+     * kills the process before onDestroy completes, the next launch retries it.
+     */
+    fun prepareForAppExit(context: Context): Boolean {
+        if (!isSupported()) return true
+        val pending = readPending(context)
+        pending.add(PROFILE_NAME)
+        val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(PENDING_KEY, pending)
+            .commit()
+        Log.i(TAG, "App-exit browser cleanup journal saved=$saved")
+        return saved
+    }
+
+    /** Called only after the owning Activity is genuinely finishing. */
+    fun cleanupForAppExit(context: Context): Boolean {
+        if (!isSupported()) {
+            Log.i(TAG, "App-exit browser cleanup skipped reason=multi_profile_unsupported")
+            return true
+        }
+        prepareForAppExit(context)
+        return try {
+            val store = ProfileStore.getInstance()
+            if (store.getProfile(PROFILE_NAME) != null) {
+                store.deleteProfile(PROFILE_NAME)
+            }
+            removePending(context, PROFILE_NAME)
+            Log.i(TAG, "App-exit browser profile deleted profile=$PROFILE_NAME")
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "App-exit browser profile cleanup deferred to next launch", error)
+            false
+        }
+    }
+
+    /** Retry an interrupted exit cleanup even if the browser is not opened again. */
+    fun recoverPendingCleanup(context: Context): Int {
+        if (!isSupported()) return 0
+        val failures = retryPending(context)
+        Log.i(TAG, "Startup browser cleanup recovery failures=$failures")
+        return failures
+    }
+
+    /**
      * Legacy cleanup is retained only for profiles created by older builds.
      * The persistent crawler profile must never be deleted during WebView release.
      */
@@ -77,17 +122,13 @@ internal object CrawlerBrowserProfile {
         val store = ProfileStore.getInstance()
         var failures = 0
         pending.forEach { profileName ->
-            // Never let a stale cleanup journal entry delete the new persistent profile.
-            if (profileName == PROFILE_NAME) {
-                removePending(context, profileName)
-                return@forEach
-            }
             try {
                 store.deleteProfile(profileName)
                 removePending(context, profileName)
+                Log.i(TAG, "Pending browser profile cleanup completed profile=$profileName")
             } catch (error: Exception) {
                 failures++
-                Log.w(TAG, "Pending legacy profile cleanup will be retried: $profileName", error)
+                Log.w(TAG, "Pending browser profile cleanup will be retried: $profileName", error)
             }
         }
         return failures

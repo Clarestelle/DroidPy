@@ -119,6 +119,7 @@ import org.droidpy.next.ui.settings.NativeLogManagerScreen
 import org.droidpy.next.ui.settings.NativeUpdaterScreen
 import org.droidpy.next.ui.settings.NativeUpdaterDownloadState
 import org.droidpy.next.ui.browser.NativeCrawlerBrowserScreen
+import org.droidpy.next.ui.browser.CrawlerBrowserProfile
 import org.droidpy.next.ui.settings.NativeCrawlerSessionManagerScreen
 import org.droidpy.next.data.session.CrawlerSessionStore
 import org.droidpy.next.ui.examples.NativeExamplesScreen
@@ -177,6 +178,16 @@ private fun traceAppExit(context: Context, event: String, details: String = "") 
     val message = "event=$event elapsedRealtimeMs=$elapsed ${details.take(900)}"
     DroidPyLogStore.append(context, "AppExit", "INFO", message)
     Log.i("DroidPyAppExit", message)
+}
+
+private fun requestDroidPyExit(activity: ComponentActivity?, context: Context, source: String) {
+    if (activity == null) {
+        traceAppExit(context, "exit_request_rejected", "source=$source reason=host_activity_null")
+        return
+    }
+    val journalSaved = CrawlerBrowserProfile.prepareForAppExit(context)
+    traceAppExit(context, "exit_requested", "source=$source browserCleanupJournalSaved=$journalSaved")
+    activity.finishAndRemoveTask()
 }
 
 private fun hasDroidPySharedStorageAccess(context: Context): Boolean {
@@ -305,8 +316,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         traceAppExit(applicationContext, "activity_on_destroy_enter", "isFinishing=$isFinishing isChangingConfigurations=$isChangingConfigurations")
-        // Do not clear during configuration recreation (for example, rotation).
-        // A real activity close clears this session; next launch also clears on bridge start.
+        // Backgrounding and configuration recreation are not app exits. Only
+        // a finishing Activity may delete the isolated crawler-browser profile.
+        if (isFinishing && !isChangingConfigurations) {
+            val browserCleanupCompleted = CrawlerBrowserProfile.cleanupForAppExit(applicationContext)
+            traceAppExit(applicationContext, "browser_exit_cleanup_finished", "completed=$browserCleanupCompleted")
+        } else {
+            traceAppExit(applicationContext, "browser_exit_cleanup_skipped", "reason=activity_not_finishing")
+        }
         if (!isChangingConfigurations) termuxRuntimeManager.clearSessionLogs()
         super.onDestroy()
         traceAppExit(applicationContext, "activity_on_destroy_complete", "isFinishing=$isFinishing")
@@ -314,6 +331,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Recover a previously interrupted browser-profile deletion before
+        // any screen can recreate the persistent crawler profile.
+        CrawlerBrowserProfile.recoverPendingCleanup(applicationContext)
         enableEdgeToEdge()
         setContent {
             val preferences = remember { getSharedPreferences("droidpy_appearance", MODE_PRIVATE) }
@@ -1472,13 +1492,7 @@ private fun WorkspaceFoundation(
                         "source=workspace_back_handler timeoutMs=2000 backAtMs=$backAtMs"
                     )
                     if (exitConfirmed) {
-                        val activity = hostActivity
-                        if (activity != null) {
-                            traceAppExit(activity.applicationContext, "finish_and_remove_task_invoked", "source=android_back_handler")
-                            activity.finishAndRemoveTask()
-                        } else {
-                            traceAppExit(appContext, "finish_and_remove_task_skipped", "source=android_back_handler reason=host_activity_null")
-                        }
+                        requestDroidPyExit(hostActivity, appContext, "android_back_handler")
                     } else {
                         android.widget.Toast.makeText(
                             appContext,
@@ -1536,13 +1550,7 @@ private fun WorkspaceFoundation(
                                     "source=workspace_navigation_swipe backAtMs=$backAtMs distancePx=$navigationDragDistance"
                                 )
                                 if (exitConfirmed) {
-                                    val activity = hostActivity
-                                    if (activity != null) {
-                                        traceAppExit(activity.applicationContext, "finish_and_remove_task_invoked", "source=workspace_navigation_swipe")
-                                        activity.finishAndRemoveTask()
-                                    } else {
-                                        traceAppExit(appContext, "finish_and_remove_task_skipped", "source=workspace_navigation_swipe reason=host_activity_null")
-                                    }
+                                    requestDroidPyExit(hostActivity, appContext, "workspace_navigation_swipe")
                                 } else {
                                     android.widget.Toast.makeText(
                                         appContext,
@@ -2233,6 +2241,7 @@ private fun WorkspaceFoundation(
             onOpenLogs = { settingsTool = "logs" },
             onCrawlerSessions = { settingsTool = "crawlerSessions" },
             onOpenAbout = { settingsTool = "about" },
+            onExitApp = { requestDroidPyExit(hostActivity, appContext, "settings_exit") },
             onClose = { settingsTool = null; showSettings = false },
             onCategoryChange = { settingsInitialCategory = it },
             modifier = Modifier.fillMaxSize()
