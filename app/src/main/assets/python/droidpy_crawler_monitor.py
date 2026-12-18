@@ -444,6 +444,12 @@ def _classify(response, inspect_body=True, request_url=None):
     redirect_urls = [str(getattr(item, "url", "") or "") for item in history]
     if status == 401:
         _LOCAL.classification_reason = "http_401"
+        _diagnostic(
+            "authentication_required",
+            host=host,
+            status=status,
+            reason="http_401",
+        )
         return "網站要求重新登入（HTTP 401）"
     requested_path = urlsplit(str(request_url or "")).path or ""
     requested_is_login = bool(_LOGIN_PATH.search(requested_path))

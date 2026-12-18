@@ -87,8 +87,22 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         )
         self.assertNotIn("Shell command fallback configured", source)
 
-    def test_401_requires_login(self):
-        self.assertIn("401", monitor._classify(response(status=401)))
+    def test_401_requires_login_and_emits_redacted_diagnostic(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=401,
+                url="https://example.test/private?token=must-not-be-logged",
+                headers={"Authorization": "Bearer must-not-be-logged"},
+            ))
+
+        self.assertIn("401", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "http_401")
+        diagnostic.assert_called_once_with(
+            "authentication_required",
+            host="example.test",
+            status=401,
+            reason="http_401",
+        )
 
     def test_cloudflare_challenge_header(self):
         result = monitor._classify(response(
