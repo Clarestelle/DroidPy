@@ -1491,8 +1491,31 @@ class _DroidPySitePackagesCacheRefreshFinder(importlib.abc.MetaPathFinder):
 if not any(isinstance(f, _DroidPySitePackagesCacheRefreshFinder) for f in sys.meta_path):
     sys.meta_path.insert(0, _DroidPySitePackagesCacheRefreshFinder())
 
-# Normalize only yt-dlp logger prefixes and HLS fragment suffixes.
-# Ordinary Python output and unrelated brackets/parentheses remain unchanged.
+# Normalize yt-dlp output on both text and binary stream paths.
+# yt-dlp's write_string() prefers sys.stdout.buffer.write(), bypassing write().
+# Ordinary Python text output and unrelated inline brackets remain unchanged.
+class _DroidPyYtDlpBinaryOutputFilter:
+    def __init__(self, stream, filter_text, encoding, errors):
+        self._stream = stream
+        self._filter_text = filter_text
+        self._encoding = encoding
+        self._errors = errors
+
+    def write(self, value):
+        if isinstance(value, bytes):
+            try:
+                decoded = value.decode(self._encoding, self._errors)
+                value = self._filter_text(decoded).encode(
+                    self._encoding, self._errors
+                )
+            except (LookupError, UnicodeError):
+                pass
+        return self._stream.write(value)
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 class _DroidPyYtDlpOutputFilter:
     _TAG = re.compile(
         r"(?m)(^|(?:WARNING|ERROR|DEBUG): )[\[［]([A-Za-z][A-Za-z0-9_.-]*)[\]］](?=\s)"
@@ -1502,18 +1525,36 @@ class _DroidPyYtDlpOutputFilter:
     def __init__(self, stream):
         self._stream = stream
         self._droidpy_yt_dlp_filter = True
+        self._encoding = getattr(stream, "encoding", None) or "utf-8"
+        self._errors = getattr(stream, "errors", None) or "strict"
+        try:
+            raw_buffer = stream.buffer
+        except AttributeError:
+            self._buffer = None
+        else:
+            self._buffer = _DroidPyYtDlpBinaryOutputFilter(
+                raw_buffer, self._filter_text, self._encoding, self._errors
+            )
+
+    def _filter_text(self, value):
+        cleaned = self._TAG.sub(
+            lambda match: match.group(1) + match.group(2), value
+        )
+        return self._FRAGMENT.sub(
+            lambda match: " frag " + re.sub(r"\s+", "", match.group(1)),
+            cleaned,
+        )
+
+    @property
+    def buffer(self):
+        if self._buffer is None:
+            raise AttributeError("buffer")
+        return self._buffer
 
     def write(self, value):
         if not isinstance(value, str):
             return self._stream.write(value)
-        cleaned = self._TAG.sub(
-            lambda match: match.group(1) + match.group(2), value
-        )
-        cleaned = self._FRAGMENT.sub(
-            lambda match: " frag " + re.sub(r"\s+", "", match.group(1)),
-            cleaned,
-        )
-        return self._stream.write(cleaned)
+        return self._stream.write(self._filter_text(value))
 
     def writelines(self, lines):
         for line in lines:

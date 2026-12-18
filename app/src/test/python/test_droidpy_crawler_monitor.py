@@ -2,6 +2,7 @@ import asyncio
 import threading
 import http.client
 import io
+import re
 import sys
 import textwrap
 import types
@@ -3964,3 +3965,79 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
         self.assertEqual(captured["payload"]["bytes_received"], 5_000_000_000)
         self.assertEqual(captured["payload"]["chunk_count"], 123)
         self.assertEqual(captured["payload"]["content_length"], 6_000_000_000)
+
+
+class YtDlpOutputFilterTests(unittest.TestCase):
+    def _load_filter(self):
+        source = Path(
+            "app/src/main/java/org/droidpy/next/EmbeddedTermuxBridge.kt"
+        ).read_text(encoding="utf-8")
+        start = source.find(
+            "class _DroidPyYtDlpBinaryOutputFilter:"
+        )
+        end = source.find(
+            'for _droidpy_stream_name in ("stdout", "stderr"):',
+            start,
+        )
+        self.assertGreaterEqual(start, 0, "Could not locate binary output filter")
+        self.assertGreater(end, start, "Could not locate stream installation block")
+        namespace = {"re": re}
+        exec(textwrap.dedent(source[start:end]), namespace)
+        return namespace["_DroidPyYtDlpOutputFilter"]
+
+    def test_yt_dlp_binary_buffer_output_is_filtered(self):
+        output_filter = self._load_filter()
+
+        class FakeTextStream:
+            encoding = "utf-8"
+            errors = "strict"
+
+            def __init__(self):
+                self.buffer = io.BytesIO()
+                self.text = []
+
+            def write(self, value):
+                self.text.append(value)
+                return len(value)
+
+        stream = FakeTextStream()
+        filtered = output_filter(stream)
+        filtered.buffer.write(
+            b"[PornHub] Extracting URL...\n"
+            b"[download] ETA Unknown (frag 0/42)\n"
+            b"ordinary Python output: print('[keep]')\n"
+        )
+
+        actual = stream.buffer.getvalue().decode("utf-8")
+        self.assertEqual(
+            actual,
+            "PornHub Extracting URL...\n"
+            "download ETA Unknown frag 0/42\n"
+            "ordinary Python output: print('[keep]')\n",
+        )
+
+    def test_yt_dlp_text_and_binary_paths_share_the_same_filter(self):
+        output_filter = self._load_filter()
+
+        class FakeTextStream:
+            encoding = "utf-8"
+            errors = "strict"
+
+            def __init__(self):
+                self.buffer = io.BytesIO()
+                self.text = []
+
+            def write(self, value):
+                self.text.append(value)
+                return len(value)
+
+        stream = FakeTextStream()
+        filtered = output_filter(stream)
+        filtered.write("[info] Writing video metadata\n")
+        filtered.buffer.write(b"[download] Destination: sample.mp4\n")
+
+        self.assertEqual(stream.text, ["info Writing video metadata\n"])
+        self.assertEqual(
+            stream.buffer.getvalue().decode("utf-8"),
+            "download Destination: sample.mp4\n",
+        )
