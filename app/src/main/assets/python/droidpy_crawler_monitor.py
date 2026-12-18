@@ -38,7 +38,7 @@ _CHALLENGE_MARKERS = (
     "cf-chl-", "cf-mitigated", "cf-browser-verification", "cf_chl_",
     "verify you are human", "checking your browser", "just a moment",
     "challenge-platform", "attention required", "automated traffic",
-    "are you a robot", "security check", "px-captcha",
+    "are you a robot", "robot or human", "security check", "px-captcha",
     "datadome captcha", "perimeterx challenge", "akamai bot manager",
 )
 _LOGIN_MARKERS = (
@@ -440,6 +440,16 @@ def _classify(response, inspect_body=True, request_url=None):
     if not host:
         _LOCAL.classification_reason = "invalid_response_host"
         return None
+    response_path = (urlsplit(url).path or "").rstrip("/").lower()
+    if response_path == "/blocked":
+        _LOCAL.classification_reason = "blocked_path"
+        _diagnostic(
+            "access_blocked",
+            host=host,
+            status=status,
+            reason="blocked_path",
+        )
+        return None
     history = getattr(response, "history", ()) or ()
     redirect_urls = [str(getattr(item, "url", "") or "") for item in history]
     # HTTP 407 is issued by the configured proxy, not the origin website.
@@ -623,6 +633,37 @@ def _classify(response, inspect_body=True, request_url=None):
             reason=denial_reason,
         )
     return None
+
+
+def _verify_retried_response(response, request_url=None, adapter=""):
+    """Verify that a post-handoff retry is not still a known login/block page.
+
+    This confirms only that no known access challenge was detected. It does not
+    claim that the requested business content (for example, product reviews)
+    was present; the caller must validate that content separately.
+    """
+    status = _response_status(response)
+    url = _response_url(response)
+    _classify(response, inspect_body=True, request_url=request_url)
+    reason = getattr(_LOCAL, "classification_reason", "no_match")
+    host = _host(url)
+    if reason != "no_match" or status < 200 or status >= 300:
+        _diagnostic(
+            "access_verification_failed",
+            host=host,
+            status=status,
+            reason=reason if reason != "no_match" else "http_status_not_success",
+            adapter=adapter,
+        )
+        return False
+    _diagnostic(
+        "session_access_verified",
+        host=host,
+        status=status,
+        reason="no_known_challenge_detected",
+        adapter=adapter,
+    )
+    return True
 
 
 def _request_browser_session(url, reason, status):
@@ -901,12 +942,17 @@ def _approved_browser_handoff(url, reason, status):
                 session_data = handoff.get("session") or {}
                 host, cookie_count = _publish_browser_session(session_data, url)
                 if host:
+                    _diagnostic("session_handoff_completed", host=host,
+                                cookie_count=cookie_count, approved=True)
                     local_storage = session_data.get("local_storage") or {}
                     session_storage = session_data.get("session_storage") or {}
                     _diagnostic("session_received", host=host,
                                 cookie_count=cookie_count,
                                 local_storage_count=len(local_storage) if isinstance(local_storage, dict) else 0,
                                 session_storage_count=len(session_storage) if isinstance(session_storage, dict) else 0)
+                else:
+                    _diagnostic("session_handoff_unusable", host=requested_host,
+                                reason="session_host_missing")
         finally:
             _LOCAL.inside = previous_inside
             _PAUSE_EVENT.set()
@@ -1086,6 +1132,9 @@ def _install_urllib():
                     retried = original_open(opener, retry_request, timeout=timeout)
                     _diagnostic("request_retry_completed", host=_host(_response_url(retried)),
                                 method=method, retry_status=_response_status(retried), adapter="urllib")
+                    _verify_retried_response(
+                        retried, request_url=request.full_url, adapter="urllib"
+                    )
                     return retried
                 except Exception as retry_error:
                     _diagnostic("request_retry_failed", host=_host(target_url), method=method,
@@ -1111,6 +1160,9 @@ def _install_urllib():
                 retried = original_open(opener, retry_request, timeout=timeout)
                 _diagnostic("request_retry_completed", host=_host(_response_url(retried)),
                             method=method, retry_status=_response_status(retried), adapter="urllib")
+                _verify_retried_response(
+                    retried, request_url=request.full_url, adapter="urllib"
+                )
                 return retried
             except Exception as retry_error:
                 _diagnostic("request_retry_failed", host=_host(target_url), method=method,
@@ -1388,7 +1440,16 @@ def _install_requests():
                 # Publish cookies before releasing other request threads from the gate.
                 if handoff and handoff.get("approved"):
                     session_data = handoff.get("session") or {}
-                    _publish_browser_session(session_data, str(getattr(response, "url", "") or ""))
+                    session_host, session_cookie_count = _publish_browser_session(
+                        session_data, str(getattr(response, "url", "") or "")
+                    )
+                    if session_host:
+                        _diagnostic("session_handoff_completed", host=session_host,
+                                    cookie_count=session_cookie_count, approved=True)
+                    else:
+                        _diagnostic("session_handoff_unusable",
+                                    host=_host(str(getattr(response, "url", "") or "")),
+                                    reason="session_host_missing")
             finally:
                 _LOCAL.inside = previous_inside
                 _PAUSE_EVENT.set()
@@ -1404,9 +1465,17 @@ def _install_requests():
             response.close()
         except Exception:
             pass
-        return send_with_script_cookie_context(
+        retried = send_with_script_cookie_context(
             session, retry, kwargs, script_cookie
         )
+        _diagnostic("request_retry_completed",
+                    host=_host(str(getattr(retried, "url", "") or "")),
+                    method=method, retry_status=_response_status(retried),
+                    adapter="requests")
+        _verify_retried_response(
+            retried, request_url=getattr(request, "url", None), adapter="requests"
+        )
+        return retried
 
     monitored_send._droidpy_crawler_wrapped = True
     session_type.send = monitored_send

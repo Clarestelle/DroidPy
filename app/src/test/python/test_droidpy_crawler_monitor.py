@@ -422,6 +422,46 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
             diagnostic.assert_not_called()
 
+    def test_retry_verification_rejects_walmart_blocked_http_200(self):
+        events = []
+        blocked = response(
+            status=200,
+            url="https://www.walmart.com/blocked?url=private",
+            body=b"<html>robot or human</html>",
+        )
+        with mock.patch.object(
+            monitor, "_diagnostic",
+            side_effect=lambda stage, **fields: events.append((stage, fields)),
+        ):
+            self.assertFalse(monitor._verify_retried_response(
+                blocked, request_url="https://www.walmart.com/reviews/product/20177307926",
+                adapter="urllib",
+            ))
+        stages = [stage for stage, _ in events]
+        self.assertIn("access_blocked", stages)
+        self.assertIn("access_verification_failed", stages)
+        self.assertNotIn("session_access_verified", stages)
+
+    def test_retry_verification_accepts_clean_http_200_without_claiming_content(self):
+        events = []
+        clean = response(
+            status=200,
+            url="https://www.walmart.com/reviews/product/20177307926",
+            body=b"<html><h1>Customer reviews</h1></html>",
+        )
+        with mock.patch.object(
+            monitor, "_diagnostic",
+            side_effect=lambda stage, **fields: events.append((stage, fields)),
+        ):
+            self.assertTrue(monitor._verify_retried_response(
+                clean, request_url="https://www.walmart.com/reviews/product/20177307926",
+                adapter="urllib",
+            ))
+        verified = [fields for stage, fields in events
+                    if stage == "session_access_verified"]
+        self.assertEqual(len(verified), 1)
+        self.assertEqual(verified[0]["reason"], "no_known_challenge_detected")
+
     def test_login_form(self):
         result = monitor._classify(response(
             status=200,
@@ -468,6 +508,29 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             host="example.test",
             status=404,
             reason="http_404_not_found",
+        )
+
+    def test_walmart_robot_or_human_marker_is_a_challenge(self):
+        result = monitor._classify(response(
+            status=200,
+            url="https://www.walmart.com/reviews/product/20177307926",
+            body=b"<html>Are you a robot or human? Complete the CAPTCHA.</html>",
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+
+    def test_walmart_blocked_path_on_http_200_is_not_treated_as_access_success(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=200,
+                url="https://www.walmart.com/blocked?url=L3Jldmlld3MvcHJvZHVjdA",
+                body=b"<html>robot or human</html>",
+            ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "blocked_path")
+        diagnostic.assert_called_once_with(
+            "access_blocked", host="www.walmart.com", status=200,
+            reason="blocked_path",
         )
 
     def test_challenge_page_returned_as_404_triggers_handoff(self):
