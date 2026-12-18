@@ -136,6 +136,44 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
         diagnostic.assert_not_called()
 
+    def test_common_server_errors_are_diagnosed_without_retrying(self):
+        expected = {
+            500: "http_500_internal_server_error",
+            502: "http_502_bad_gateway",
+            504: "http_504_gateway_timeout",
+        }
+        for status, reason in expected.items():
+            with self.subTest(status=status), mock.patch.object(
+                monitor, "_diagnostic"
+            ) as diagnostic:
+                result = monitor._classify(response(
+                    status=status,
+                    body=b"Upstream server error",
+                ))
+
+            self.assertIsNone(result)
+            self.assertEqual(monitor._LOCAL.classification_reason, reason)
+            diagnostic.assert_called_once_with(
+                "server_error",
+                host="example.test",
+                status=status,
+                reason=reason,
+            )
+
+    def test_gateway_error_challenge_marker_keeps_challenge_classification(self):
+        for status in (500, 502, 504):
+            with self.subTest(status=status), mock.patch.object(
+                monitor, "_diagnostic"
+            ) as diagnostic:
+                result = monitor._classify(response(
+                    status=status,
+                    body=b"Verify you are human - challenge-platform",
+                ))
+
+            self.assertIn("人機驗證", result)
+            self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+            diagnostic.assert_not_called()
+
     def test_login_form(self):
         result = monitor._classify(response(
             status=200,

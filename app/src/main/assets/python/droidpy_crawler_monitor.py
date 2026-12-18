@@ -467,7 +467,7 @@ def _classify(response, inspect_body=True, request_url=None):
     # Explicit challenge markers may be returned with HTTP 404, but generic
     # login-form markup is common in embedded site chrome and is not enough
     # to turn an arbitrary 404 page into an authentication challenge.
-    if challenge and status in (200, 403, 404, 429, 503):
+    if challenge and status in (200, 403, 404, 429, 500, 502, 503, 504):
         _LOCAL.classification_reason = "challenge_marker"
         return "網站出現人機驗證或安全挑戰"
     # A plain rate-limit response is not an authentication or browser challenge.
@@ -505,6 +505,23 @@ def _classify(response, inspect_body=True, request_url=None):
             diagnostic_fields["retry_after_seconds"] = retry_after
         _LOCAL.classification_reason = "http_503_service_unavailable"
         _diagnostic("service_unavailable", **diagnostic_fields)
+        return None
+    # Common origin/gateway failures are operational errors, not login or
+    # browser challenges. Keep the response untouched and never retry here.
+    if status in (500, 502, 504):
+        reason_by_status = {
+            500: "http_500_internal_server_error",
+            502: "http_502_bad_gateway",
+            504: "http_504_gateway_timeout",
+        }
+        reason = reason_by_status[status]
+        _LOCAL.classification_reason = reason
+        _diagnostic(
+            "server_error",
+            host=host,
+            status=status,
+            reason=reason,
+        )
         return None
     if login_form and not requested_is_login and status in (200, 302, 303, 401, 403):
         _LOCAL.classification_reason = "login_form_marker"
