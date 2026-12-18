@@ -101,6 +101,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.droidpy.next.data.files.NativeWorkspaceSession
 import org.droidpy.next.data.files.LegacyWorkspaceStorageKeys
 import org.droidpy.next.runtime.TermuxRuntimeManager
@@ -187,7 +188,11 @@ private fun requestDroidPyExit(activity: ComponentActivity?, context: Context, s
     }
     val journalSaved = CrawlerBrowserProfile.prepareForAppExit(context)
     traceAppExit(context, "exit_requested", "source=$source browserCleanupJournalSaved=$journalSaved")
-    activity.finishAndRemoveTask()
+    if (activity is MainActivity) {
+        activity.stopRuntimeBeforeExit(source)
+    } else {
+        activity.finishAndRemoveTask()
+    }
 }
 
 private fun hasDroidPySharedStorageAccess(context: Context): Boolean {
@@ -283,6 +288,35 @@ class MainActivity : ComponentActivity() {
     private var runtimeReady by mutableStateOf(false)
     private var runtimeStartupComplete by mutableStateOf(false)
     private var termuxRuntimeStatus by mutableStateOf("正在準備 Termux…")
+
+    /**
+     * Stop the bridge-owned Python runner or native PTY before finishing the
+     * Activity. This runs only for an explicit app-exit gesture; backgrounding
+     * and ordinary lifecycle transitions never reach this method.
+     */
+    internal fun stopRuntimeBeforeExit(source: String) {
+        lifecycleScope.launch {
+            if (runtimeStartupComplete) {
+                try {
+                    withTimeout(10_000L) {
+                        termuxRuntimeManager.gateway.post("/stop")
+                    }
+                    traceAppExit(applicationContext, "runtime_exit_stop_finished", "source=${source} result=stopped_or_idle")
+                } catch (error: Exception) {
+                    val detail = error.message.orEmpty()
+                    val result = if (detail.contains("停止逾時")) "stop_timeout" else "stop_failed"
+                    traceAppExit(
+                        applicationContext,
+                        "runtime_exit_stop_failed",
+                        "source=${source} result=${result} error=${error.javaClass.simpleName}"
+                    )
+                }
+            } else {
+                traceAppExit(applicationContext, "runtime_exit_stop_skipped", "source=${source} reason=runtime_not_ready")
+            }
+            if (!isFinishing) finishAndRemoveTask()
+        }
+    }
 
     private fun shareCrashReport() {
         val report = File(filesDir, "crash-reports/latest.txt")
