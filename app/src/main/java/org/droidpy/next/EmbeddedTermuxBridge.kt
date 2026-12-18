@@ -1490,6 +1490,50 @@ class _DroidPySitePackagesCacheRefreshFinder(importlib.abc.MetaPathFinder):
 
 if not any(isinstance(f, _DroidPySitePackagesCacheRefreshFinder) for f in sys.meta_path):
     sys.meta_path.insert(0, _DroidPySitePackagesCacheRefreshFinder())
+
+# Normalize only yt-dlp logger prefixes and HLS fragment suffixes.
+# Ordinary Python output and unrelated brackets/parentheses remain unchanged.
+class _DroidPyYtDlpOutputFilter:
+    _TAG = re.compile(
+        r"(?m)(^|(?:WARNING|ERROR|DEBUG): )[\\[［]([A-Za-z][A-Za-z0-9_.-]*)[\\]］](?=\\s)"
+    )
+    _FRAGMENT = re.compile(r"\\s*\\(frag\\s+(\\d+\\s*/\\s*\\d+)\\)")
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._droidpy_yt_dlp_filter = True
+
+    def write(self, value):
+        if not isinstance(value, str):
+            return self._stream.write(value)
+        cleaned = self._TAG.sub(
+            lambda match: match.group(1) + match.group(2), value
+        )
+        cleaned = self._FRAGMENT.sub(
+            lambda match: " frag " + re.sub(r"\\s+", "", match.group(1)),
+            cleaned,
+        )
+        return self._stream.write(cleaned)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+for _droidpy_stream_name in ("stdout", "stderr"):
+    _droidpy_stream = getattr(sys, _droidpy_stream_name, None)
+    if (
+        _droidpy_stream is not None
+        and not getattr(_droidpy_stream, "_droidpy_yt_dlp_filter", False)
+    ):
+        setattr(
+            sys,
+            _droidpy_stream_name,
+            _DroidPyYtDlpOutputFilter(_droidpy_stream),
+        )
+
 """.trimIndent() + "\n"
 
         try {
