@@ -95,6 +95,7 @@ import com.termux.terminal.TextStyle
 import com.termux.terminal.WcWidth
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -1438,6 +1439,9 @@ fun NativeTerminalScreen(
                         )
                         terminalViewReady = attachedSession.getPid() > 0
                     }
+                } catch (cancelled: CancellationException) {
+                    // A pane leaving composition cancels its effect; this is lifecycle behavior, not a PTY failure.
+                    throw cancelled
                 } catch (error: Exception) {
                     terminalHost.logDiagnostic(
                         "TerminalLifecycle",

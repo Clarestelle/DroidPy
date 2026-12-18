@@ -75,6 +75,9 @@ class EmbeddedTermuxBridge(
     @Volatile private var activeTerminalStarting: Boolean = false
     @Volatile private var activeProcessStarting: Boolean = false
     private val activeProcessLock = Any()
+    // Share shell preparation across overlapping Compose effects in this bridge session.
+    private val terminalPreparationLock = Any()
+    @Volatile private var cachedPreparedNativeTerminalSession: PreparedNativeTerminalSession? = null
     @Volatile private var storageCleanupInProgress: Boolean = false
     private val atomicFileWriteLock = Any()
     private val activeProcessInputLock = Any()
@@ -239,6 +242,7 @@ class EmbeddedTermuxBridge(
 
     fun start() {
         if (running) return
+        synchronized(terminalPreparationLock) { cachedPreparedNativeTerminalSession = null }
         // Every fresh bridge/app session starts with a clean diagnostic log.
         sessionStartedAtEpochSeconds = System.currentTimeMillis() / 1000.0
         clearSessionLogs()
@@ -313,7 +317,15 @@ class EmbeddedTermuxBridge(
      * TerminalSession itself must still be constructed on the main thread because
      * its Handler binds to the current Looper and terminal callbacks target the UI.
      */
-    fun prepareNativeTerminalSession(): PreparedNativeTerminalSession {
+    fun prepareNativeTerminalSession(): PreparedNativeTerminalSession = synchronized(terminalPreparationLock) {
+        cachedPreparedNativeTerminalSession?.let { cached ->
+            appendNativeLog("TerminalPerf", "shellPreparationCacheHit=true selectedShell=${File(cached.shellPath).name} thread=${Thread.currentThread().name}")
+            return@synchronized cached
+        }
+        prepareNativeTerminalSessionUncached().also { cachedPreparedNativeTerminalSession = it }
+    }
+
+    private fun prepareNativeTerminalSessionUncached(): PreparedNativeTerminalSession {
         val preparationStartedAtMs = SystemClock.elapsedRealtime()
         val baseEnv = buildEnv().toMutableMap().apply {
             put("TERM", "xterm-256color")
@@ -340,12 +352,12 @@ class EmbeddedTermuxBridge(
         val shell = embeddedShells.firstNotNullOfOrNull { candidate ->
             if (!candidate.isFile || !candidate.canExecute()) return@firstNotNullOfOrNull null
             try {
+                val probeStartedAtMs = SystemClock.elapsedRealtime()
                 val probe = ProcessBuilder(candidate.absolutePath, "-c", "exit 0")
                     .directory(workspaceDir)
                     .apply { environment().putAll(baseEnv) }
                     .redirectErrorStream(true)
                     .start()
-                val probeStartedAtMs = SystemClock.elapsedRealtime()
                 val finished = probe.waitFor(3, TimeUnit.SECONDS)
                 val exitCode = if (finished) probe.exitValue() else null
                 if (!finished) probe.destroyForcibly()
