@@ -306,43 +306,17 @@ class EmbeddedTermuxBridge(
      * Create a real Termux PTY-backed shell session. The TerminalView owns rendering and
      * keyboard/IME input; this bridge owns the terminal session lifecycle independently from streamed Python execution.
      */
-    fun createNativeTerminalSession(client: TerminalSessionClient): TerminalSession? {
-        // The workspace may dispose and recreate its terminal pane when the user
-        // switches between Editor and Terminal. The PTY belongs to the bridge,
-        // not to an individual Compose screen: hand the existing session to the
-        // replacement TerminalView instead of reporting it as a second process.
-        val existing = synchronized(activeProcessLock) { activeTerminalSession }
-        if (existing != null) {
-            appendNativeLog(
-                "TerminalLifecycle",
-                "Existing native PTY session reused sessionId=${System.identityHashCode(existing)} pid=${existing.getPid()}"
-            )
-            return existing
-        }
+    /** The retained PTY is shared across terminal-pane recreation. */
+    fun activeNativeTerminalSession(): TerminalSession? =
+        synchronized(activeProcessLock) { activeTerminalSession }
 
-        val reserved = synchronized(activeProcessLock) {
-            if (activeTerminalSession != null || activeTerminalStarting) {
-                false
-            } else {
-                activeTerminalStarting = true
-                true
-            }
-        }
-        if (!reserved) {
-            // Close the small race where another caller completed startup between
-            // the initial lookup and reservation.
-            val appeared = synchronized(activeProcessLock) { activeTerminalSession }
-            if (appeared != null) {
-                appendNativeLog(
-                    "TerminalLifecycle",
-                    "Existing native PTY session reused after reservation race sessionId=${System.identityHashCode(appeared)} pid=${appeared.getPid()}"
-                )
-                return appeared
-            }
-            return null
-        }
-
-        return try {
+    /**
+     * Prepare environment and verify the embedded shell off the UI thread.
+     * TerminalSession itself must still be constructed on the main thread because
+     * its Handler binds to the current Looper and terminal callbacks target the UI.
+     */
+    fun prepareNativeTerminalSession(): PreparedNativeTerminalSession {
+        val preparationStartedAtMs = SystemClock.elapsedRealtime()
             val baseEnv = buildEnv().toMutableMap().apply {
                 put("TERM", "xterm-256color")
                 put("COLORTERM", "truecolor")
@@ -373,9 +347,15 @@ class EmbeddedTermuxBridge(
                         .apply { environment().putAll(baseEnv) }
                         .redirectErrorStream(true)
                         .start()
+                    val probeStartedAtMs = SystemClock.elapsedRealtime()
                     val finished = probe.waitFor(3, TimeUnit.SECONDS)
+                    val exitCode = if (finished) probe.exitValue() else null
                     if (!finished) probe.destroyForcibly()
-                    if (finished && probe.exitValue() == 0) candidate else {
+                    appendNativeLog(
+                        "TerminalPerf",
+                        "shellExecProbe name=${candidate.name} elapsedMs=${SystemClock.elapsedRealtime() - probeStartedAtMs} finished=$finished exitCode=$exitCode thread=${Thread.currentThread().name}"
+                    )
+                    if (finished && exitCode == 0) candidate else {
                         appendNativeLog("Terminal", "Embedded shell exec probe failed name=${candidate.name} finished=$finished")
                         null
                     }
@@ -387,7 +367,58 @@ class EmbeddedTermuxBridge(
                 appendNativeLog("Terminal", "Using Android system shell fallback; embedded shell exec is unavailable")
             }
             val env = baseEnv.map { (key, value) -> "$key=$value" }.toTypedArray()
+            val arguments = if (shell.name == "bash") {
+                arrayOf(shell.absolutePath, "--noprofile", "--norc", "-i")
+            } else {
+                arrayOf(shell.absolutePath, "-i")
+            }
+            appendNativeLog(
+                "TerminalPerf",
+                "shellPreparationMs=${SystemClock.elapsedRealtime() - preparationStartedAtMs} selectedShell=${shell.name} thread=${Thread.currentThread().name}"
+            )
+            return PreparedNativeTerminalSession(
+                shellPath = shell.absolutePath,
+                workingDirectory = workspaceDir.absolutePath,
+                arguments = arguments,
+                environment = env
+            )
+    }
 
+    /** Construct the Termux session on the caller's main thread after IO preparation. */
+    fun createNativeTerminalSession(
+        prepared: PreparedNativeTerminalSession,
+        client: TerminalSessionClient
+    ): TerminalSession? {
+        val existing = activeNativeTerminalSession()
+        if (existing != null) {
+            appendNativeLog(
+                "TerminalLifecycle",
+                "Existing native PTY session reused sessionId=${System.identityHashCode(existing)} pid=${existing.getPid()}"
+            )
+            return existing
+        }
+
+        val reserved = synchronized(activeProcessLock) {
+            if (activeTerminalSession != null || activeTerminalStarting) {
+                false
+            } else {
+                activeTerminalStarting = true
+                true
+            }
+        }
+        if (!reserved) {
+            val appeared = activeNativeTerminalSession()
+            if (appeared != null) {
+                appendNativeLog(
+                    "TerminalLifecycle",
+                    "Existing native PTY session reused after reservation race sessionId=${System.identityHashCode(appeared)} pid=${appeared.getPid()}"
+                )
+                return appeared
+            }
+            return null
+        }
+
+        return try {
             val lifecycleClient = object : TerminalSessionClient by client {
                 override fun onSessionFinished(finishedSession: TerminalSession) {
                     try {
@@ -397,32 +428,23 @@ class EmbeddedTermuxBridge(
                     }
                 }
             }
+            val sessionStartedAtMs = SystemClock.elapsedRealtime()
             val session = TerminalSession(
-                shell.absolutePath,
-                workspaceDir.absolutePath,
-                if (shell.name == "bash") {
-                    // Do not start a login shell: it tries to source the legacy
-                    // /data/data/com.termux profile path, which is not accessible
-                    // inside DroidPy's private application sandbox.
-                    arrayOf(
-                        shell.absolutePath,
-                        "--noprofile",
-                        // Suppress the embedded Bash build's compiled-in Termux bashrc path.
-                        // DroidPy loads its own command wrappers from PROMPT_COMMAND.
-                        "--norc",
-                        "-i"
-                    )
-                } else {
-                    arrayOf(shell.absolutePath, "-i")
-                },
-                env,
+                prepared.shellPath,
+                prepared.workingDirectory,
+                prepared.arguments,
+                prepared.environment,
                 4000,
                 lifecycleClient
             )
             synchronized(activeProcessLock) {
                 activeTerminalSession = session
             }
-            appendNativeLog("Terminal", "Native PTY session created shell=${shell.name}")
+            appendNativeLog(
+                "TerminalPerf",
+                "ptySessionObjectCreateMs=${SystemClock.elapsedRealtime() - sessionStartedAtMs} thread=${Thread.currentThread().name}"
+            )
+            appendNativeLog("Terminal", "Native PTY session created shell=${File(prepared.shellPath).name}")
             session
         } catch (error: Exception) {
             synchronized(activeProcessLock) {
@@ -432,7 +454,6 @@ class EmbeddedTermuxBridge(
             throw error
         }
     }
-
     /**
      * Register the PID after TerminalView attaches the session and initializes its PTY.
      * The pinned terminal-view API does not expose a shell-PID callback in Kotlin.

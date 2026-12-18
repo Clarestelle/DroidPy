@@ -1363,7 +1363,7 @@ fun NativeTerminalScreen(
             // Create the PTY only after the native Termux view is attached.
             LaunchedEffect(terminalHost, terminalViewRef.value) {
                 val terminalView = terminalViewRef.value ?: return@LaunchedEffect
-                val active = session
+                val active = session ?: terminalHost.activeSession()
                 terminalHost.logDiagnostic(
                     "TerminalLifecycle",
                     "TerminalView attach check hostId=${System.identityHashCode(terminalHost)} viewId=${System.identityHashCode(terminalView)} sessionId=${active?.let { System.identityHashCode(it) }} pid=${active?.getPid() ?: 0}"
@@ -1376,6 +1376,8 @@ fun NativeTerminalScreen(
                         )
                         terminalView.attachSession(active)
                     }
+                    session = active
+                    terminalViewReady = active.getPid() > 0
                     return@LaunchedEffect
                 }
                 try {
@@ -1384,14 +1386,33 @@ fun NativeTerminalScreen(
                         "TerminalLifecycle",
                         "PTY create requested hostId=${System.identityHashCode(terminalHost)} viewId=${System.identityHashCode(terminalView)}"
                     )
+                    val preparationStartedAtMs = android.os.SystemClock.elapsedRealtime()
+                    val preparationCallerThread = Thread.currentThread().name
+                    val preparation = withContext(Dispatchers.IO) {
+                        val workerThread = Thread.currentThread().name
+                        terminalHost.prepareSession() to workerThread
+                    }
+                    val prepared = preparation.first
+                    terminalHost.logDiagnostic(
+                        "TerminalPerf",
+                        "shellPreparationDispatchMs=${android.os.SystemClock.elapsedRealtime() - preparationStartedAtMs} callerThread=$preparationCallerThread workerThread=${preparation.second}"
+                    )
                     var created: TerminalSession? = null
                     // Another pane may still be finishing PTY startup. Retry
                     // briefly rather than mislabeling our own session as an
                     // unrelated Termux process.
                     repeat(40) {
                         if (created == null) {
-                            created = terminalHost.createSession(sessionClient)
-                            if (created == null) delay(75L)
+                            val sessionCreateStartedAtMs = android.os.SystemClock.elapsedRealtime()
+                            created = terminalHost.createSession(prepared, sessionClient)
+                            if (created != null) {
+                                terminalHost.logDiagnostic(
+                                    "TerminalPerf",
+                                    "ptySessionCreateCallMs=${android.os.SystemClock.elapsedRealtime() - sessionCreateStartedAtMs} thread=${Thread.currentThread().name}"
+                                )
+                            } else {
+                                delay(75L)
+                            }
                         }
                     }
                     if (created == null) {
@@ -1407,9 +1428,14 @@ fun NativeTerminalScreen(
                             "TerminalLifecycle",
                             "PTY session attached sessionId=${System.identityHashCode(attachedSession)} pid=${attachedSession.getPid()} hostId=${System.identityHashCode(terminalHost)}"
                         )
+                        val attachStartedAtMs = android.os.SystemClock.elapsedRealtime()
                         terminalView.attachSession(attachedSession)
                         enforceTransparentTerminalBackground(attachedSession)
                         terminalView.onScreenUpdated()
+                        terminalHost.logDiagnostic(
+                            "TerminalPerf",
+                            "terminalViewAttachAndFirstUpdateMs=${android.os.SystemClock.elapsedRealtime() - attachStartedAtMs} pid=${attachedSession.getPid()} thread=${Thread.currentThread().name}"
+                        )
                         terminalViewReady = attachedSession.getPid() > 0
                     }
                 } catch (error: Exception) {

@@ -8,8 +8,17 @@ import org.droidpy.next.EmbeddedTermuxBridge
  * Terminal-specific capabilities exposed by the native runtime system.
  * The UI may render the Termux session, but it does not own the bridge.
  */
+internal data class PreparedNativeTerminalSession(
+    val shellPath: String,
+    val workingDirectory: String,
+    val arguments: Array<String>,
+    val environment: Array<String>
+)
+
 interface NativeTerminalHost {
-    fun createSession(client: TerminalSessionClient): TerminalSession?
+    fun activeSession(): TerminalSession?
+    fun prepareSession(): PreparedNativeTerminalSession
+    fun createSession(prepared: PreparedNativeTerminalSession, client: TerminalSessionClient): TerminalSession?
     fun registerPid(session: TerminalSession, pid: Int)
     fun writeActivePythonInput(text: String): Boolean
     fun logDiagnostic(tag: String, message: String)
@@ -42,8 +51,16 @@ internal class BridgeNativeTerminalHost(
         }
     }
 
-    override fun createSession(client: TerminalSessionClient): TerminalSession? =
-        bridge.createNativeTerminalSession(client)
+    override fun activeSession(): TerminalSession? =
+        bridge.activeNativeTerminalSession()
+
+    override fun prepareSession(): PreparedNativeTerminalSession =
+        bridge.prepareNativeTerminalSession()
+
+    override fun createSession(
+        prepared: PreparedNativeTerminalSession,
+        client: TerminalSessionClient
+    ): TerminalSession? = bridge.createNativeTerminalSession(prepared, client)
 
     override fun registerPid(session: TerminalSession, pid: Int) =
         bridge.registerNativeTerminalPid(session, pid)
