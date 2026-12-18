@@ -3776,3 +3776,66 @@ class YtDlpCapabilityDiagnosticsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CrawlerStreamMetricsTests(unittest.TestCase):
+    def make_response(self, chunks):
+        return SimpleNamespace(
+            url="https://cdn.example.test/media/segment.ts?private=query",
+            status_code=200,
+            headers={"Content-Length": "6"},
+            iter_content=lambda *args, **kwargs: iter(chunks),
+        )
+
+    def test_requests_stream_metrics_preserve_chunks_and_report_completion(self):
+        events = []
+        response = self.make_response([b"abc", b"", b"def"])
+        with mock.patch.object(
+            monitor, "_diagnostic",
+            side_effect=lambda stage, **fields: events.append((stage, fields)),
+        ):
+            monitor._monitor_requests_stream(response, "GET")
+            chunks = list(response.iter_content(chunk_size=3))
+        self.assertEqual(chunks, [b"abc", b"", b"def"])
+        completed = [fields for stage, fields in events
+                     if stage == "stream_read_completed"]
+        self.assertEqual(len(completed), 1)
+        self.assertEqual(completed[0]["bytes_received"], 6)
+        self.assertEqual(completed[0]["chunk_count"], 2)
+        self.assertEqual(completed[0]["content_length"], 6)
+        self.assertEqual(completed[0]["reason"], "exhausted")
+        self.assertNotIn("url", completed[0])
+
+    def test_requests_stream_metrics_report_consumer_close_without_consuming_more(self):
+        events = []
+        response = self.make_response([b"abc", b"def"])
+        with mock.patch.object(
+            monitor, "_diagnostic",
+            side_effect=lambda stage, **fields: events.append((stage, fields)),
+        ):
+            monitor._monitor_requests_stream(response, "GET")
+            stream = response.iter_content(chunk_size=3)
+            self.assertEqual(next(stream), b"abc")
+            stream.close()
+        closed = [fields for stage, fields in events
+                  if stage == "stream_read_closed"]
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(closed[0]["bytes_received"], 3)
+        self.assertEqual(closed[0]["reason"], "consumer_stopped")
+
+    def test_requests_stream_metrics_reraise_read_errors(self):
+        events = []
+        def broken_stream():
+            yield b"abc"
+            raise OSError("network interrupted")
+        response = self.make_response([])
+        response.iter_content = lambda *args, **kwargs: broken_stream()
+        with mock.patch.object(
+            monitor, "_diagnostic",
+            side_effect=lambda stage, **fields: events.append((stage, fields)),
+        ):
+            monitor._monitor_requests_stream(response, "GET")
+            with self.assertRaises(OSError):
+                list(response.iter_content())
+        self.assertTrue(any(stage == "stream_read_error" for stage, _ in events))
+        self.assertTrue(any(stage == "stream_read_closed" for stage, _ in events))
+
