@@ -163,6 +163,46 @@ private suspend fun packageHealth(endpoint: String, token: String): JSONObject =
 private fun quotePackage(value: String) = "'" + value.replace("'", "'\\''") + "'"
 
 private fun normalizePackageName(value: String) = value.trim().lowercase().replace(Regex("[-_.]+"), "-")
+/** Resolve a catalog smoke test first; fall back to a generic installed-package check. */
+private fun installedPackageTestCommand(packageName: String, source: String): String {
+    val normalized = normalizePackageName(packageName)
+    val catalogItem = nativePackageCatalog.firstOrNull { item ->
+        val catalogMode = if (item.mode == "pkg") "apt" else "pip"
+        val directMatch = catalogMode == source &&
+            (listOf(item.name, item.target) + item.aliases).any {
+                normalizePackageName(it) == normalized
+            }
+        val termuxPythonFallback = source == "apt" && item.mode == "pip" &&
+            normalizePackageName("python-${item.target}") == normalized
+        directMatch || termuxPythonFallback
+    }
+    catalogItem?.testCommand?.takeIf { it.isNotBlank() }?.let { return it }
+
+    return if (source == "apt") {
+        "dpkg-query -W -f='\${Status} \${Version}\\n' ${quotePackage(packageName)} | " +
+            "grep -q '^install ok installed ' && echo 'dpkg status OK'"
+    } else {
+        val pythonName = packageName.replace("\\\\", "\\\\\\\\").replace("'", "\\\\'")
+        val script = """
+            import importlib
+            import importlib.metadata as metadata
+            distribution = metadata.distribution('$pythonName')
+            modules = [
+                entry.strip()
+                for entry in (distribution.read_text("top_level.txt") or "").splitlines()
+                if entry.strip().isidentifier()
+            ]
+            if modules:
+                module = modules[0]
+                importlib.import_module(module)
+                print(f"{distribution.metadata['Name']} {distribution.version}: imported {module}")
+            else:
+                print(f"{distribution.metadata['Name']} {distribution.version}: distribution metadata OK")
+        """.trimIndent()
+        "python -c ${quotePackage(script)}"
+    }
+}
+
 
 private data class NativeOutdatedPackage(val name: String, val currentVersion: String, val latestVersion: String)
 
@@ -906,6 +946,19 @@ fun NativePackageManagerScreen(
                                         }
                                         val installedName = item.substringBefore("==").trim()
                                         val protected = if (source == "apt") installedName.lowercase() in protectedAptPackages else installedName.lowercase() in protectedPipPackages
+                                        TextButton(
+                                            enabled = !busy && !loading,
+                                            onClick = {
+                                                val command = installedPackageTestCommand(installedName, source)
+                                                scope.launch {
+                                                    runOperation(
+                                                        "/shell-stream",
+                                                        JSONObject().put("command", command),
+                                                        (if (zh) "測試 " else "Testing ") + installedName
+                                                    )
+                                                }
+                                            }
+                                        ) { Text(if (zh) "執行測試" else "Test") }
                                         TextButton(
                                             enabled = !busy && !protected,
                                             onClick = {
