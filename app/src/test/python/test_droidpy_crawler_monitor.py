@@ -236,10 +236,21 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.classification_reason, "login_path")
 
     def test_generic_not_found_does_not_open_browser(self):
-        self.assertIsNone(monitor._classify(response(
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            self.assertIsNone(monitor._classify(response(
+                status=404,
+                body=b"<html><title>Not Found</title>missing page</html>",
+            )))
+        self.assertEqual(
+            monitor._LOCAL.classification_reason,
+            "http_404_not_found",
+        )
+        diagnostic.assert_called_once_with(
+            "not_found",
+            host="example.test",
             status=404,
-            body=b"<html><title>Not Found</title>missing page</html>",
-        )))
+            reason="http_404_not_found",
+        )
 
     def test_challenge_page_returned_as_404_triggers_handoff(self):
         result = monitor._classify(response(

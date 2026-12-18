@@ -546,6 +546,14 @@ def _classify(response, inspect_body=True, request_url=None):
         return "網站回傳登入表單或登入失效頁面"
     if login_form and status == 404:
         _LOCAL.classification_reason = "http_404_login_form_ignored"
+    elif status == 404:
+        _LOCAL.classification_reason = "http_404_not_found"
+        _diagnostic(
+            "not_found",
+            host=host,
+            status=status,
+            reason="http_404_not_found",
+        )
     if status == 403:
         denial_reason = (
             "http_403_access_denied"
