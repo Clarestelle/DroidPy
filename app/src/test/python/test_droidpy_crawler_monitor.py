@@ -318,12 +318,16 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             with mock.patch.object(monitor.urllib.request, "urlopen", side_effect=fake_urlopen):
                 monitor._diagnostic("request_retry_completed", host="example.test",
                     method="GET", retry_status=200, adapter="urllib",
-                    cookie="secret", token="secret", url="https://example.test/?token=secret")
+                    yt_dlp_version="2026.12.01", curl_cffi_version="0.17.1",
+                    target_probe="ok", cookie="secret", token="secret",
+                    url="https://example.test/?token=secret")
             self.assertEqual(captured["url"], "http://127.0.0.1:8767/crawler/diagnostic")
             self.assertEqual(captured["timeout"], 2)
             self.assertEqual(captured["payload"], {
                 "stage": "request_retry_completed", "host": "example.test",
-                "method": "GET", "retry_status": 200, "adapter": "urllib"})
+                "method": "GET", "retry_status": 200, "adapter": "urllib",
+                "yt_dlp_version": "2026.12.01", "curl_cffi_version": "0.17.1",
+                "target_probe": "ok"})
             self.assertFalse(monitor._LOCAL.inside)
         finally:
             monitor._ENABLED, monitor._BRIDGE, monitor._TOKEN = old[:3]
@@ -3744,6 +3748,9 @@ class YtDlpCapabilityDiagnosticsTests(unittest.TestCase):
         self.assertEqual(args[0], "yt_dlp_capabilities")
         self.assertEqual(fields["adapter"], "urllib,curl_cffi")
         self.assertEqual(fields["target_count"], 2)
+        self.assertEqual(fields["yt_dlp_version"], "test-version")
+        self.assertEqual(fields["curl_cffi_version"], "test-curl-version")
+        self.assertEqual(fields["target_probe"], "ok")
         self.assertIn("yt_dlp=test-version", fields["reason"])
         self.assertIn("curl_cffi=test-curl-version", fields["reason"])
         self.assertIn("target_probe=ok", fields["reason"])
@@ -3761,6 +3768,9 @@ class YtDlpCapabilityDiagnosticsTests(unittest.TestCase):
             adapter="yt_dlp",
             reason="yt_dlp_unavailable",
             target_count=0,
+            yt_dlp_version="missing",
+            curl_cffi_version="not_checked",
+            target_probe="unavailable",
         )
 
 

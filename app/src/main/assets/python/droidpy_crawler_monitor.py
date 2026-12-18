@@ -48,7 +48,8 @@ _LOGIN_MARKERS = (
  
 _DIAGNOSTIC_FIELDS = ("host", "method", "reason", "status", "elapsed_ms",
                       "cookie_count", "local_storage_count", "session_storage_count",
-                      "approved", "retry_status", "target_count", "adapter")
+                      "approved", "retry_status", "target_count", "adapter",
+                      "yt_dlp_version", "curl_cffi_version", "target_probe")
 
 
 def _fetch_egress_proxy_url():
@@ -144,6 +145,10 @@ def _diagnostic(stage, **fields):
             value = re.sub(r"[^A-Za-z0-9_,.-]", "", str(value or ""))[:32]
         elif name == "reason":
             value = re.sub(r"[^A-Za-z0-9 _()/-]", "", str(value or ""))[:100]
+        elif name in ("yt_dlp_version", "curl_cffi_version"):
+            value = re.sub(r"[^A-Za-z0-9.+_-]", "", str(value or ""))[:48]
+        elif name == "target_probe":
+            value = re.sub(r"[^A-Za-z0-9_-]", "", str(value or ""))[:48]
         elif name in ("status", "elapsed_ms", "cookie_count", "local_storage_count",
                       "session_storage_count", "retry_status", "target_count"):
             try:
@@ -2636,6 +2641,8 @@ def _diagnose_yt_dlp_capabilities():
         _diagnostic(
             "yt_dlp_capabilities", adapter="yt_dlp",
             reason="yt_dlp_unavailable", target_count=0,
+            yt_dlp_version="missing", curl_cffi_version="not_checked",
+            target_probe="unavailable",
         )
         return
 
@@ -2669,6 +2676,9 @@ def _diagnose_yt_dlp_capabilities():
         adapter=adapter,
         reason=reason,
         target_count=target_count,
+        yt_dlp_version=str(yt_dlp_version),
+        curl_cffi_version=curl_version,
+        target_probe=probe_state,
     )
 
 
