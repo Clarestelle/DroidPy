@@ -938,12 +938,18 @@ def _install_urllib():
 
 
 def _monitor_requests_stream(response, method):
-    """Measure bytes yielded by Requests without reading or buffering the body."""
-    if getattr(response, "_droidpy_stream_metrics", False):
+    """Measure bytes read from Requests' raw stream without buffering the body.
+
+    yt-dlp adapts Requests responses through response.raw.read(), bypassing
+    Response.iter_content(). Instrument the shared raw read boundary instead.
+    """
+    raw = getattr(response, "raw", None)
+    if raw is None or getattr(raw, "_droidpy_stream_metrics", False):
         return
-    original_iter_content = getattr(response, "iter_content", None)
-    if not callable(original_iter_content):
+    original_read = getattr(raw, "read", None)
+    if not callable(original_read):
         return
+    original_close = getattr(raw, "close", None)
     response_url = str(getattr(response, "url", "") or "")
     host = _host(response_url)
     status = int(getattr(response, "status_code", 0) or 0)
@@ -955,39 +961,55 @@ def _monitor_requests_stream(response, method):
     except (TypeError, ValueError):
         content_length = None
 
-    def monitored_iter_content(*args, **kwargs):
+    started = None
+    received = 0
+    chunks = 0
+    last_report_bytes = 0
+    last_report_time = 0.0
+    finished = False
+
+    def start_stream():
+        nonlocal started, last_report_time
+        if started is not None:
+            return
         started = time.monotonic()
-        received = 0
-        chunks = 0
-        last_report_bytes = 0
         last_report_time = started
-        completed = False
-        stream = iter(original_iter_content(*args, **kwargs))
         _diagnostic("stream_read_started", host=host, method=method,
                     status=status, adapter="requests",
                     content_length=content_length)
 
-        def observe():
-            nonlocal last_report_bytes, last_report_time
-            now = time.monotonic()
-            if (received - last_report_bytes >= 1024 * 1024
-                    or now - last_report_time >= 5):
-                _diagnostic("stream_read_progress", host=host, method=method,
-                            status=status, adapter="requests",
-                            bytes_received=received, chunk_count=chunks,
-                            content_length=content_length,
-                            elapsed_ms=int((now - started) * 1000))
-                last_report_bytes = received
-                last_report_time = now
+    def finish_stream(stage, reason):
+        nonlocal finished
+        if finished or started is None:
+            return
+        finished = True
+        now = time.monotonic()
+        _diagnostic(
+            stage, host=host, method=method, status=status,
+            adapter="requests", reason=reason,
+            bytes_received=received, chunk_count=chunks,
+            content_length=content_length,
+            elapsed_ms=int((now - started) * 1000),
+        )
 
+    def observe_progress():
+        nonlocal last_report_bytes, last_report_time
+        now = time.monotonic()
+        if (received - last_report_bytes >= 1024 * 1024
+                or now - last_report_time >= 5):
+            _diagnostic("stream_read_progress", host=host, method=method,
+                        status=status, adapter="requests",
+                        bytes_received=received, chunk_count=chunks,
+                        content_length=content_length,
+                        elapsed_ms=int((now - started) * 1000))
+            last_report_bytes = received
+            last_report_time = now
+
+    def monitored_read(*args, **kwargs):
+        nonlocal received, chunks
+        start_stream()
         try:
-            for chunk in stream:
-                if chunk:
-                    received += len(chunk)
-                    chunks += 1
-                    observe()
-                yield chunk
-            completed = True
+            data = original_read(*args, **kwargs)
         except Exception as exc:
             _diagnostic("stream_read_error", host=host, method=method,
                         status=status, adapter="requests",
@@ -995,27 +1017,36 @@ def _monitor_requests_stream(response, method):
                         bytes_received=received, chunk_count=chunks,
                         content_length=content_length,
                         elapsed_ms=int((time.monotonic() - started) * 1000))
+            finish_stream("stream_read_closed", "read_error")
             raise
-        finally:
-            if not completed:
-                close_stream = getattr(stream, "close", None)
-                if callable(close_stream):
-                    try:
-                        close_stream()
-                    except Exception as close_error:
-                        _diagnostic("stream_read_close_error", host=host, method=method,
-                                    status=status, adapter="requests",
-                                    reason=close_error.__class__.__name__)
-            elapsed_ms = int((time.monotonic() - started) * 1000)
-            _diagnostic(
-                "stream_read_completed" if completed else "stream_read_closed",
-                host=host, method=method, status=status, adapter="requests",
-                reason="exhausted" if completed else "consumer_stopped",
-                bytes_received=received, chunk_count=chunks,
-                content_length=content_length, elapsed_ms=elapsed_ms,
-            )
+        if data:
+            received += len(data)
+            chunks += 1
+            observe_progress()
+        if not data or bool(getattr(raw, "closed", False)):
+            finish_stream("stream_read_completed", "exhausted")
+        return data
 
-    response.iter_content = monitored_iter_content
+    def monitored_close(*args, **kwargs):
+        try:
+            if callable(original_close):
+                return original_close(*args, **kwargs)
+            return None
+        finally:
+            finish_stream("stream_read_closed", "consumer_stopped")
+
+    try:
+        raw.read = monitored_read
+        if callable(original_close):
+            raw.close = monitored_close
+        raw._droidpy_stream_metrics = True
+    except Exception:
+        try:
+            raw.read = original_read
+            if callable(original_close):
+                raw.close = original_close
+        except Exception:
+            pass
 
 
 def _install_requests():
