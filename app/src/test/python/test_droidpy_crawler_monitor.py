@@ -2,7 +2,9 @@ import asyncio
 import threading
 import http.client
 import io
+import sys
 import textwrap
+import types
 import unittest
 from email.message import Message
 from unittest import mock
@@ -3368,6 +3370,99 @@ class AiohttpEgressAdapterTests(unittest.TestCase):
 
             with self.assertRaisesRegex(RuntimeError, "custom connector"):
                 asyncio.run(fetch())
+
+
+
+class YtDlpEgressCompatibilityTests(unittest.TestCase):
+    @staticmethod
+    def fake_ytdlp_handlers():
+        package = types.ModuleType("yt_dlp")
+        package.__path__ = []
+        networking = types.ModuleType("yt_dlp.networking")
+        networking.__path__ = []
+        backend = types.ModuleType("yt_dlp.networking._urllib")
+
+        class YtDlpHTTPHandler:
+            def http_open(self, request):
+                return None
+
+            def https_open(self, request):
+                return None
+
+        class YtDlpProxyHandler:
+            def __init__(self):
+                self.proxies = {}
+
+            def http_open(self, request):
+                return None
+
+            def https_open(self, request):
+                return None
+
+        YtDlpHTTPHandler.__module__ = backend.__name__
+        YtDlpProxyHandler.__module__ = backend.__name__
+        backend.HTTPHandler = YtDlpHTTPHandler
+        backend.ProxyHandler = YtDlpProxyHandler
+        modules = {
+            "yt_dlp": package,
+            "yt_dlp.networking": networking,
+            "yt_dlp.networking._urllib": backend,
+        }
+        return modules, YtDlpHTTPHandler, YtDlpProxyHandler
+
+    def test_yt_dlp_urllib_backend_uses_native_http_proxy(self):
+        modules, http_type, proxy_type = self.fake_ytdlp_handlers()
+        proxy = proxy_type()
+        opener = SimpleNamespace(handlers=[proxy, http_type()])
+        with mock.patch.dict(sys.modules, modules):
+            self.assertTrue(monitor._apply_urllib_egress(
+                opener, "http://127.0.0.1:3128"
+            ))
+        self.assertEqual(proxy.proxies, {
+            "http": "http://127.0.0.1:3128",
+            "https": "http://127.0.0.1:3128",
+        })
+
+    def test_yt_dlp_urllib_backend_uses_native_socks5_proxy(self):
+        modules, http_type, proxy_type = self.fake_ytdlp_handlers()
+        proxy = proxy_type()
+        opener = SimpleNamespace(handlers=[proxy, http_type()])
+        with mock.patch.dict(sys.modules, modules):
+            self.assertTrue(monitor._apply_urllib_egress(
+                opener, "socks5h://127.0.0.1:1080"
+            ))
+        self.assertEqual(proxy.proxies, {
+            "http": "socks5h://127.0.0.1:1080",
+            "https": "socks5h://127.0.0.1:1080",
+        })
+
+    def test_yt_dlp_backend_still_rejects_unrecognized_protocol_handlers(self):
+        modules, http_type, proxy_type = self.fake_ytdlp_handlers()
+
+        class CustomHandler:
+            def http_open(self, request):
+                return None
+
+        opener = SimpleNamespace(handlers=[
+            proxy_type(), http_type(), CustomHandler()
+        ])
+        with mock.patch.dict(sys.modules, modules):
+            with self.assertRaisesRegex(RuntimeError, "custom protocol handler"):
+                monitor._apply_urllib_egress(
+                    opener, "http://127.0.0.1:3128"
+                )
+
+    def test_stdlib_urllib_still_rejects_unsupported_socks_proxy(self):
+        opener = urllib.request.build_opener()
+        with mock.patch.dict(sys.modules, {
+            "yt_dlp": None,
+            "yt_dlp.networking": None,
+            "yt_dlp.networking._urllib": None,
+        }):
+            with self.assertRaisesRegex(RuntimeError, "requires the supported yt-dlp"):
+                monitor._apply_urllib_egress(
+                    opener, "socks5h://127.0.0.1:1080"
+                )
 
 
 

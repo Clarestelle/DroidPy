@@ -759,17 +759,36 @@ def _install_urllib_redirect_cookie_scope():
     return True
 
 
-def _apply_urllib_egress(opener, proxy_url):
-    """Enforce the selected native proxy on a stdlib urllib opener.
+def _yt_dlp_urllib_handler_types():
+    """Return yt-dlp's exact urllib handler classes when that backend is installed."""
+    try:
+        from yt_dlp.networking._urllib import HTTPHandler, ProxyHandler
+        return HTTPHandler, ProxyHandler
+    except Exception:
+        return None, None
 
-    Custom protocol handlers can bypass ProxyHandler, so reject them while a
-    native profile is active rather than silently allowing a direct request.
+
+def _apply_urllib_egress(opener, proxy_url):
+    """Enforce the selected native proxy on stdlib and yt-dlp urllib openers.
+
+    yt-dlp owns exact HTTP/Proxy handler classes to support its SOCKS transport.
+    Permit only that known pair; arbitrary custom protocol handlers remain
+    rejected so a selected native egress profile can never silently go direct.
     """
     import urllib.request
 
-    if proxy_url.startswith("socks5"):
+    yt_dlp_http_type, yt_dlp_proxy_type = _yt_dlp_urllib_handler_types()
+    handlers = tuple(getattr(opener, "handlers", ()))
+    has_yt_dlp_transport = (
+        yt_dlp_http_type is not None
+        and yt_dlp_proxy_type is not None
+        and any(type(handler) is yt_dlp_http_type for handler in handlers)
+        and any(type(handler) is yt_dlp_proxy_type for handler in handlers)
+    )
+
+    if proxy_url.startswith("socks5") and not has_yt_dlp_transport:
         raise RuntimeError(
-            "DroidPy urllib SOCKS egress is not supported; refusing direct connection"
+            "DroidPy urllib SOCKS egress requires the supported yt-dlp urllib transport; refusing direct connection"
         )
 
     allowed_protocol_handlers = {
@@ -777,9 +796,13 @@ def _apply_urllib_egress(opener, proxy_url):
         urllib.request.HTTPSHandler,
         urllib.request.ProxyHandler,
     }
-    for handler in getattr(opener, "handlers", ()):
+    for handler in handlers:
         handler_type = type(handler)
         if handler_type in allowed_protocol_handlers:
+            continue
+        if has_yt_dlp_transport and handler_type in (
+            yt_dlp_http_type, yt_dlp_proxy_type
+        ):
             continue
         if callable(getattr(handler, "http_open", None)) or callable(
             getattr(handler, "https_open", None)
@@ -790,8 +813,9 @@ def _apply_urllib_egress(opener, proxy_url):
 
     proxy_map = {"http": proxy_url, "https": proxy_url}
     proxy_handlers = [
-        handler for handler in getattr(opener, "handlers", ())
+        handler for handler in handlers
         if type(handler) is urllib.request.ProxyHandler
+        or (has_yt_dlp_transport and type(handler) is yt_dlp_proxy_type)
     ]
     if proxy_handlers:
         for handler in proxy_handlers:
