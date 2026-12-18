@@ -147,6 +147,10 @@ def _diagnostic(stage, **fields):
     """Send redacted crawler lifecycle metadata to the native diagnostic log."""
     if not _ENABLED or not _BRIDGE or not _TOKEN:
         return
+    fields = dict(fields)
+    if stage == "challenge_detected":
+        fields.setdefault("challenge_confidence", getattr(_LOCAL, "challenge_confidence", 0))
+        fields.setdefault("challenge_signal_count", getattr(_LOCAL, "challenge_signal_count", 0))
     payload = {"stage": str(stage)[:48]}
     for name in _DIAGNOSTIC_FIELDS:
         if name not in fields:
@@ -530,15 +534,6 @@ def _classify(response, inspect_body=True, request_url=None):
     _LOCAL.challenge_confidence = challenge_confidence
     _LOCAL.challenge_signal_count = len(challenge_signals)
     challenge = challenge_confidence >= 80
-    if challenge_signals:
-        _diagnostic(
-            "challenge_signal_assessed",
-            host=host,
-            status=status,
-            reason="challenge_marker" if challenge else "weak_challenge_signal",
-            challenge_confidence=challenge_confidence,
-            challenge_signal_count=len(challenge_signals),
-        )
     login_form = any(marker in body for marker in _LOGIN_MARKERS)
     # Explicit challenge markers may be returned with HTTP 404, but generic
     # login-form markup is common in embedded site chrome and is not enough

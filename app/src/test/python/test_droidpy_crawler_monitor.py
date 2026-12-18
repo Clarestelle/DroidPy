@@ -4452,6 +4452,53 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+    def test_challenge_detected_diagnostic_includes_assessed_confidence(self):
+        import json
+
+        captured = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=-1):
+                return b'{"ok":true}'
+
+        def capture_request(request, timeout=2):
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        original = (monitor._ENABLED, monitor._BRIDGE, monitor._TOKEN)
+        previous_confidence = getattr(monitor._LOCAL, "challenge_confidence", None)
+        previous_count = getattr(monitor._LOCAL, "challenge_signal_count", None)
+        try:
+            monitor._ENABLED = True
+            monitor._BRIDGE = "http://127.0.0.1:8767"
+            monitor._TOKEN = "test-bridge-token"
+            monitor._LOCAL.challenge_confidence = 90
+            monitor._LOCAL.challenge_signal_count = 2
+            with mock.patch("urllib.request.urlopen", side_effect=capture_request):
+                monitor._diagnostic("challenge_detected", host="example.test", status=403)
+        finally:
+            monitor._ENABLED, monitor._BRIDGE, monitor._TOKEN = original
+            if previous_confidence is None:
+                if hasattr(monitor._LOCAL, "challenge_confidence"):
+                    del monitor._LOCAL.challenge_confidence
+            else:
+                monitor._LOCAL.challenge_confidence = previous_confidence
+            if previous_count is None:
+                if hasattr(monitor._LOCAL, "challenge_signal_count"):
+                    del monitor._LOCAL.challenge_signal_count
+            else:
+                monitor._LOCAL.challenge_signal_count = previous_count
+
+        self.assertEqual(captured["payload"]["challenge_confidence"], 90)
+        self.assertEqual(captured["payload"]["challenge_signal_count"], 2)
+        self.assertEqual(captured["payload"]["stage"], "challenge_detected")
+
     def test_diagnostic_preserves_stream_counters_above_32_bit(self):
         import json
 
