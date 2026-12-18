@@ -443,6 +443,26 @@ def _parse_retry_after(value, now=None):
         return None
 
 
+def _header_value(headers, name):
+    """Read a response header without depending on mapping key casing."""
+    normalized_name = str(name or "").strip().lower()
+    if not normalized_name:
+        return ""
+    try:
+        value = headers.get(normalized_name)
+        if value is not None:
+            return str(value).strip().lower()
+    except Exception:
+        pass
+    try:
+        for key, value in headers.items():
+            if str(key).strip().lower() == normalized_name:
+                return str(value).strip().lower()
+    except Exception:
+        pass
+    return ""
+
+
 def _assess_challenge(headers, body):
     """Return a conservative confidence score and matched signal labels.
 
@@ -451,9 +471,12 @@ def _assess_challenge(headers, body):
     The returned labels are safe, fixed identifiers and contain no page text.
     """
     signals = []
-    mitigated = str((headers or {}).get("cf-mitigated", "")).strip().lower()
+    mitigated = _header_value(headers, "cf-mitigated")
     if mitigated == "challenge":
         signals.append("header:cf-mitigated")
+    aws_waf_action = _header_value(headers, "x-amzn-waf-action")
+    if aws_waf_action in ("challenge", "captcha"):
+        signals.append("header:aws-waf-action")
     normalized = str(body or "").lower()
     for marker in _CHALLENGE_STRONG_MARKERS:
         if marker in normalized:
@@ -461,7 +484,7 @@ def _assess_challenge(headers, body):
     for marker in _CHALLENGE_WEAK_MARKERS:
         if marker in normalized:
             signals.append("body:generic")
-    if "header:cf-mitigated" in signals:
+    if any(signal.startswith("header:") for signal in signals):
         confidence = 100
     elif "body:explicit" in signals:
         confidence = 90

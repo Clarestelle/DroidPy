@@ -227,6 +227,36 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         ))
         self.assertIn("人機驗證", result)
 
+    def test_aws_waf_challenge_header_triggers_challenge(self):
+        result = monitor._classify(response(
+            status=200,
+            headers={"X-Amzn-WAF-Action": "Challenge"},
+            body=b"<html>ordinary content</html>",
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 100)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
+
+    def test_aws_waf_captcha_header_triggers_challenge(self):
+        result = monitor._classify(response(
+            status=403,
+            headers={"x-amzn-waf-action": "captcha"},
+            body=b"<html>ordinary content</html>",
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 100)
+
+    def test_aws_waf_allow_header_does_not_trigger_challenge(self):
+        result = monitor._classify(response(
+            status=403,
+            headers={"x-amzn-waf-action": "allow"},
+            body=b"<html>ordinary content</html>",
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+
     def test_generic_security_check_wording_is_weak_and_does_not_trigger_handoff(self):
         result = monitor._classify(response(
             status=200,
