@@ -3778,24 +3778,52 @@ if __name__ == "__main__":
     unittest.main()
 
 class CrawlerStreamMetricsTests(unittest.TestCase):
-    def make_response(self, chunks):
+    class FakeRaw:
+        def __init__(self, chunks, fail_after=None):
+            self.chunks = iter(chunks)
+            self.closed = False
+            self.fail_after = fail_after
+            self.read_count = 0
+
+        def read(self, *args, **kwargs):
+            self.read_count += 1
+            if self.fail_after is not None and self.read_count > self.fail_after:
+                raise OSError("network interrupted")
+            try:
+                chunk = next(self.chunks)
+            except StopIteration:
+                self.closed = True
+                return b""
+            if not chunk:
+                self.closed = True
+            return chunk
+
+        def close(self):
+            self.closed = True
+
+    def make_response(self, chunks, fail_after=None):
         return SimpleNamespace(
             url="https://cdn.example.test/media/segment.ts?private=query",
             status_code=200,
             headers={"Content-Length": "6"},
-            iter_content=lambda *args, **kwargs: iter(chunks),
+            raw=self.FakeRaw(chunks, fail_after=fail_after),
         )
 
-    def test_requests_stream_metrics_preserve_chunks_and_report_completion(self):
+    def test_requests_raw_read_metrics_preserve_chunks_and_report_completion(self):
         events = []
-        response = self.make_response([b"abc", b"", b"def"])
+        response = self.make_response([b"abc", b"def", b""])
         with mock.patch.object(
             monitor, "_diagnostic",
             side_effect=lambda stage, **fields: events.append((stage, fields)),
         ):
             monitor._monitor_requests_stream(response, "GET")
-            chunks = list(response.iter_content(chunk_size=3))
-        self.assertEqual(chunks, [b"abc", b"", b"def"])
+            chunks = []
+            while True:
+                chunk = response.raw.read(3, decode_content=True)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        self.assertEqual(chunks, [b"abc", b"def"])
         completed = [fields for stage, fields in events
                      if stage == "stream_read_completed"]
         self.assertEqual(len(completed), 1)
@@ -3805,7 +3833,7 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
         self.assertEqual(completed[0]["reason"], "exhausted")
         self.assertNotIn("url", completed[0])
 
-    def test_requests_stream_metrics_report_consumer_close_without_consuming_more(self):
+    def test_requests_raw_read_metrics_report_consumer_close_without_reading_more(self):
         events = []
         response = self.make_response([b"abc", b"def"])
         with mock.patch.object(
@@ -3813,29 +3841,88 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
             side_effect=lambda stage, **fields: events.append((stage, fields)),
         ):
             monitor._monitor_requests_stream(response, "GET")
-            stream = response.iter_content(chunk_size=3)
-            self.assertEqual(next(stream), b"abc")
-            stream.close()
+            self.assertEqual(response.raw.read(3), b"abc")
+            response.raw.close()
         closed = [fields for stage, fields in events
                   if stage == "stream_read_closed"]
         self.assertEqual(len(closed), 1)
         self.assertEqual(closed[0]["bytes_received"], 3)
         self.assertEqual(closed[0]["reason"], "consumer_stopped")
+        self.assertEqual(response.raw.read_count, 1)
 
-    def test_requests_stream_metrics_reraise_read_errors(self):
+    def test_requests_raw_read_metrics_reraise_read_errors(self):
         events = []
-        def broken_stream():
-            yield b"abc"
-            raise OSError("network interrupted")
-        response = self.make_response([])
-        response.iter_content = lambda *args, **kwargs: broken_stream()
+        response = self.make_response([b"abc"], fail_after=1)
         with mock.patch.object(
             monitor, "_diagnostic",
             side_effect=lambda stage, **fields: events.append((stage, fields)),
         ):
             monitor._monitor_requests_stream(response, "GET")
+            self.assertEqual(response.raw.read(3), b"abc")
             with self.assertRaises(OSError):
-                list(response.iter_content())
+                response.raw.read(3)
         self.assertTrue(any(stage == "stream_read_error" for stage, _ in events))
         self.assertTrue(any(stage == "stream_read_closed" for stage, _ in events))
+
+    def test_requests_iter_content_is_counted_at_the_shared_raw_read_boundary(self):
+        import requests
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        body = b"streamed response body"
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        original_session_send = requests.sessions.Session.send
+        original_adapter_send = requests.adapters.HTTPAdapter.send
+        original_installed = monitor._INSTALLED
+        original_enabled = monitor._ENABLED
+        original_bridge, original_token = monitor._BRIDGE, monitor._TOKEN
+        try:
+            monitor._INSTALLED = False
+            monitor._ENABLED = True
+            monitor._BRIDGE = ""
+            monitor._TOKEN = ""
+            monitor._PAUSE_EVENT.set()
+            with mock.patch.object(monitor, "_browser_state", return_value=None), \\
+                 mock.patch.object(monitor, "_fetch_browser_cookie_header", return_value=""), \\
+                 mock.patch.object(monitor, "_diagnostic") as diagnostic:
+                self.assertTrue(monitor._install_requests())
+                with requests.Session() as session:
+                    response_obj = session.get(
+                        "http://127.0.0.1:%d/stream" % server.server_port,
+                        stream=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(response_obj.status_code, 200)
+                    self.assertEqual(b"".join(response_obj.iter_content(5)), body)
+                    response_obj.close()
+
+                stages = [call.args[0] for call in diagnostic.call_args_list if call.args]
+                self.assertIn("stream_read_started", stages)
+                self.assertIn("stream_read_completed", stages)
+                completed = [
+                    call.kwargs for call in diagnostic.call_args_list
+                    if call.args and call.args[0] == "stream_read_completed"
+                ]
+                self.assertEqual(completed[-1]["bytes_received"], len(body))
+        finally:
+            requests.sessions.Session.send = original_session_send
+            requests.adapters.HTTPAdapter.send = original_adapter_send
+            monitor._INSTALLED = original_installed
+            monitor._ENABLED = original_enabled
+            monitor._BRIDGE, monitor._TOKEN = original_bridge, original_token
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
