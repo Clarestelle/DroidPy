@@ -3579,6 +3579,7 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
             return result
 
         http_type.http_open = http_open
+        http_type.https_open = http_open
         opener = OpenerDirector()
         opener.add_handler(http_type())
         opener.add_handler(proxy_type())
