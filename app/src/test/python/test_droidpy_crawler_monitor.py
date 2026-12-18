@@ -3399,16 +3399,104 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
             def https_open(self, request):
                 return None
 
+        class YtDlpRedirectHandler(urllib.request.HTTPRedirectHandler):
+            # Mirrors yt-dlp's custom override: it strips Cookie before the
+            # redirected request is rebuilt, bypassing a base-class-only patch.
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                if code not in (301, 302, 303, 307, 308):
+                    return None
+                new_headers = {
+                    key: value for key, value in req.headers.items()
+                    if key.title() not in ("Cookie", "Proxy-Authorization")
+                }
+                return urllib.request.Request(
+                    newurl, headers=new_headers,
+                    origin_req_host=req.origin_req_host,
+                    unverifiable=True, method=req.get_method(), data=req.data,
+                )
+
         YtDlpHTTPHandler.__module__ = backend.__name__
         YtDlpProxyHandler.__module__ = backend.__name__
+        YtDlpRedirectHandler.__module__ = backend.__name__
         backend.HTTPHandler = YtDlpHTTPHandler
         backend.ProxyHandler = YtDlpProxyHandler
+        backend.RedirectHandler = YtDlpRedirectHandler
         modules = {
             "yt_dlp": package,
             "yt_dlp.networking": networking,
             "yt_dlp.networking._urllib": backend,
         }
         return modules, YtDlpHTTPHandler, YtDlpProxyHandler
+
+    def test_yt_dlp_redirect_handler_rescopes_browser_cookies_after_cookie_stripping(self):
+        modules, _, _ = self.fake_ytdlp_handlers()
+        redirect_type = modules["yt_dlp.networking._urllib"].RedirectHandler
+        original_redirect = redirect_type.redirect_request
+        monitor._BROWSER_SESSIONS.pop("other.test", None)
+        request = urllib.request.Request(
+            "https://example.test/private/start",
+            headers={"Cookie": "script=kept; private_sid=browser-secret"},
+        )
+        request._droidpy_browser_managed = True
+        request._droidpy_script_cookie_header = "script=kept"
+        target_headers = Message()
+        target_headers["Location"] = "https://other.test/public"
+        try:
+            with mock.patch.dict(sys.modules, modules):
+                monitor._install_urllib_redirect_cookie_scope()
+                with mock.patch.object(
+                    monitor, "_browser_state", return_value={"user_agent": "Browser UA"}
+                ), mock.patch.object(
+                    monitor, "_fetch_browser_cookie_header", return_value="public_sid=valid"
+                ) as lookup:
+                    redirected = redirect_type().redirect_request(
+                        request, None, 302, "Found", target_headers,
+                        "https://other.test/public",
+                    )
+            self.assertIsNotNone(redirected)
+            self.assertEqual(
+                redirected.get_header("Cookie"),
+                "script=kept; public_sid=valid",
+            )
+            self.assertNotIn("private_sid", redirected.get_header("Cookie"))
+            self.assertTrue(redirected._droidpy_browser_managed)
+            self.assertEqual(redirected._droidpy_script_cookie_header, "script=kept")
+            lookup.assert_called_once_with(
+                "https://other.test/public", {"user_agent": "Browser UA"}
+            )
+        finally:
+            redirect_type.redirect_request = original_redirect
+            monitor._BROWSER_SESSIONS.pop("other.test", None)
+
+    def test_yt_dlp_redirect_handler_does_not_forward_browser_cookie_without_target_match(self):
+        modules, _, _ = self.fake_ytdlp_handlers()
+        redirect_type = modules["yt_dlp.networking._urllib"].RedirectHandler
+        original_redirect = redirect_type.redirect_request
+        request = urllib.request.Request(
+            "https://example.test/private/start",
+            headers={"Cookie": "private_sid=browser-secret"},
+        )
+        request._droidpy_browser_managed = True
+        request._droidpy_script_cookie_header = ""
+        target_headers = Message()
+        target_headers["Location"] = "https://external.test/public"
+        try:
+            with mock.patch.dict(sys.modules, modules):
+                monitor._install_urllib_redirect_cookie_scope()
+                with mock.patch.object(
+                    monitor, "_browser_state", return_value=None
+                ), mock.patch.object(
+                    monitor, "_fetch_browser_cookie_header", return_value=""
+                ) as lookup:
+                    redirected = redirect_type().redirect_request(
+                        request, None, 302, "Found", target_headers,
+                        "https://external.test/public",
+                    )
+            self.assertIsNotNone(redirected)
+            self.assertIsNone(redirected.get_header("Cookie"))
+            lookup.assert_called_once_with("https://external.test/public", None)
+        finally:
+            redirect_type.redirect_request = original_redirect
 
     def test_yt_dlp_urllib_backend_uses_native_http_proxy(self):
         modules, http_type, proxy_type = self.fake_ytdlp_handlers()

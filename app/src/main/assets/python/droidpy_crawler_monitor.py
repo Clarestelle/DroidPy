@@ -719,43 +719,62 @@ def _approved_browser_handoff(url, reason, status):
     return handoff
 
 
-def _install_urllib_redirect_cookie_scope():
-    """Re-scope injected browser cookies on every urllib redirect target.
-
-    urllib's default redirect handler can copy a manually supplied Cookie header
-    to another host or path. Re-query WebView for the redirected URL instead.
-    """
-    import urllib.request
-    handler_type = urllib.request.HTTPRedirectHandler
-    original_redirect = handler_type.redirect_request
-    if getattr(original_redirect, "_droidpy_cookie_scoped", False):
-        return True
-
-    def scoped_redirect(handler, request, fp, code, message, headers, new_url):
-        redirected = original_redirect(handler, request, fp, code, message, headers, new_url)
-        if redirected is None or not getattr(request, "_droidpy_browser_managed", False):
-            return redirected
-
-        # Keep only the caller's own Cookie header; never forward browser cookies
-        # from the previous URL. WebView decides which browser cookies fit new_url.
-        script_cookie = str(getattr(request, "_droidpy_script_cookie_header", "") or "")
-        try:
-            redirected.remove_header("Cookie")
-        except Exception:
-            pass
-        target_url = str(getattr(redirected, "full_url", "") or new_url or "")
-        target_host = _host(target_url)
-        state = _browser_state(target_host) if target_host else None
-        browser_cookie = _fetch_browser_cookie_header(target_url, state)
-        merged = _merge_cookie_headers(script_cookie, browser_cookie)
-        if merged:
-            redirected.add_header("Cookie", merged)
-        redirected._droidpy_browser_managed = True
-        redirected._droidpy_script_cookie_header = script_cookie
+def _scope_urllib_redirected_browser_cookies(request, redirected, new_url):
+    """Apply only cookies valid for this redirect target to a copied request."""
+    if redirected is None or not getattr(request, "_droidpy_browser_managed", False):
         return redirected
 
-    scoped_redirect._droidpy_cookie_scoped = True
-    handler_type.redirect_request = scoped_redirect
+    # Keep caller-owned cookies, but never forward browser cookies from the
+    # previous URL. Android CookieManager selects browser cookies for this URL.
+    script_cookie = str(getattr(request, "_droidpy_script_cookie_header", "") or "")
+    try:
+        redirected.remove_header("Cookie")
+    except Exception:
+        pass
+    target_url = str(getattr(redirected, "full_url", "") or new_url or "")
+    target_host = _host(target_url)
+    state = _browser_state(target_host) if target_host else None
+    browser_cookie = _fetch_browser_cookie_header(target_url, state)
+    merged = _merge_cookie_headers(script_cookie, browser_cookie)
+    if merged:
+        redirected.add_header("Cookie", merged)
+    redirected._droidpy_browser_managed = True
+    redirected._droidpy_script_cookie_header = script_cookie
+    return redirected
+
+
+def _install_urllib_redirect_cookie_scope():
+    """Re-scope browser cookies for stdlib and yt-dlp urllib redirects.
+
+    yt-dlp's RedirectHandler overrides redirect_request instead of inheriting
+    the stdlib implementation, so patching only HTTPRedirectHandler is not
+    sufficient for yt-dlp requests.
+    """
+    import urllib.request
+
+    handler_types = [urllib.request.HTTPRedirectHandler]
+    try:
+        from yt_dlp.networking._urllib import RedirectHandler
+        if RedirectHandler not in handler_types:
+            handler_types.append(RedirectHandler)
+    except Exception:
+        pass
+
+    for handler_type in handler_types:
+        original_redirect = handler_type.redirect_request
+        if getattr(original_redirect, "_droidpy_cookie_scoped", False):
+            continue
+
+        def make_scoped_redirect(original):
+            def scoped_redirect(handler, request, fp, code, message, headers, new_url):
+                redirected = original(handler, request, fp, code, message, headers, new_url)
+                return _scope_urllib_redirected_browser_cookies(
+                    request, redirected, new_url
+                )
+            scoped_redirect._droidpy_cookie_scoped = True
+            return scoped_redirect
+
+        handler_type.redirect_request = make_scoped_redirect(original_redirect)
     return True
 
 
