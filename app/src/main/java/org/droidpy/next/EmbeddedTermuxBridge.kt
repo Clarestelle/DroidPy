@@ -1043,18 +1043,40 @@ class EmbeddedTermuxBridge(
             val isOurFallback = fallbackInit.isFile &&
                 fallbackInit.readText(Charsets.UTF_8).contains("DroidPy's pure-Python Frostwork compatibility layer")
             val fallbackMetadata = File(droidLibDir, "frostwork-0.3.1+android.dist-info")
-            val metadataFile = File(fallbackMetadata, "METADATA")
-            val isOurFallbackMetadata = metadataFile.isFile &&
-                metadataFile.readText(Charsets.UTF_8).contains("DroidPy pure-Python Android compatibility implementation")
-            val legacyMetadata = File(droidLibDir, "frostwork-0.2.2.dist-info")
-            val legacyMetadataFile = File(legacyMetadata, "METADATA")
-            val isOurLegacyMetadata = legacyMetadataFile.isFile &&
-                legacyMetadataFile.readText(Charsets.UTF_8).contains("DroidPy pure-Python Android compatibility implementation")
+            val metadataMarker = "DroidPy pure-Python Android compatibility implementation"
+            val isOurFallbackMetadata = File(fallbackMetadata, "METADATA").let { metadataFile ->
+                metadataFile.isFile && runCatching {
+                    val content = metadataFile.readText(Charsets.UTF_8)
+                    content.lineSequence().any { it.equals("Name: frostwork", ignoreCase = true) } &&
+                        content.contains(metadataMarker)
+                }.getOrDefault(false)
+            }
+
+            // Remove only obsolete DroidPy-owned Frostwork metadata from our private
+            // library directory. Never inspect or delete distributions in Termux/user site-packages.
+            droidLibDir.listFiles()
+                ?.filter { candidate ->
+                    candidate.isDirectory &&
+                        candidate.name.startsWith("frostwork-") &&
+                        candidate.name.endsWith(".dist-info") &&
+                        candidate.name != fallbackMetadata.name
+                }
+                .orEmpty()
+                .forEach { candidate ->
+                    val staleMetadata = File(candidate, "METADATA")
+                    val isOurStaleMetadata = staleMetadata.isFile && runCatching {
+                        val content = staleMetadata.readText(Charsets.UTF_8)
+                        content.lineSequence().any { it.equals("Name: frostwork", ignoreCase = true) } &&
+                            content.contains(metadataMarker)
+                    }.getOrDefault(false)
+                    if (isOurStaleMetadata && candidate.deleteRecursively()) {
+                        appendNativeLog("Frostwork", "Removed stale DroidPy fallback metadata: ${candidate.name}")
+                    }
+                }
 
             if (hasNativeFrostwork) {
                 if (isOurFallback) fallbackDir.deleteRecursively()
                 if (isOurFallbackMetadata) fallbackMetadata.deleteRecursively()
-                if (isOurLegacyMetadata) legacyMetadata.deleteRecursively()
             } else if (!fallbackInit.exists() || isOurFallback) {
                 fallbackDir.mkdirs()
                 listOf("__init__.py", "encoding.py", "engine.py").forEach { moduleName ->
