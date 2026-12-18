@@ -3459,7 +3459,7 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
             "yt_dlp.networking": None,
             "yt_dlp.networking._urllib": None,
         }):
-            with self.assertRaisesRegex(RuntimeError, "requires the supported yt-dlp"):
+            with self.assertRaisesRegex(RuntimeError, "SOCKS egress is not supported"):
                 monitor._apply_urllib_egress(
                     opener, "socks5h://127.0.0.1:1080"
                 )

@@ -788,7 +788,7 @@ def _apply_urllib_egress(opener, proxy_url):
 
     if proxy_url.startswith("socks5") and not has_yt_dlp_transport:
         raise RuntimeError(
-            "DroidPy urllib SOCKS egress requires the supported yt-dlp urllib transport; refusing direct connection"
+            "DroidPy urllib SOCKS egress is not supported by this handler; only the supported yt-dlp urllib transport may use it; refusing direct connection"
         )
 
     allowed_protocol_handlers = {
