@@ -192,6 +192,45 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("人機驗證", result)
         self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
 
+    def test_retry_after_delay_seconds_are_reported_without_retrying(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=429,
+                headers={"Retry-After": "30"},
+                body=b"Too many requests",
+            ))
+
+        self.assertIsNone(result)
+        diagnostic.assert_called_once_with(
+            "rate_limited",
+            host="example.test",
+            status=429,
+            reason="http_429_rate_limited",
+            retry_after_seconds=30,
+        )
+
+    def test_retry_after_http_date_is_converted_to_seconds(self):
+        with mock.patch.object(monitor.time, "time", return_value=0):
+            self.assertEqual(
+                monitor._parse_retry_after("Thu, 01 Jan 1970 00:01:00 GMT"),
+                60,
+            )
+
+    def test_retry_after_past_http_date_returns_zero(self):
+        with mock.patch.object(monitor.time, "time", return_value=120):
+            self.assertEqual(
+                monitor._parse_retry_after("Thu, 01 Jan 1970 00:01:00 GMT"),
+                0,
+            )
+
+    def test_retry_after_invalid_or_missing_value_is_ignored(self):
+        self.assertIsNone(monitor._parse_retry_after(None))
+        self.assertIsNone(monitor._parse_retry_after(""))
+        self.assertIsNone(monitor._parse_retry_after("not-a-date"))
+
+    def test_retry_after_large_delay_is_bounded_for_diagnostics(self):
+        self.assertEqual(monitor._parse_retry_after("999999999999999999999"), 2147483647)
+
     def test_streaming_response_body_is_not_consumed_for_classification(self):
         self.assertIsNone(monitor._classify(response(
             status=200,

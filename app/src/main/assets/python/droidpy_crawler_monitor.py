@@ -4,12 +4,14 @@ Loaded only inside the user's Python script process. It observes Requests respon
 classifies likely login/challenge pages, and asks the native app for a browser handoff.
 It never logs request headers, cookies, bodies, or query strings.
 """
+import email.utils
 import io
 import json
 import os
 import re
 import threading
 import time
+from datetime import timezone
 import urllib.request
 from urllib.parse import quote, urlsplit
 
@@ -50,7 +52,7 @@ _DIAGNOSTIC_FIELDS = ("host", "method", "reason", "status", "elapsed_ms",
                       "cookie_count", "local_storage_count", "session_storage_count",
                       "approved", "retry_status", "target_count", "adapter",
                       "yt_dlp_version", "curl_cffi_version", "target_probe",
-                      "bytes_received", "chunk_count", "content_length")
+                      "bytes_received", "chunk_count", "content_length", "retry_after_seconds")
 
 
 def _fetch_egress_proxy_url():
@@ -157,7 +159,7 @@ def _diagnostic(stage, **fields):
                 continue
         elif name in ("status", "elapsed_ms", "cookie_count", "local_storage_count",
                       "session_storage_count", "retry_status", "target_count",
-                      "chunk_count"):
+                      "chunk_count", "retry_after_seconds"):
             try:
                 value = max(0, min(int(value), 2147483647))
             except (TypeError, ValueError):
@@ -398,6 +400,34 @@ def _publish_browser_session(session_data, fallback_url):
     return host, count
 
 
+def _parse_retry_after(value, now=None):
+    """Parse Retry-After as delay-seconds or an HTTP date; never schedules a retry."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if re.fullmatch(r"[0-9]+", text):
+        # Avoid huge integer strings and keep diagnostics within their numeric range.
+        if len(text) > 10:
+            return 2147483647
+        return min(int(text), 2147483647)
+    try:
+        retry_at = email.utils.parsedate_to_datetime(text)
+        if retry_at is None:
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        current_time = time.time() if now is None else float(now)
+        delay = max(0.0, retry_at.timestamp() - current_time)
+        whole_seconds = int(delay)
+        if delay > whole_seconds:
+            whole_seconds += 1
+        return min(whole_seconds, 2147483647)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 def _classify(response, inspect_body=True, request_url=None):
     _LOCAL.classification_reason = "no_match"
     status = int(getattr(response, "status_code", getattr(response, "status", 0)) or 0)
@@ -440,6 +470,19 @@ def _classify(response, inspect_body=True, request_url=None):
     # Explicit challenge markers above retain priority when a WAF uses HTTP 429.
     if status == 429:
         _LOCAL.classification_reason = "http_429_rate_limited"
+        retry_after = None
+        for header_name, header_value in headers.items():
+            if str(header_name).lower() == "retry-after":
+                retry_after = _parse_retry_after(header_value)
+                break
+        diagnostic_fields = {
+            "host": host,
+            "status": status,
+            "reason": "http_429_rate_limited",
+        }
+        if retry_after is not None:
+            diagnostic_fields["retry_after_seconds"] = retry_after
+        _diagnostic("rate_limited", **diagnostic_fields)
         return None
     if login_form and not requested_is_login and status in (200, 302, 303, 401, 403):
         _LOCAL.classification_reason = "login_form_marker"
