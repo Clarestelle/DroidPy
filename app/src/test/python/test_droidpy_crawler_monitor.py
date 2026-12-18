@@ -172,12 +172,25 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             body=b"Access denied by policy",
         )))
 
-    def test_rate_limit_alone_does_not_open_browser(self):
+    def test_rate_limit_alone_is_classified_without_opening_browser(self):
         self.assertIsNone(monitor._classify(response(
             status=429,
             headers={"Retry-After": "30"},
             body=b"Too many requests",
         )))
+        self.assertEqual(
+            monitor._LOCAL.classification_reason,
+            "http_429_rate_limited",
+        )
+
+    def test_explicit_challenge_marker_on_429_keeps_challenge_classification(self):
+        result = monitor._classify(response(
+            status=429,
+            headers={"cf-mitigated": "challenge"},
+            body=b"Too many requests",
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
 
     def test_streaming_response_body_is_not_consumed_for_classification(self):
         self.assertIsNone(monitor._classify(response(

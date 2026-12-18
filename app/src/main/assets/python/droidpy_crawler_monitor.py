@@ -436,6 +436,11 @@ def _classify(response, inspect_body=True, request_url=None):
     if challenge and status in (200, 403, 404, 429, 503):
         _LOCAL.classification_reason = "challenge_marker"
         return "網站出現人機驗證或安全挑戰"
+    # A plain rate-limit response is not an authentication or browser challenge.
+    # Explicit challenge markers above retain priority when a WAF uses HTTP 429.
+    if status == 429:
+        _LOCAL.classification_reason = "http_429_rate_limited"
+        return None
     if login_form and not requested_is_login and status in (200, 302, 303, 401, 403):
         _LOCAL.classification_reason = "login_form_marker"
         return "網站回傳登入表單或登入失效頁面"
