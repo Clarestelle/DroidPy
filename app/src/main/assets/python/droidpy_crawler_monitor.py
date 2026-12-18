@@ -1053,9 +1053,14 @@ def _install_requests():
                             method=method, status=getattr(response, "status_code", 0),
                             reason=getattr(_LOCAL, "classification_reason", "no_match"), adapter="requests")
             elif streaming:
-                _diagnostic("response_body_not_inspected",
+                status = int(getattr(response, "status_code", 0) or 0)
+                stage = (
+                    "streaming_http_error_uninspected"
+                    if status >= 400 else "response_body_not_inspected"
+                )
+                _diagnostic(stage,
                             host=_host(str(getattr(response, "url", "") or "")),
-                            method=method, status=getattr(response, "status_code", 0),
+                            method=method, status=status,
                             reason="streaming_response_preserved", adapter="requests")
             return response
         _diagnostic("challenge_detected", host=_host(str(getattr(response, "url", "") or "")),

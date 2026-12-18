@@ -3652,5 +3652,67 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
 
 
 
+class RequestsStreamingDiagnosticsTests(unittest.TestCase):
+    def test_streaming_http_403_is_diagnosed_without_consuming_response_body(self):
+        import requests
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        body = b"<html>Access denied</html>"
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(403)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        original_session_send = requests.sessions.Session.send
+        original_adapter_send = requests.adapters.HTTPAdapter.send
+        original_installed = monitor._INSTALLED
+        original_enabled = monitor._ENABLED
+        original_bridge, original_token = monitor._BRIDGE, monitor._TOKEN
+        try:
+            monitor._INSTALLED = False
+            monitor._ENABLED = True
+            monitor._BRIDGE = ""
+            monitor._TOKEN = ""
+            monitor._PAUSE_EVENT.set()
+            with mock.patch.object(monitor, "_browser_state", return_value=None), \
+                 mock.patch.object(monitor, "_fetch_browser_cookie_header", return_value=""), \
+                 mock.patch.object(monitor, "_diagnostic") as diagnostic, \
+                 mock.patch.object(monitor, "_request_browser_session") as handoff:
+                self.assertTrue(monitor._install_requests())
+                with requests.Session() as session:
+                    response_obj = session.get(
+                        "http://127.0.0.1:%d/stream" % server.server_port,
+                        stream=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(response_obj.status_code, 403)
+                    self.assertFalse(response_obj._content)
+                    self.assertEqual(response_obj.content, body)
+                    response_obj.close()
+
+                stages = [call.args[0] for call in diagnostic.call_args_list if call.args]
+                self.assertIn("streaming_http_error_uninspected", stages)
+                handoff.assert_not_called()
+        finally:
+            requests.sessions.Session.send = original_session_send
+            requests.adapters.HTTPAdapter.send = original_adapter_send
+            monitor._INSTALLED = original_installed
+            monitor._ENABLED = original_enabled
+            monitor._BRIDGE, monitor._TOKEN = original_bridge, original_token
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+
 if __name__ == "__main__":
     unittest.main()
