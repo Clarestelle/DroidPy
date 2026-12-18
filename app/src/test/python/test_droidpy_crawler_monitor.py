@@ -257,6 +257,40 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
         self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
 
+    def test_datadome_non_200_response_header_triggers_challenge(self):
+        result = monitor._classify(response(
+            status=403,
+            headers={"X-DataDomeResponse": "403"},
+            body=b"<html>ordinary content</html>",
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 100)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
+
+    def test_datadome_200_response_header_does_not_trigger_challenge(self):
+        result = monitor._classify(response(
+            status=200,
+            headers={"x-datadomeresponse": "200"},
+            body=b"<html>ordinary content</html>",
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+
+    def test_datadome_missing_or_invalid_response_header_fails_open(self):
+        for headers in (
+            {},
+            {"x-datadomeresponse": "unknown"},
+            {"x-datadomeresponse": "700"},
+        ):
+            with self.subTest(headers=headers):
+                result = monitor._classify(response(
+                    status=200,
+                    headers=headers,
+                    body=b"<html>ordinary content</html>",
+                ))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+
     def test_generic_security_check_wording_is_weak_and_does_not_trigger_handoff(self):
         result = monitor._classify(response(
             status=200,

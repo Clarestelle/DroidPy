@@ -477,6 +477,11 @@ def _assess_challenge(headers, body):
     aws_waf_action = _header_value(headers, "x-amzn-waf-action")
     if aws_waf_action in ("challenge", "captcha"):
         signals.append("header:aws-waf-action")
+    datadome_response = _header_value(headers, "x-datadomeresponse")
+    if datadome_response.isdigit():
+        datadome_status = int(datadome_response)
+        if 100 <= datadome_status <= 599 and datadome_status != 200:
+            signals.append("header:datadome-response")
     normalized = str(body or "").lower()
     for marker in _CHALLENGE_STRONG_MARKERS:
         if marker in normalized:
@@ -485,7 +490,8 @@ def _assess_challenge(headers, body):
         if marker in normalized:
             signals.append("body:generic")
     if ("header:cf-mitigated" in signals
-            or "header:aws-waf-action" in signals):
+            or "header:aws-waf-action" in signals
+            or "header:datadome-response" in signals):
         confidence = 100
     elif "body:explicit" in signals:
         confidence = 90
