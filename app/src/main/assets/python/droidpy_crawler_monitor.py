@@ -488,6 +488,24 @@ def _classify(response, inspect_body=True, request_url=None):
             diagnostic_fields["retry_after_seconds"] = retry_after
         _diagnostic("rate_limited", **diagnostic_fields)
         return None
+    # A plain 503 is a service-availability signal, not proof of a security
+    # challenge. Explicit challenge markers above retain priority.
+    if status == 503:
+        retry_after = None
+        for header_name, header_value in headers.items():
+            if str(header_name).lower() == "retry-after":
+                retry_after = _parse_retry_after(header_value)
+                break
+        diagnostic_fields = {
+            "host": host,
+            "status": status,
+            "reason": "http_503_service_unavailable",
+        }
+        if retry_after is not None:
+            diagnostic_fields["retry_after_seconds"] = retry_after
+        _LOCAL.classification_reason = "http_503_service_unavailable"
+        _diagnostic("service_unavailable", **diagnostic_fields)
+        return None
     if login_form and not requested_is_login and status in (200, 302, 303, 401, 403):
         _LOCAL.classification_reason = "login_form_marker"
         if status == 403:
