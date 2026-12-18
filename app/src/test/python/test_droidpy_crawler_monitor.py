@@ -148,6 +148,37 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
         diagnostic.assert_not_called()
 
+    def test_plain_405_is_diagnosed_with_request_method_without_handoff(self):
+        request = SimpleNamespace(method="POST")
+        result_response = response(status=405)
+        result_response.request = request
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(result_response)
+
+        self.assertIsNone(result)
+        self.assertEqual(
+            monitor._LOCAL.classification_reason,
+            "http_405_method_not_allowed",
+        )
+        diagnostic.assert_called_once_with(
+            "method_not_allowed",
+            host="example.test",
+            status=405,
+            reason="http_405_method_not_allowed",
+            method="POST",
+        )
+
+    def test_405_challenge_marker_keeps_challenge_classification(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=405,
+                body=b"Verify you are human - challenge-platform",
+            ))
+
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+        diagnostic.assert_not_called()
+
     def test_plain_408_is_diagnosed_as_request_timeout_without_retrying(self):
         with mock.patch.object(monitor, "_diagnostic") as diagnostic:
             result = monitor._classify(response(
