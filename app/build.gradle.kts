@@ -4,13 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// The CI allocator advances this persisted counter before every signed Beta APK build.
-val betaVersionCodeFile = rootProject.file("versioning/beta-version-code.txt")
-check(betaVersionCodeFile.isFile) {
-    "Missing versioning/beta-version-code.txt; refusing to build Beta with an implicit versionCode."
-}
-val betaVersionCode = betaVersionCodeFile.readText().trim().toIntOrNull()
-    ?: error("Invalid Beta versionCode in versioning/beta-version-code.txt")
+// CI supplies a deterministic, run-unique Beta versionCode. No workflow commit is needed.
+val betaVersionCode = System.getenv("DROIDPY_BETA_VERSION_CODE")?.toIntOrNull()
+    ?: error("Missing or invalid DROIDPY_BETA_VERSION_CODE; refusing to build Beta.")
 
 android {
     namespace = "org.droidpy.next"
