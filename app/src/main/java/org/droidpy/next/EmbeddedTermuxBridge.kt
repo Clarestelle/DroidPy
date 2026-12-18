@@ -2948,6 +2948,9 @@ def clipboard_set(text):
                             if (bodyJson.has("cookie_count")) add("cookieCount=" + bodyJson.optInt("cookie_count", 0).coerceAtLeast(0))
                             if (bodyJson.has("local_storage_count")) add("localStorageCount=" + bodyJson.optInt("local_storage_count", 0).coerceAtLeast(0))
                             if (bodyJson.has("session_storage_count")) add("sessionStorageCount=" + bodyJson.optInt("session_storage_count", 0).coerceAtLeast(0))
+                            if (bodyJson.has("bytes_received")) add("bytesReceived=" + bodyJson.optLong("bytes_received", 0L).coerceAtLeast(0L))
+                            if (bodyJson.has("chunk_count")) add("chunkCount=" + bodyJson.optLong("chunk_count", 0L).coerceAtLeast(0L))
+                            if (bodyJson.has("content_length")) add("contentLength=" + bodyJson.optLong("content_length", 0L).coerceAtLeast(0L))
                             if (bodyJson.has("approved")) add("approved=" + bodyJson.optBoolean("approved", false))
                             if (reason.isNotBlank()) add("reason=" + reason)
                         }

@@ -3926,3 +3926,41 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+    def test_diagnostic_preserves_stream_counters_above_32_bit(self):
+        import json
+
+        captured = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=-1):
+                return b'{"ok":true}'
+
+        def capture_request(request, timeout=2):
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        original = (monitor._ENABLED, monitor._BRIDGE, monitor._TOKEN)
+        try:
+            monitor._ENABLED = True
+            monitor._BRIDGE = "http://127.0.0.1:8767"
+            monitor._TOKEN = "test-bridge-token"
+            with mock.patch("urllib.request.urlopen", side_effect=capture_request):
+                monitor._diagnostic(
+                    "stream_read_completed",
+                    bytes_received=5_000_000_000,
+                    chunk_count=123,
+                    content_length=6_000_000_000,
+                    elapsed_ms=9876,
+                )
+        finally:
+            monitor._ENABLED, monitor._BRIDGE, monitor._TOKEN = original
+
+        self.assertEqual(captured["payload"]["bytes_received"], 5_000_000_000)
+        self.assertEqual(captured["payload"]["chunk_count"], 123)
+        self.assertEqual(captured["payload"]["content_length"], 6_000_000_000)

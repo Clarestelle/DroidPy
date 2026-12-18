@@ -150,9 +150,14 @@ def _diagnostic(stage, **fields):
             value = re.sub(r"[^A-Za-z0-9.+_-]", "", str(value or ""))[:48]
         elif name == "target_probe":
             value = re.sub(r"[^A-Za-z0-9_-]", "", str(value or ""))[:48]
+        elif name in ("bytes_received", "content_length"):
+            try:
+                value = max(0, min(int(value), 9223372036854775807))
+            except (TypeError, ValueError):
+                continue
         elif name in ("status", "elapsed_ms", "cookie_count", "local_storage_count",
                       "session_storage_count", "retry_status", "target_count",
-                      "bytes_received", "chunk_count", "content_length"):
+                      "chunk_count"):
             try:
                 value = max(0, min(int(value), 2147483647))
             except (TypeError, ValueError):
