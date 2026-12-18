@@ -118,6 +118,36 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         ))
         self.assertIn("人機驗證", result)
 
+    def test_plain_400_is_diagnosed_as_bad_request_without_handoff(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=400,
+                body=b"Malformed request",
+            ))
+
+        self.assertIsNone(result)
+        self.assertEqual(
+            monitor._LOCAL.classification_reason,
+            "http_400_bad_request",
+        )
+        diagnostic.assert_called_once_with(
+            "bad_request",
+            host="example.test",
+            status=400,
+            reason="http_400_bad_request",
+        )
+
+    def test_400_challenge_marker_keeps_challenge_classification(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=400,
+                body=b"Verify you are human - challenge-platform",
+            ))
+
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+        diagnostic.assert_not_called()
+
     def test_plain_408_is_diagnosed_as_request_timeout_without_retrying(self):
         with mock.patch.object(monitor, "_diagnostic") as diagnostic:
             result = monitor._classify(response(
