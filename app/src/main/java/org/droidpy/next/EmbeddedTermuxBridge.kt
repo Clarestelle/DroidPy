@@ -3037,10 +3037,18 @@ def clipboard_set(text):
                         val pkgInventory = collectInstalledPkgInventory()
                         val inventoryElapsedMs = SystemClock.elapsedRealtime() - inventoryStartedAtMs
                         val backupStartedAtMs = SystemClock.elapsedRealtime()
-                        if (hasPython && pipInventory.complete && pkgInventory.complete) {
-                            // Save even when the user has no pip-only packages: native Termux
-                            // packages are part of the same durable snapshot.
-                            savePackageBackupSnapshot(pipInventory, pkgInventory)
+                        // A health read must not rewrite an existing package backup.
+                        // Package-manager operations and completed Python runs already
+                        // reconcile the snapshot with their freshly collected inventories.
+                        // Create the initial snapshot once, when no manifest exists yet.
+                        if (hasPython && pipInventory.complete && pkgInventory.complete &&
+                            readBackupManifest() == null
+                        ) {
+                            val saved = savePackageBackupSnapshot(pipInventory, pkgInventory)
+                            appendNativeLog(
+                                "PackagePerf",
+                                "initialHealthBackupSnapshot saved=$saved"
+                            )
                         }
                         val backupElapsedMs = SystemClock.elapsedRealtime() - backupStartedAtMs
                         appendNativeLog(
