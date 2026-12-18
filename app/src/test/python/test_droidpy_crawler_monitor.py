@@ -3551,7 +3551,7 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
                 )
 
     def test_yt_dlp_opener_director_uses_droidpy_handoff_and_retries_with_browser_session(self):
-        from urllib.request import OpenerDirector, HTTPErrorProcessor
+        from urllib.request import OpenerDirector, HTTPDefaultErrorHandler, HTTPErrorProcessor
 
         modules, http_type, proxy_type = self.fake_ytdlp_handlers()
         redirect_type = modules["yt_dlp.networking._urllib"].RedirectHandler
@@ -3582,6 +3582,7 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
         opener.add_handler(http_type())
         opener.add_handler(proxy_type())
         opener.add_handler(redirect_type())
+        opener.add_handler(HTTPDefaultErrorHandler())
         opener.add_handler(HTTPErrorProcessor())
 
         def browser_cookie(url, state=None):
