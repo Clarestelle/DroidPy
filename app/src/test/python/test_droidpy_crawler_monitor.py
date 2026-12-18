@@ -238,6 +238,17 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.challenge_confidence, 100)
         self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
 
+    def test_aws_waf_challenge_header_accepts_documented_202_status(self):
+        result = monitor._classify(response(
+            status=202,
+            headers={"x-amzn-waf-action": "challenge"},
+            body=b"<html>ordinary content</html>",
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 100)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
+
     def test_aws_waf_captcha_header_triggers_challenge(self):
         result = monitor._classify(response(
             status=403,
