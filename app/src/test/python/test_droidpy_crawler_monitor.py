@@ -3571,11 +3571,9 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
             headers = Message()
             headers["Content-Type"] = "text/html; charset=utf-8"
             result = urllib.response.addinfourl(
-                io.BytesIO(body), headers, request.full_url
+                io.BytesIO(body), headers, request.full_url, status
             )
-            result.code = status
             result.msg = "OK" if status == 200 else "Forbidden"
-            result.status = status
             return result
 
         http_type.http_open = http_open
