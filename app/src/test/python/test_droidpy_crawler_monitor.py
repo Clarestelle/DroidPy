@@ -227,6 +227,44 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         ))
         self.assertIn("人機驗證", result)
 
+    def test_generic_security_check_wording_is_weak_and_does_not_trigger_handoff(self):
+        result = monitor._classify(response(
+            status=200,
+            body=b"<html><h1>Security check</h1><p>Review your security settings.</p></html>",
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
+
+    def test_multiple_generic_security_phrases_remain_below_handoff_threshold(self):
+        result = monitor._classify(response(
+            status=200,
+            body="安全檢查與安全驗證資訊".encode("utf-8"),
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 2)
+
+    def test_explicit_chinese_human_verification_phrase_triggers_challenge(self):
+        result = monitor._classify(response(
+            status=200,
+            body="<html>請完成人機驗證後繼續</html>".encode("utf-8"),
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+
+    def test_cloudflare_challenge_header_has_highest_confidence(self):
+        result = monitor._classify(response(
+            status=200,
+            headers={"cf-mitigated": "challenge"},
+            body=b"<html>ordinary content</html>",
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 100)
+
     def test_challenge_body(self):
         result = monitor._classify(response(
             status=403,

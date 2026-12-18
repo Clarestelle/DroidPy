@@ -32,14 +32,19 @@ _EGRESS_CONFIG_LOADED = False
 _EGRESS_PROXY_URL = None
 _EGRESS_CONFIG_FAILED = False
 _LOGIN_PATH = re.compile(r"/(?:login|log-in|signin|sign-in|authenticate|auth)(?:/|$)", re.I)
-_CHALLENGE_MARKERS = (
-    # Match explicit challenge-page fingerprints, not generic words such as
-    # "captcha" that commonly appear in ordinary site scripts and page chrome.
+_CHALLENGE_STRONG_MARKERS = (
+    # Distinctive challenge-page fingerprints. Generic wording is scored
+    # separately so ordinary site copy cannot trigger a browser handoff alone.
     "cf-chl-", "cf-mitigated", "cf-browser-verification", "cf_chl_",
     "verify you are human", "checking your browser", "just a moment",
     "challenge-platform", "attention required", "automated traffic",
-    "are you a robot", "robot or human", "security check", "px-captcha",
+    "are you a robot", "robot or human", "px-captcha",
     "datadome captcha", "perimeterx challenge", "akamai bot manager",
+    "請完成驗證", "請完成人機驗證", "請確認您是真人",
+    "請先驗證您不是機器人", "人機驗證", "訪問驗證",
+)
+_CHALLENGE_WEAK_MARKERS = (
+    "security check", "安全檢查", "安全驗證",
 )
 _LOGIN_MARKERS = (
     'type="password"', "type='password'", "name=\"password\"",
@@ -56,7 +61,8 @@ _DIAGNOSTIC_FIELDS = ("host", "method", "reason", "status", "elapsed_ms",
                       "cookie_count", "local_storage_count", "session_storage_count",
                       "approved", "retry_status", "target_count", "adapter",
                       "yt_dlp_version", "curl_cffi_version", "target_probe",
-                      "bytes_received", "chunk_count", "content_length", "retry_after_seconds")
+                      "bytes_received", "chunk_count", "content_length", "retry_after_seconds",
+                      "challenge_confidence", "challenge_signal_count")
 
 
 def _fetch_egress_proxy_url():
@@ -163,7 +169,8 @@ def _diagnostic(stage, **fields):
                 continue
         elif name in ("status", "elapsed_ms", "cookie_count", "local_storage_count",
                       "session_storage_count", "retry_status", "target_count",
-                      "chunk_count", "retry_after_seconds"):
+                      "chunk_count", "retry_after_seconds", "challenge_confidence",
+                      "challenge_signal_count"):
             try:
                 value = max(0, min(int(value), 2147483647))
             except (TypeError, ValueError):
@@ -432,6 +439,37 @@ def _parse_retry_after(value, now=None):
         return None
 
 
+def _assess_challenge(headers, body):
+    """Return a conservative confidence score and matched signal labels.
+
+    Strong protocol/vendor fingerprints can trigger intervention. Generic
+    security wording is retained as weak evidence but never triggers it alone.
+    The returned labels are safe, fixed identifiers and contain no page text.
+    """
+    signals = []
+    mitigated = str((headers or {}).get("cf-mitigated", "")).strip().lower()
+    if mitigated == "challenge":
+        signals.append("header:cf-mitigated")
+    normalized = str(body or "").lower()
+    for marker in _CHALLENGE_STRONG_MARKERS:
+        if marker in normalized:
+            signals.append("body:explicit")
+    for marker in _CHALLENGE_WEAK_MARKERS:
+        if marker in normalized:
+            signals.append("body:generic")
+    if "header:cf-mitigated" in signals:
+        confidence = 100
+    elif "body:explicit" in signals:
+        confidence = 90
+    elif signals:
+        # Multiple generic phrases raise diagnostic confidence slightly, but
+        # remain below the intervention threshold to control false positives.
+        confidence = min(65, 35 + (len(signals) - 1) * 10)
+    else:
+        confidence = 0
+    return confidence, tuple(signals)
+
+
 def _classify(response, inspect_body=True, request_url=None):
     _LOCAL.classification_reason = "no_match"
     status = int(getattr(response, "status_code", getattr(response, "status", 0)) or 0)
@@ -480,7 +518,6 @@ def _classify(response, inspect_body=True, request_url=None):
         _LOCAL.classification_reason = "login_path"
         return "請求被重新導向登入頁"
     headers = getattr(response, "headers", {}) or {}
-    mitigated = str(headers.get("cf-mitigated", "")).lower()
     body = ""
     if inspect_body:
         try:
@@ -489,7 +526,19 @@ def _classify(response, inspect_body=True, request_url=None):
             ).lower()
         except Exception:
             body = ""
-    challenge = mitigated == "challenge" or any(marker in body for marker in _CHALLENGE_MARKERS)
+    challenge_confidence, challenge_signals = _assess_challenge(headers, body)
+    _LOCAL.challenge_confidence = challenge_confidence
+    _LOCAL.challenge_signal_count = len(challenge_signals)
+    challenge = challenge_confidence >= 80
+    if challenge_signals:
+        _diagnostic(
+            "challenge_signal_assessed",
+            host=host,
+            status=status,
+            reason="challenge_marker" if challenge else "weak_challenge_signal",
+            challenge_confidence=challenge_confidence,
+            challenge_signal_count=len(challenge_signals),
+        )
     login_form = any(marker in body for marker in _LOGIN_MARKERS)
     # Explicit challenge markers may be returned with HTTP 404, but generic
     # login-form markup is common in embedded site chrome and is not enough
