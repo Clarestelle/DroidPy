@@ -49,7 +49,8 @@ _LOGIN_MARKERS = (
 _DIAGNOSTIC_FIELDS = ("host", "method", "reason", "status", "elapsed_ms",
                       "cookie_count", "local_storage_count", "session_storage_count",
                       "approved", "retry_status", "target_count", "adapter",
-                      "yt_dlp_version", "curl_cffi_version", "target_probe")
+                      "yt_dlp_version", "curl_cffi_version", "target_probe",
+                      "bytes_received", "chunk_count", "content_length")
 
 
 def _fetch_egress_proxy_url():
@@ -150,7 +151,8 @@ def _diagnostic(stage, **fields):
         elif name == "target_probe":
             value = re.sub(r"[^A-Za-z0-9_-]", "", str(value or ""))[:48]
         elif name in ("status", "elapsed_ms", "cookie_count", "local_storage_count",
-                      "session_storage_count", "retry_status", "target_count"):
+                      "session_storage_count", "retry_status", "target_count",
+                      "bytes_received", "chunk_count", "content_length"):
             try:
                 value = max(0, min(int(value), 2147483647))
             except (TypeError, ValueError):
@@ -935,6 +937,75 @@ def _install_urllib():
     return True
 
 
+def _monitor_requests_stream(response, method):
+    """Measure bytes yielded by Requests without reading or buffering the body."""
+    if getattr(response, "_droidpy_stream_metrics", False):
+        return
+    original_iter_content = getattr(response, "iter_content", None)
+    if not callable(original_iter_content):
+        return
+    response_url = str(getattr(response, "url", "") or "")
+    host = _host(response_url)
+    status = int(getattr(response, "status_code", 0) or 0)
+    headers = getattr(response, "headers", {}) or {}
+    try:
+        content_length = int(headers.get("Content-Length"))
+        if content_length < 0:
+            content_length = None
+    except (TypeError, ValueError):
+        content_length = None
+
+    def monitored_iter_content(*args, **kwargs):
+        started = time.monotonic()
+        received = 0
+        chunks = 0
+        last_report_bytes = 0
+        last_report_time = started
+        completed = False
+        _diagnostic("stream_read_started", host=host, method=method,
+                    status=status, adapter="requests",
+                    content_length=content_length)
+
+        def observe():
+            nonlocal last_report_bytes, last_report_time
+            now = time.monotonic()
+            if (received - last_report_bytes >= 1024 * 1024
+                    or now - last_report_time >= 5):
+                _diagnostic("stream_read_progress", host=host, method=method,
+                            status=status, adapter="requests",
+                            bytes_received=received, chunk_count=chunks,
+                            content_length=content_length,
+                            elapsed_ms=int((now - started) * 1000))
+                last_report_bytes = received
+                last_report_time = now
+
+        try:
+            for chunk in original_iter_content(*args, **kwargs):
+                if chunk:
+                    received += len(chunk)
+                    chunks += 1
+                    observe()
+                yield chunk
+            completed = True
+        except Exception as exc:
+            _diagnostic("stream_read_error", host=host, method=method,
+                        status=status, adapter="requests",
+                        reason=exc.__class__.__name__,
+                        bytes_received=received, chunk_count=chunks,
+                        content_length=content_length,
+                        elapsed_ms=int((time.monotonic() - started) * 1000))
+            raise
+        finally:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            _diagnostic(
+                "stream_read_completed" if completed else "stream_read_closed",
+                host=host, method=method, status=status, adapter="requests",
+                reason="exhausted" if completed else "consumer_stopped",
+                bytes_received=received, chunk_count=chunks,
+                content_length=content_length, elapsed_ms=elapsed_ms,
+            )
+
+
 def _install_requests():
     try:
         import requests
@@ -1049,6 +1120,8 @@ def _install_requests():
         if method not in ("GET", "HEAD", "OPTIONS"):
             return response
         streaming = bool(kwargs.get("stream", False))
+        if streaming:
+            _monitor_requests_stream(response, method)
         decision = _classify(response, inspect_body=not streaming, request_url=getattr(request, 'url', None))
         if not decision:
             content_type = str(getattr(response, "headers", {}).get("Content-Type", "") or "").lower()
