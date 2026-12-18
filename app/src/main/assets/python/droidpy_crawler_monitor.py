@@ -47,6 +47,10 @@ _LOGIN_MARKERS = (
     "please sign in", "please log in", "authentication required",
     "session expired", "your session has expired",
 )
+_FORBIDDEN_MARKERS = (
+    "access denied", "permission denied", "not authorized",
+    "you do not have permission",
+)
  
 _DIAGNOSTIC_FIELDS = ("host", "method", "reason", "status", "elapsed_ms",
                       "cookie_count", "local_storage_count", "session_storage_count",
@@ -486,9 +490,29 @@ def _classify(response, inspect_body=True, request_url=None):
         return None
     if login_form and not requested_is_login and status in (200, 302, 303, 401, 403):
         _LOCAL.classification_reason = "login_form_marker"
+        if status == 403:
+            _diagnostic(
+                "authentication_required",
+                host=host,
+                status=status,
+                reason="login_form_marker",
+            )
         return "網站回傳登入表單或登入失效頁面"
     if login_form and status == 404:
         _LOCAL.classification_reason = "http_404_login_form_ignored"
+    if status == 403:
+        denial_reason = (
+            "http_403_access_denied"
+            if any(marker in body for marker in _FORBIDDEN_MARKERS)
+            else "http_403_forbidden_unclassified"
+        )
+        _LOCAL.classification_reason = denial_reason
+        _diagnostic(
+            "access_denied",
+            host=host,
+            status=status,
+            reason=denial_reason,
+        )
     return None
 
 

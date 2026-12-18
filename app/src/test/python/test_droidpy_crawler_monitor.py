@@ -166,11 +166,54 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("登入頁", result)
         self.assertEqual(monitor._LOCAL.classification_reason, "login_path")
 
-    def test_generic_forbidden_is_not_assumed_to_be_login(self):
-        self.assertIsNone(monitor._classify(response(
+    def test_explicit_access_denied_403_is_diagnosed_without_handoff(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            self.assertIsNone(monitor._classify(response(
+                status=403,
+                body=b"Access denied by policy",
+            )))
+        self.assertEqual(
+            monitor._LOCAL.classification_reason,
+            "http_403_access_denied",
+        )
+        diagnostic.assert_called_once_with(
+            "access_denied",
+            host="example.test",
             status=403,
-            body=b"Access denied by policy",
-        )))
+            reason="http_403_access_denied",
+        )
+
+    def test_unclassified_403_is_preserved_as_unknown_forbidden(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            self.assertIsNone(monitor._classify(response(
+                status=403,
+                body=b"Request rejected",
+            )))
+        self.assertEqual(
+            monitor._LOCAL.classification_reason,
+            "http_403_forbidden_unclassified",
+        )
+        diagnostic.assert_called_once_with(
+            "access_denied",
+            host="example.test",
+            status=403,
+            reason="http_403_forbidden_unclassified",
+        )
+
+    def test_403_login_form_is_diagnosed_as_authentication_required(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=403,
+                body=b'<form><input type="password"></form>',
+            ))
+        self.assertIn("登入", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "login_form_marker")
+        diagnostic.assert_called_once_with(
+            "authentication_required",
+            host="example.test",
+            status=403,
+            reason="login_form_marker",
+        )
 
     def test_rate_limit_alone_is_classified_without_opening_browser(self):
         self.assertIsNone(monitor._classify(response(
