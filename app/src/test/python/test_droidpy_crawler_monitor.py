@@ -87,6 +87,27 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         )
         self.assertNotIn("Shell command fallback configured", source)
 
+    def test_407_requires_proxy_authentication_without_browser_handoff(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=407,
+                url="https://example.test/data?token=must-not-be-logged",
+                headers={"Proxy-Authenticate": "Basic realm=proxy"},
+                body=b"Proxy Authentication Required",
+            ))
+
+        self.assertIsNone(result)
+        self.assertEqual(
+            monitor._LOCAL.classification_reason,
+            "http_407_proxy_authentication_required",
+        )
+        diagnostic.assert_called_once_with(
+            "proxy_authentication_required",
+            host="example.test",
+            status=407,
+            reason="http_407_proxy_authentication_required",
+        )
+
     def test_401_requires_login_and_emits_redacted_diagnostic(self):
         with mock.patch.object(monitor, "_diagnostic") as diagnostic:
             result = monitor._classify(response(

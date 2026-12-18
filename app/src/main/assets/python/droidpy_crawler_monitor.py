@@ -442,6 +442,17 @@ def _classify(response, inspect_body=True, request_url=None):
         return None
     history = getattr(response, "history", ()) or ()
     redirect_urls = [str(getattr(item, "url", "") or "") for item in history]
+    # HTTP 407 is issued by the configured proxy, not the origin website.
+    # Report proxy authentication separately; never expose proxy credentials.
+    if status == 407:
+        _LOCAL.classification_reason = "http_407_proxy_authentication_required"
+        _diagnostic(
+            "proxy_authentication_required",
+            host=host,
+            status=status,
+            reason="http_407_proxy_authentication_required",
+        )
+        return None
     if status == 401:
         _LOCAL.classification_reason = "http_401"
         _diagnostic(
