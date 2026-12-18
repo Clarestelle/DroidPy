@@ -921,52 +921,65 @@ fun NativePackageManagerScreen(
                         ) {
                             Column {
                                 filteredInstalled.take(120).forEachIndexed { index, item ->
-                                    Row(
-                                        Modifier.fillMaxWidth()
-                                            .clickable(enabled = !busy) {
-                                                packageName = item.substringBefore("==").trim()
-                                            }
-                                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    val installedName = item.substringBefore("==").trim()
+                                    val protected = if (source == "apt") {
+                                        installedName.lowercase() in protectedAptPackages
+                                    } else {
+                                        installedName.lowercase() in protectedPipPackages
+                                    }
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp)
                                     ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                item.substringBefore("=="),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (item.contains("==")) {
+                                        Row(
+                                            Modifier.fillMaxWidth()
+                                                .clickable(enabled = !busy) { packageName = installedName },
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
                                                 Text(
-                                                    item.substringAfter("=="),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    installedName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
-                                            }
-                                        }
-                                        val installedName = item.substringBefore("==").trim()
-                                        val protected = if (source == "apt") installedName.lowercase() in protectedAptPackages else installedName.lowercase() in protectedPipPackages
-                                        TextButton(
-                                            enabled = !busy && !loading,
-                                            onClick = {
-                                                val command = installedPackageTestCommand(installedName, source)
-                                                scope.launch {
-                                                    runOperation(
-                                                        "/shell-stream",
-                                                        JSONObject().put("command", command),
-                                                        (if (zh) "測試 " else "Testing ") + installedName
+                                                if (item.contains("==")) {
+                                                    Text(
+                                                        item.substringAfter("=="),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }
-                                        ) { Text(if (zh) "執行測試" else "Test") }
-                                        TextButton(
-                                            enabled = !busy && !protected,
-                                            onClick = {
-                                                removePackageName = installedName
-                                                removePackageSource = source
-                                                confirmRemove = true
-                                            }
-                                        ) { Text(if (zh) "移除" else "Remove") }
+                                        }
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            TextButton(
+                                                enabled = !busy && !loading,
+                                                onClick = {
+                                                    val command = installedPackageTestCommand(installedName, source)
+                                                    scope.launch {
+                                                        runOperation(
+                                                            "/shell-stream",
+                                                            JSONObject().put("command", command),
+                                                            (if (zh) "測試 " else "Testing ") + installedName
+                                                        )
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                            ) { Text(if (zh) "執行測試" else "Test") }
+                                            TextButton(
+                                                enabled = !busy && !protected,
+                                                onClick = {
+                                                    removePackageName = installedName
+                                                    removePackageSource = source
+                                                    confirmRemove = true
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                            ) { Text(if (zh) "移除" else "Remove") }
+                                        }
                                     }
                                     if (index != filteredInstalled.lastIndex && index != 119) {
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
