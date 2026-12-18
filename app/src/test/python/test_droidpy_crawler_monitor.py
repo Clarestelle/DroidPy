@@ -3392,14 +3392,14 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
         networking.__path__ = []
         backend = types.ModuleType("yt_dlp.networking._urllib")
 
-        class YtDlpHTTPHandler:
+        class YtDlpHTTPHandler(urllib.request.BaseHandler):
             def http_open(self, request):
                 return None
 
             def https_open(self, request):
                 return None
 
-        class YtDlpProxyHandler:
+        class YtDlpProxyHandler(urllib.request.BaseHandler):
             def __init__(self):
                 self.proxies = {}
 
