@@ -473,7 +473,7 @@ def _classify(response, inspect_body=True, request_url=None):
     # Explicit challenge markers may be returned with HTTP 404, but generic
     # login-form markup is common in embedded site chrome and is not enough
     # to turn an arbitrary 404 page into an authentication challenge.
-    if challenge and status in (200, 400, 403, 404, 405, 408, 429, 500, 502, 503, 504):
+    if challenge and status in (200, 400, 403, 404, 405, 408, 410, 429, 500, 502, 503, 504):
         _LOCAL.classification_reason = "challenge_marker"
         return "網站出現人機驗證或安全挑戰"
     # A plain HTTP 400 is a client/request error, not an authentication
@@ -502,6 +502,17 @@ def _classify(response, inspect_body=True, request_url=None):
         if request_method:
             diagnostic_fields["method"] = request_method
         _diagnostic("method_not_allowed", **diagnostic_fields)
+        return None
+    # HTTP 410 means the requested resource is no longer available.
+    # Keep it distinct from an ordinary missing resource (404).
+    if status == 410:
+        _LOCAL.classification_reason = "http_410_gone"
+        _diagnostic(
+            "resource_gone",
+            host=host,
+            status=status,
+            reason="http_410_gone",
+        )
         return None
     # HTTP 408 is a request timeout, not evidence that login or browser
     # intervention is required. Report it without retrying automatically.

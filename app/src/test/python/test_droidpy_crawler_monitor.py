@@ -179,6 +179,33 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
         diagnostic.assert_not_called()
 
+    def test_plain_410_is_diagnosed_as_gone_without_handoff(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=410,
+                body=b"This resource is permanently unavailable",
+            ))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "http_410_gone")
+        diagnostic.assert_called_once_with(
+            "resource_gone",
+            host="example.test",
+            status=410,
+            reason="http_410_gone",
+        )
+
+    def test_410_challenge_marker_keeps_challenge_classification(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=410,
+                body=b"Verify you are human - challenge-platform",
+            ))
+
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+        diagnostic.assert_not_called()
+
     def test_plain_408_is_diagnosed_as_request_timeout_without_retrying(self):
         with mock.patch.object(monitor, "_diagnostic") as diagnostic:
             result = monitor._classify(response(
