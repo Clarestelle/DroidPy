@@ -3714,5 +3714,55 @@ class RequestsStreamingDiagnosticsTests(unittest.TestCase):
             thread.join(timeout=2)
 
 
+class YtDlpCapabilityDiagnosticsTests(unittest.TestCase):
+    def test_capability_diagnostic_reports_available_impersonation_targets(self):
+        package = types.ModuleType("yt_dlp")
+        package.__path__ = []
+
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                self.options = options
+
+            def _get_available_impersonate_targets(self):
+                return [(object(), "curl_cffi"), (object(), "curl_cffi")]
+
+        package.YoutubeDL = FakeYoutubeDL
+        version = types.ModuleType("yt_dlp.version")
+        version.__version__ = "test-version"
+        curl = types.ModuleType("curl_cffi")
+        curl.__version__ = "test-curl-version"
+
+        with mock.patch.dict(sys.modules, {
+            "yt_dlp": package,
+            "yt_dlp.version": version,
+            "curl_cffi": curl,
+        }), mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            monitor._diagnose_yt_dlp_capabilities()
+
+        diagnostic.assert_called_once()
+        args, fields = diagnostic.call_args
+        self.assertEqual(args[0], "yt_dlp_capabilities")
+        self.assertEqual(fields["adapter"], "urllib,curl_cffi")
+        self.assertEqual(fields["target_count"], 2)
+        self.assertIn("yt_dlp=test-version", fields["reason"])
+        self.assertIn("curl_cffi=test-curl-version", fields["reason"])
+        self.assertIn("target_probe=ok", fields["reason"])
+
+    def test_capability_diagnostic_reports_missing_yt_dlp_without_crashing(self):
+        with mock.patch.dict(sys.modules, {
+            "yt_dlp": None,
+            "yt_dlp.version": None,
+            "curl_cffi": None,
+        }), mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            monitor._diagnose_yt_dlp_capabilities()
+
+        diagnostic.assert_called_once_with(
+            "yt_dlp_capabilities",
+            adapter="yt_dlp",
+            reason="yt_dlp_unavailable",
+            target_count=0,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

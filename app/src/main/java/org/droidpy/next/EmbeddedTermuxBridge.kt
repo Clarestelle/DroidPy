@@ -2893,6 +2893,7 @@ def clipboard_set(text):
                             if (adapter.isNotBlank()) add("adapter=" + adapter)
                             if (bodyJson.has("status")) add("status=" + bodyJson.optInt("status", 0).coerceIn(0, 599))
                             if (bodyJson.has("retry_status")) add("retryStatus=" + bodyJson.optInt("retry_status", 0).coerceIn(0, 599))
+                            if (bodyJson.has("target_count")) add("targetCount=" + bodyJson.optInt("target_count", 0).coerceAtLeast(0))
                             if (bodyJson.has("elapsed_ms")) add("elapsedMs=" + bodyJson.optInt("elapsed_ms", 0).coerceAtLeast(0))
                             if (bodyJson.has("cookie_count")) add("cookieCount=" + bodyJson.optInt("cookie_count", 0).coerceAtLeast(0))
                             if (bodyJson.has("local_storage_count")) add("localStorageCount=" + bodyJson.optInt("local_storage_count", 0).coerceAtLeast(0))

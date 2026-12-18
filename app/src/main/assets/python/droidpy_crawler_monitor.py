@@ -48,7 +48,7 @@ _LOGIN_MARKERS = (
  
 _DIAGNOSTIC_FIELDS = ("host", "method", "reason", "status", "elapsed_ms",
                       "cookie_count", "local_storage_count", "session_storage_count",
-                      "approved", "retry_status", "adapter")
+                      "approved", "retry_status", "target_count", "adapter")
 
 
 def _fetch_egress_proxy_url():
@@ -145,7 +145,7 @@ def _diagnostic(stage, **fields):
         elif name == "reason":
             value = re.sub(r"[^A-Za-z0-9 _()/-]", "", str(value or ""))[:100]
         elif name in ("status", "elapsed_ms", "cookie_count", "local_storage_count",
-                      "session_storage_count", "retry_status"):
+                      "session_storage_count", "retry_status", "target_count"):
             try:
                 value = max(0, min(int(value), 2147483647))
             except (TypeError, ValueError):
@@ -2622,6 +2622,56 @@ def _install_curl_cffi():
 
     return installed_any
 
+def _diagnose_yt_dlp_capabilities():
+    """Report yt-dlp's installed impersonation support without changing transport policy.
+
+    This is a compatibility probe only. It does not select a browser target,
+    retry a denied request, or infer that an HTTP 403 is a challenge.
+    """
+    try:
+        import yt_dlp
+        from yt_dlp import YoutubeDL
+        from yt_dlp.version import __version__ as yt_dlp_version
+    except Exception:
+        _diagnostic(
+            "yt_dlp_capabilities", adapter="yt_dlp",
+            reason="yt_dlp_unavailable", target_count=0,
+        )
+        return
+
+    try:
+        import curl_cffi
+        curl_version = str(getattr(curl_cffi, "__version__", "unknown"))
+        curl_available = True
+    except Exception:
+        curl_version = "missing"
+        curl_available = False
+
+    target_count = 0
+    probe_state = "unavailable"
+    try:
+        ydl = YoutubeDL({"quiet": True, "no_warnings": True})
+        get_targets = getattr(ydl, "_get_available_impersonate_targets", None)
+        if callable(get_targets):
+            targets = get_targets()
+            target_count = len(targets or ())
+            probe_state = "ok"
+    except Exception as exc:
+        probe_state = "failed_" + exc.__class__.__name__
+
+    adapter = "urllib,curl_cffi" if curl_available else "urllib"
+    reason = (
+        "yt_dlp=%s curl_cffi=%s target_probe=%s"
+        % (str(yt_dlp_version), curl_version, probe_state)
+    )
+    _diagnostic(
+        "yt_dlp_capabilities",
+        adapter=adapter,
+        reason=reason,
+        target_count=target_count,
+    )
+
+
 def install():
     global _INSTALLED
     if _INSTALLED or not _ENABLED:
@@ -2634,5 +2684,6 @@ def install():
     scrapy_twisted_ready = _install_scrapy_twisted()
     urllib3_ready = _install_urllib3()
     curl_cffi_ready = _install_curl_cffi()
+    _diagnose_yt_dlp_capabilities()
     _diagnostic("monitor_started",
                 adapter=",".join(name for name, ready in (("urllib", urllib_ready), ("requests", requests_ready), ("httpx", httpx_ready), ("aiohttp", aiohttp_ready), ("scrapy_twisted", scrapy_twisted_ready), ("urllib3", urllib3_ready), ("curl_cffi", curl_cffi_ready)) if ready))
