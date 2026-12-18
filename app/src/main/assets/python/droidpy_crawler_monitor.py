@@ -467,9 +467,20 @@ def _classify(response, inspect_body=True, request_url=None):
     # Explicit challenge markers may be returned with HTTP 404, but generic
     # login-form markup is common in embedded site chrome and is not enough
     # to turn an arbitrary 404 page into an authentication challenge.
-    if challenge and status in (200, 403, 404, 429, 500, 502, 503, 504):
+    if challenge and status in (200, 403, 404, 408, 429, 500, 502, 503, 504):
         _LOCAL.classification_reason = "challenge_marker"
         return "網站出現人機驗證或安全挑戰"
+    # HTTP 408 is a request timeout, not evidence that login or browser
+    # intervention is required. Report it without retrying automatically.
+    if status == 408:
+        _LOCAL.classification_reason = "http_408_request_timeout"
+        _diagnostic(
+            "request_timeout",
+            host=host,
+            status=status,
+            reason="http_408_request_timeout",
+        )
+        return None
     # A plain rate-limit response is not an authentication or browser challenge.
     # Explicit challenge markers above retain priority when a WAF uses HTTP 429.
     if status == 429:
