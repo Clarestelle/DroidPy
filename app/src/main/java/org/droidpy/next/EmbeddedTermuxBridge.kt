@@ -2992,6 +2992,11 @@ def clipboard_set(text):
                 }
 
                 method == "GET" && path == "/health" -> {
+                    // Startup and Run preflight only need interpreter readiness.
+                    // Package inventories and backup snapshots remain available from
+                    // the full endpoint for Package Manager and explicit backup flows.
+                    val quickHealth = queryStr.split('&').any { it == "quick=1" }
+                    val healthStartedAtMs = SystemClock.elapsedRealtime()
                     // A runnable binary alone is not proof that DroidPy's Python
                     // environment has been initialized. Require both a registered,
                     // fully-installed Termux package and a successful interpreter probe.
@@ -3002,24 +3007,17 @@ def clipboard_set(text):
                     val storageAccessGranted = hasStorageAccess()
                     val pythonInitialized = isPythonEnvironmentInitialized()
                     val pythonPackageInstalled = pythonInitialized && isPythonPackageInstalled()
+                    val pythonProbeStartedAtMs = SystemClock.elapsedRealtime()
                     val pythonVersion = if (pythonPackageInstalled) probePythonVersion() else null
+                    appendNativeLog(
+                        "TerminalPerf",
+                        "pythonRuntimeProbeMs=${SystemClock.elapsedRealtime() - pythonProbeStartedAtMs} mode=${if (quickHealth) "quick" else "full"}"
+                    )
                     if (pythonVersion != null && lastLoggedPythonVersion != pythonVersion) {
                         lastLoggedPythonVersion = pythonVersion
                         appendNativeLog("Python", "Embedded Python runtime ready version=$pythonVersion")
                     }
                     val hasPython = pythonInitialized && pythonPackageInstalled && pythonVersion != null
-
-                    val pipInventory = collectInstalledPipInventory()
-                    val pipList = pipInventory.names
-                    val pipArr = JSONArray(pipList)
-                    val pkgInventory = collectInstalledPkgInventory()
-                    val pkgList = pkgInventory.names
-                    val pkgArr = JSONArray(pkgList)
-                    if (hasPython && pipInventory.complete && pkgInventory.complete) {
-                        // Save even when the user has no pip-only packages: native Termux
-                        // packages are part of the same durable snapshot.
-                        savePackageBackupSnapshot(pipInventory, pkgInventory)
-                    }
 
                     val res = JSONObject()
                         .put("ok", true)
@@ -3032,8 +3030,30 @@ def clipboard_set(text):
                         .put("hasClang", File(usrDir, "bin/clang").exists())
                         .put("hasFfmpeg", File(usrDir, "bin/ffmpeg").exists())
                         .put("workspaceDir", workspaceDir.absolutePath)
-                        .put("installedPipPackages", pipArr)
-                        .put("installedPkgPackages", pkgArr)
+
+                    if (!quickHealth) {
+                        val inventoryStartedAtMs = SystemClock.elapsedRealtime()
+                        val pipInventory = collectInstalledPipInventory()
+                        val pkgInventory = collectInstalledPkgInventory()
+                        val inventoryElapsedMs = SystemClock.elapsedRealtime() - inventoryStartedAtMs
+                        val backupStartedAtMs = SystemClock.elapsedRealtime()
+                        if (hasPython && pipInventory.complete && pkgInventory.complete) {
+                            // Save even when the user has no pip-only packages: native Termux
+                            // packages are part of the same durable snapshot.
+                            savePackageBackupSnapshot(pipInventory, pkgInventory)
+                        }
+                        val backupElapsedMs = SystemClock.elapsedRealtime() - backupStartedAtMs
+                        appendNativeLog(
+                            "TerminalPerf",
+                            "healthInventoryMs=$inventoryElapsedMs healthBackupSnapshotMs=$backupElapsedMs"
+                        )
+                        res.put("installedPipPackages", JSONArray(pipInventory.names))
+                        res.put("installedPkgPackages", JSONArray(pkgInventory.names))
+                    }
+                    appendNativeLog(
+                        "TerminalPerf",
+                        "healthEndpointMs=${SystemClock.elapsedRealtime() - healthStartedAtMs} mode=${if (quickHealth) "quick" else "full"}"
+                    )
                     writeJson(out, 200, res)
                 }
 

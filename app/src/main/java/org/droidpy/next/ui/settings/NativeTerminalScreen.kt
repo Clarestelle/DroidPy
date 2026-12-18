@@ -971,9 +971,19 @@ fun NativeTerminalScreen(
                     )
                     Log.i("DroidPyInit", "Terminal health check pythonReady=$pythonConnected")
                     suspend fun inspectBackupAndPrompt(): Boolean {
+                        val backupStartedAtMs = android.os.SystemClock.elapsedRealtime()
                         val backup = try {
-                            runtimeGateway.packageBackupStatus()
+                            runtimeGateway.packageBackupStatus().also {
+                                terminalHost.logDiagnostic(
+                                    "TerminalPerf",
+                                    "packageBackupStatusMs=${android.os.SystemClock.elapsedRealtime() - backupStartedAtMs}"
+                                )
+                            }
                         } catch (backupError: Exception) {
+                            terminalHost.logDiagnostic(
+                                "TerminalPerf",
+                                "packageBackupStatusFailedMs=${android.os.SystemClock.elapsedRealtime() - backupStartedAtMs}"
+                            )
                             errorText = "讀取套件備份狀態失敗：" + (backupError.message ?: backupError.javaClass.simpleName)
                             return false
                         }

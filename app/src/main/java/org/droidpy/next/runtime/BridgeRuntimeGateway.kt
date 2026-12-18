@@ -37,8 +37,10 @@ class BridgeRuntimeGateway(
         }
     }
 
+    // Startup and Run preflight need readiness only; package inventories are
+    // fetched separately by Package Manager and backup-status workflows.
     override suspend fun pythonHealth(): JSONObject = getJson(
-        "/health", 12000, "Python 環境檢查失敗"
+        "/health?quick=1", 12000, "Python 環境檢查失敗"
     )
 
     override suspend fun packageBackupStatus(): JSONObject = getJson(
