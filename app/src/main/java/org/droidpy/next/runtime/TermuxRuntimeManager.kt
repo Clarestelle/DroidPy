@@ -1,6 +1,8 @@
 package org.droidpy.next.runtime
 
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
 import org.droidpy.next.EmbeddedTermuxBridge
 import java.io.File
 import java.security.SecureRandom
@@ -37,10 +39,16 @@ class TermuxRuntimeManager(context: Context) {
         get() = terminalHostOrNull() ?: error("Native runtime is not started")
 
     fun initializeAndStart() {
+        val startupStartedAtMs = SystemClock.elapsedRealtime()
+        val prefixStartedAtMs = SystemClock.elapsedRealtime()
         preparePrefix()
+        logStartupPhase("prefixPreparation", prefixStartedAtMs)
         synchronized(TermuxRuntimeManager::class.java) {
             val existing = retainedBridge
-            if (existing != null && existing.isRunning()) return
+            if (existing != null && existing.isRunning()) {
+                logStartupPhase("bridgeReuse", startupStartedAtMs)
+                return
+            }
             val created = EmbeddedTermuxBridge(
                 appContext = appContext,
                 usrDir = usrDir,
@@ -48,11 +56,22 @@ class TermuxRuntimeManager(context: Context) {
                 token = token,
                 assetManager = appContext.assets
             )
+            val bridgeStartedAtMs = SystemClock.elapsedRealtime()
             created.start()
+            logStartupPhase("bridgeStart", bridgeStartedAtMs)
             retainedBridge = created
             retainedTerminalHost = BridgeNativeTerminalHost(created)
+            logStartupPhase("initializeAndStartTotal", startupStartedAtMs)
             return
         }
+    }
+
+    private fun logStartupPhase(phase: String, startedAtMs: Long) {
+        val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(0L)
+        Log.i(
+            "DroidPyRuntimeStartup",
+            "phase=$phase elapsedMs=$elapsedMs thread=${Thread.currentThread().name}"
+        )
     }
 
     fun clearSessionLogs() {
@@ -122,7 +141,10 @@ class TermuxRuntimeManager(context: Context) {
     }
 
     private fun preparePrefix() {
+        val preparationStartedAtMs = SystemClock.elapsedRealtime()
+        val workspaceStartedAtMs = SystemClock.elapsedRealtime()
         ensureWorkspaceDirectory()
+        logStartupPhase("workspacePreparation", workspaceStartedAtMs)
         val marker = File(usrDir, ".droidpy_bootstrap_ok")
         val hasExistingInstall = marker.exists() ||
             File(usrDir, "var/lib/dpkg/status").exists() ||
@@ -134,11 +156,15 @@ class TermuxRuntimeManager(context: Context) {
         val hasExistingUsrData = usrDir.exists() && (
             !usrDir.isDirectory || usrDir.listFiles()?.isNotEmpty() != false
         )
+        val prefixRepairStartedAtMs = SystemClock.elapsedRealtime()
         if (!hasExistingInstall && !hasExistingUsrData) {
             extractTermuxBootstrap(usrDir)
+            logStartupPhase("prefixBootstrapExtraction", prefixRepairStartedAtMs)
         } else {
             repairTermuxRuntime(usrDir)
+            logStartupPhase("prefixRepair", prefixRepairStartedAtMs)
         }
+        val shellCheckStartedAtMs = SystemClock.elapsedRealtime()
         val shellReady = listOf("bash", "sh", "dash").any {
             val shell = File(usrDir, "bin/$it")
             shell.isFile && shell.canExecute()
@@ -146,6 +172,8 @@ class TermuxRuntimeManager(context: Context) {
         if (!shellReady) {
             throw IllegalStateException("Termux bootstrap is incomplete: no executable shell was found")
         }
+        logStartupPhase("shellReadinessCheck", shellCheckStartedAtMs)
+        logStartupPhase("preparePrefixTotal", preparationStartedAtMs)
     }
 
     private fun loadOrCreateBridgeToken(): String {
@@ -253,6 +281,7 @@ class TermuxRuntimeManager(context: Context) {
     }
 
     private fun repairTermuxRuntime(usrDir: File) {
+        val repairStartedAtMs = SystemClock.elapsedRealtime()
         val binDir = File(usrDir, "bin").apply { mkdirs() }
         // Reassert execute/search permissions on every ancestor as well as the
         // shell file. File.canExecute() checks only the target mode bits and can
@@ -309,6 +338,8 @@ class TermuxRuntimeManager(context: Context) {
             File(usrDir, "libexec"),
             File(usrDir, "share")
         ).forEach { healSymlinksRecursive(it, 0) }
+        logStartupPhase("prefixSymlinkRepair", repairStartedAtMs)
+        val configRepairStartedAtMs = SystemClock.elapsedRealtime()
         val libDir = File(usrDir, "lib")
         val prefix = usrDir.absolutePath
         libDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("python3.") }?.forEach { pyLib ->
@@ -343,6 +374,8 @@ class TermuxRuntimeManager(context: Context) {
                 }
             }
         }
+        logStartupPhase("prefixConfigRepair", configRepairStartedAtMs)
+        val permissionRepairStartedAtMs = SystemClock.elapsedRealtime()
         // ZipInputStream does not preserve Unix mode bits. The first bootstrap
         // extraction marks bin/* executable, but the copyRecursively fallback and
         // upgrades can leave usr/bin/sh (or dash/bash) without +x. Repair every
@@ -466,6 +499,7 @@ class TermuxRuntimeManager(context: Context) {
             File(usrDir, "tmp"),
             File(usrDir, "share/ca-certificates")
         ).forEach { fixReadableTree(it, 0) }
+        logStartupPhase("prefixPermissionRepair", permissionRepairStartedAtMs)
 
         // File.canExecute()/access(X_OK) only report mode/permission checks; they
         // do not prove that Android will allow execve from this app-private mount.
@@ -503,6 +537,7 @@ class TermuxRuntimeManager(context: Context) {
         )
 
         listOf("mkdir", "touch", "apt-get").forEach { name ->
+            val execProbeStartedAtMs = SystemClock.elapsedRealtime()
             val link = File(binDir, name)
             if (!link.exists()) {
                 android.util.Log.w(TAG, "Real exec probe skipped name=$name reason=missing path=${link.absolutePath}")
@@ -536,6 +571,7 @@ class TermuxRuntimeManager(context: Context) {
                 )
             } finally {
                 output.delete()
+                logStartupPhase("prefixRealExecProbe:$name", execProbeStartedAtMs)
             }
         }
 
@@ -575,6 +611,7 @@ class TermuxRuntimeManager(context: Context) {
                 fixReadableTree(certDir, 0)
             }
         }
+        logStartupPhase("prefixRepairTotal", repairStartedAtMs)
     }
 
 }
