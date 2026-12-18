@@ -1034,7 +1034,7 @@ class EmbeddedTermuxBridge(
                     ?.any { pyLib ->
                         val packageDir = File(pyLib, "site-packages/frostwork")
                         packageDir.listFiles()?.any { native ->
-                            native.isFile && native.extension.lowercase() in setOf("so", "pyd", "dylib")
+                            native.isFile && native.extension.equals("so", ignoreCase = true)
                         } == true
                     } == true
             }
