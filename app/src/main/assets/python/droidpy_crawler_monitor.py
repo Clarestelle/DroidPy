@@ -484,7 +484,8 @@ def _assess_challenge(headers, body):
     for marker in _CHALLENGE_WEAK_MARKERS:
         if marker in normalized:
             signals.append("body:generic")
-    if any(signal.startswith("header:") for signal in signals):
+    if ("header:cf-mitigated" in signals
+            or "header:aws-waf-action" in signals):
         confidence = 100
     elif "body:explicit" in signals:
         confidence = 90
