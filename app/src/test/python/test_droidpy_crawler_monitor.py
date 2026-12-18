@@ -3550,6 +3550,94 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
                     opener, "http://127.0.0.1:3128"
                 )
 
+    def test_yt_dlp_opener_director_uses_droidpy_handoff_and_retries_with_browser_session(self):
+        from urllib.request import OpenerDirector, HTTPErrorProcessor
+
+        modules, http_type, proxy_type = self.fake_ytdlp_handlers()
+        redirect_type = modules["yt_dlp.networking._urllib"].RedirectHandler
+        original_open = OpenerDirector.open
+        approved = {"value": False}
+        seen = []
+
+        def http_open(handler, request):
+            cookie = request.get_header("Cookie") or ""
+            seen.append((request.full_url, cookie))
+            if "browser_auth=ok" in cookie:
+                body = b"yt-dlp retry authenticated"
+                status = 200
+            else:
+                body = b"<html>Verify you are human</html>"
+                status = 403
+            headers = Message()
+            headers["Content-Type"] = "text/html; charset=utf-8"
+            result = urllib.response.addinfourl(
+                io.BytesIO(body), headers, request.full_url
+            )
+            result.code = status
+            result.msg = "OK" if status == 200 else "Forbidden"
+            result.status = status
+            return result
+
+        http_type.http_open = http_open
+        opener = OpenerDirector()
+        opener.add_handler(http_type())
+        opener.add_handler(proxy_type())
+        opener.add_handler(redirect_type())
+        opener.add_handler(HTTPErrorProcessor())
+
+        def browser_cookie(url, state=None):
+            return "browser_auth=ok" if approved["value"] else ""
+
+        def handoff(url, reason, status):
+            self.assertEqual(status, 403)
+            approved["value"] = True
+            return {"approved": True}
+
+        monitor._PAUSE_EVENT.set()
+        monitor._LOCAL.inside = False
+        monitor._LOCAL.urllib_open_depth = 0
+        try:
+            with (
+                mock.patch.dict(sys.modules, modules),
+                mock.patch.object(monitor, "_fetch_egress_proxy_url", return_value=None),
+                mock.patch.object(
+                    monitor, "_browser_state",
+                    return_value={"user_agent": "DroidPy test browser"},
+                ),
+                mock.patch.object(
+                    monitor, "_fetch_browser_cookie_header",
+                    side_effect=browser_cookie,
+                ),
+                mock.patch.object(
+                    monitor, "_approved_browser_handoff",
+                    side_effect=handoff,
+                ) as handoff_mock,
+                mock.patch.object(monitor, "_diagnostic") as diagnostic,
+            ):
+                self.assertTrue(monitor._install_urllib())
+                result = opener.open("https://example.test/yt-dlp-challenge")
+                self.assertEqual(result.read(), b"yt-dlp retry authenticated")
+
+                self.assertEqual(len(seen), 2)
+                self.assertEqual(seen[0][1], "")
+                self.assertEqual(seen[1][1], "browser_auth=ok")
+                handoff_mock.assert_called_once()
+
+                stages = [
+                    call.args[0]
+                    for call in diagnostic.call_args_list
+                    if call.args
+                ]
+                self.assertIn("challenge_detected", stages)
+                self.assertIn("request_retry_started", stages)
+                self.assertIn("request_retry_completed", stages)
+                self.assertEqual(monitor._LOCAL.urllib_open_depth, 0)
+        finally:
+            OpenerDirector.open = original_open
+            monitor._PAUSE_EVENT.set()
+            monitor._LOCAL.inside = False
+            monitor._LOCAL.urllib_open_depth = 0
+
     def test_stdlib_urllib_still_rejects_unsupported_socks_proxy(self):
         opener = urllib.request.build_opener()
         with mock.patch.dict(sys.modules, {
