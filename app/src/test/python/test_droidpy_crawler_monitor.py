@@ -108,6 +108,35 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             reason="http_407_proxy_authentication_required",
         )
 
+    def test_approved_browser_handoff_restores_preexisting_inside_state(self):
+        previous_inside = getattr(monitor._LOCAL, "inside", False)
+        try:
+            monitor._PAUSE_EVENT.set()
+            monitor._LOCAL.inside = True
+            with mock.patch.object(monitor, "_request_browser_session", return_value=None), \
+                 mock.patch.object(monitor, "_diagnostic"):
+                self.assertIsNone(
+                    monitor._approved_browser_handoff(
+                        "https://example.test/protected", "challenge", 403
+                    )
+                )
+            self.assertTrue(monitor._LOCAL.inside)
+        finally:
+            monitor._LOCAL.inside = previous_inside
+            monitor._PAUSE_EVENT.set()
+
+    def test_requests_handoff_restores_preexisting_inside_state_in_source(self):
+        source = Path(
+            "app/src/main/assets/python/droidpy_crawler_monitor.py"
+        ).read_text(encoding="utf-8")
+        start = source.find("def monitored_send(")
+        self.assertGreaterEqual(start, 0)
+        end = source.find("monitored_send._droidpy_crawler_wrapped", start)
+        self.assertGreater(end, start)
+        handoff_block = source[start:end]
+        self.assertIn('previous_inside = getattr(_LOCAL, "inside", False)', handoff_block)
+        self.assertIn("_LOCAL.inside = previous_inside", handoff_block)
+
     def test_401_requires_login_and_emits_redacted_diagnostic(self):
         with mock.patch.object(monitor, "_diagnostic") as diagnostic:
             result = monitor._classify(response(

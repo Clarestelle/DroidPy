@@ -887,6 +887,7 @@ def _approved_browser_handoff(url, reason, status):
     started_at = time.monotonic()
     with _INTERVENTION_LOCK:
         _PAUSE_EVENT.clear()
+        previous_inside = getattr(_LOCAL, "inside", False)
         _LOCAL.inside = True
         _diagnostic("intervention_wait_started", host=requested_host, status=status,
                     reason=getattr(_LOCAL, "classification_reason", "unknown"))
@@ -907,7 +908,7 @@ def _approved_browser_handoff(url, reason, status):
                                 local_storage_count=len(local_storage) if isinstance(local_storage, dict) else 0,
                                 session_storage_count=len(session_storage) if isinstance(session_storage, dict) else 0)
         finally:
-            _LOCAL.inside = False
+            _LOCAL.inside = previous_inside
             _PAUSE_EVENT.set()
     return handoff
 
@@ -1377,6 +1378,7 @@ def _install_requests():
         handoff = None
         with _INTERVENTION_LOCK:
             _PAUSE_EVENT.clear()
+            previous_inside = getattr(_LOCAL, "inside", False)
             _LOCAL.inside = True
             try:
                 handoff = _request_browser_session(
@@ -1388,7 +1390,7 @@ def _install_requests():
                     session_data = handoff.get("session") or {}
                     _publish_browser_session(session_data, str(getattr(response, "url", "") or ""))
             finally:
-                _LOCAL.inside = False
+                _LOCAL.inside = previous_inside
                 _PAUSE_EVENT.set()
 
         if not handoff or not handoff.get("approved"):
