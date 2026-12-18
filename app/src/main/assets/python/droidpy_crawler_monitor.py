@@ -962,6 +962,7 @@ def _monitor_requests_stream(response, method):
         last_report_bytes = 0
         last_report_time = started
         completed = False
+        stream = iter(original_iter_content(*args, **kwargs))
         _diagnostic("stream_read_started", host=host, method=method,
                     status=status, adapter="requests",
                     content_length=content_length)
@@ -980,7 +981,7 @@ def _monitor_requests_stream(response, method):
                 last_report_time = now
 
         try:
-            for chunk in original_iter_content(*args, **kwargs):
+            for chunk in stream:
                 if chunk:
                     received += len(chunk)
                     chunks += 1
@@ -996,6 +997,15 @@ def _monitor_requests_stream(response, method):
                         elapsed_ms=int((time.monotonic() - started) * 1000))
             raise
         finally:
+            if not completed:
+                close_stream = getattr(stream, "close", None)
+                if callable(close_stream):
+                    try:
+                        close_stream()
+                    except Exception as close_error:
+                        _diagnostic("stream_read_close_error", host=host, method=method,
+                                    status=status, adapter="requests",
+                                    reason=close_error.__class__.__name__)
             elapsed_ms = int((time.monotonic() - started) * 1000)
             _diagnostic(
                 "stream_read_completed" if completed else "stream_read_closed",
@@ -1004,6 +1014,8 @@ def _monitor_requests_stream(response, method):
                 bytes_received=received, chunk_count=chunks,
                 content_length=content_length, elapsed_ms=elapsed_ms,
             )
+
+    response.iter_content = monitored_iter_content
 
 
 def _install_requests():
