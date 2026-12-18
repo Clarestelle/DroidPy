@@ -430,17 +430,14 @@ fun NativeCrawlerBrowserScreen(
                     }
                     runCatching { released.webChromeClient = null }
                     runCatching { released.webViewClient = WebViewClient() }
+                    if (wasCurrent) {
+                        runCatching { WebViewCompat.getProfile(released).cookieManager.flush() }
+                            .onFailure { logBrowser("WARN", "Persistent browser profile flush failed type=${it.javaClass.simpleName}") }
+                    }
                     runCatching { released.destroy() }
                         .onFailure { logBrowser("ERROR", "WebView destroy failed type=${it.javaClass.simpleName}") }
                     if (wasCurrent) {
-                        val cleanupRequested = CrawlerBrowserProfile.deleteAfterWebViewDestroyed(
-                            appContext,
-                            profileSession.name
-                        )
-                        logBrowser(
-                            if (cleanupRequested) "INFO" else "ERROR",
-                            "Browser profile cleanup requested=${cleanupRequested} profile=${profileSession.name}"
-                        )
+                        logBrowser(message = "Persistent browser profile retained profile=${profileSession.name}")
                     }
                     logBrowser(message = "WebView release complete owner=${System.identityHashCode(released)} attached=${released.isAttachedToWindow}")
                 }

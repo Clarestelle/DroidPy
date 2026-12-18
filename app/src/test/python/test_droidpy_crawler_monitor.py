@@ -493,14 +493,24 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             monitor._BRIDGE, monitor._TOKEN = old
             monitor._BROWSER_SESSIONS.pop(host, None)
 
-    def test_native_cookie_lookup_endpoint_is_host_bound_and_uses_webview_cookie_manager(self):
+    def test_native_cookie_lookup_uses_the_persistent_isolated_profile(self):
         source = Path(
             "app/src/main/java/org/droidpy/next/EmbeddedTermuxBridge.kt"
         ).read_text(encoding="utf-8")
+        profile_source = Path(
+            "app/src/main/java/org/droidpy/next/ui/browser/CrawlerBrowserProfile.kt"
+        ).read_text(encoding="utf-8")
+        browser_source = Path(
+            "app/src/main/java/org/droidpy/next/ui/browser/NativeCrawlerBrowserScreen.kt"
+        ).read_text(encoding="utf-8")
         self.assertIn('path == "/crawler/session/cookies"', source)
-        self.assertIn('CookieManager.getInstance().getCookie(requestUrl)', source)
+        self.assertIn('CrawlerBrowserProfile.cookieManager()?.getCookie(requestUrl)', source)
+        self.assertNotIn('CookieManager.getInstance().getCookie(requestUrl)', source)
         self.assertIn('CrawlerSessionStore.load(appContext, host)', source)
         self.assertIn('"/crawler/session/cookies"', source)
+        self.assertIn('getOrCreateProfile(PROFILE_NAME)', profile_source)
+        self.assertIn('getProfile(PROFILE_NAME)?.cookieManager', profile_source)
+        self.assertNotIn('deleteAfterWebViewDestroyed(', browser_source)
 
     def test_browser_session_is_reused_by_new_requests_sessions(self):
         class CookieJar:

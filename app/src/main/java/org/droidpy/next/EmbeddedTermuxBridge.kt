@@ -1,6 +1,7 @@
 package org.droidpy.next
 
 import org.droidpy.next.data.session.CrawlerSessionStore
+import org.droidpy.next.ui.browser.CrawlerBrowserProfile
 import org.droidpy.next.runtime.BridgeEndpoint
 import org.droidpy.next.runtime.PreparedNativeTerminalSession
 
@@ -17,7 +18,6 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
@@ -2835,7 +2835,7 @@ def clipboard_set(text):
                             val cookieLatch = CountDownLatch(1)
                             val readCookies = Runnable {
                                 try {
-                                    cookieValue.set(CookieManager.getInstance().getCookie(requestUrl))
+                                    cookieValue.set(CrawlerBrowserProfile.cookieManager()?.getCookie(requestUrl))
                                 } catch (_: Exception) {
                                 } finally {
                                     cookieLatch.countDown()
@@ -2855,7 +2855,7 @@ def clipboard_set(text):
                             }
                             val cookieHeader = if (cookieReadCompleted) cookieValue.get().orEmpty() else ""
                             val cookieCount = cookieHeader.split(";").count { it.contains("=") }
-                            appendNativeLog("CrawlerDiag", "stage=browser_cookie_lookup host=$host cookieCount=$cookieCount")
+                            appendNativeLog("CrawlerDiag", "stage=profile_cookie_lookup host=$host cookieCount=$cookieCount")
                             writeJson(out, 200, JSONObject()
                                 .put("host", host)
                                 .put("sessionAvailable", true)
