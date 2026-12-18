@@ -1495,9 +1495,9 @@ if not any(isinstance(f, _DroidPySitePackagesCacheRefreshFinder) for f in sys.me
 # Ordinary Python output and unrelated brackets/parentheses remain unchanged.
 class _DroidPyYtDlpOutputFilter:
     _TAG = re.compile(
-        r"(?m)(^|(?:WARNING|ERROR|DEBUG): )[\\[［]([A-Za-z][A-Za-z0-9_.-]*)[\\]］](?=\\s)"
+        r"(?m)(^|(?:WARNING|ERROR|DEBUG): )[\[［]([A-Za-z][A-Za-z0-9_.-]*)[\]］](?=\s)"
     )
-    _FRAGMENT = re.compile(r"\\s*\\(frag\\s+(\\d+\\s*/\\s*\\d+)\\)")
+    _FRAGMENT = re.compile(r"\s*\(frag\s+(\d+\s*/\s*\d+)\)")
 
     def __init__(self, stream):
         self._stream = stream
@@ -1510,7 +1510,7 @@ class _DroidPyYtDlpOutputFilter:
             lambda match: match.group(1) + match.group(2), value
         )
         cleaned = self._FRAGMENT.sub(
-            lambda match: " frag " + re.sub(r"\\s+", "", match.group(1)),
+            lambda match: " frag " + re.sub(r"\s+", "", match.group(1)),
             cleaned,
         )
         return self._stream.write(cleaned)
