@@ -2,6 +2,7 @@ package org.droidpy.next
 
 import org.droidpy.next.data.session.CrawlerSessionStore
 import org.droidpy.next.runtime.BridgeEndpoint
+import org.droidpy.next.runtime.PreparedNativeTerminalSession
 
 import android.Manifest
 import android.content.Context
@@ -12,6 +13,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -302,10 +304,6 @@ class EmbeddedTermuxBridge(
 
     fun isRunning(): Boolean = running
 
-    /**
-     * Create a real Termux PTY-backed shell session. The TerminalView owns rendering and
-     * keyboard/IME input; this bridge owns the terminal session lifecycle independently from streamed Python execution.
-     */
     /** The retained PTY is shared across terminal-pane recreation. */
     fun activeNativeTerminalSession(): TerminalSession? =
         synchronized(activeProcessLock) { activeTerminalSession }
@@ -317,71 +315,71 @@ class EmbeddedTermuxBridge(
      */
     fun prepareNativeTerminalSession(): PreparedNativeTerminalSession {
         val preparationStartedAtMs = SystemClock.elapsedRealtime()
-            val baseEnv = buildEnv().toMutableMap().apply {
-                put("TERM", "xterm-256color")
-                put("COLORTERM", "truecolor")
-                put("TERM_PROGRAM", "DroidPy")
-                // Suppress Bash/sh prompts completely; DroidPy renders a single blinking bar cursor.
-                put("PS1", "")
-                // Bash expands PS0 after a complete command is submitted, immediately before execution.
-                // This works with Android soft-keyboard input, unlike TerminalView key callbacks.
-                put("PS0", "\u001B]0;DROIDPY_COMMAND_START\u0007")
-                // Every prompt must have a unique OSC title. Termux only notifies
-                // onTitleChanged when the title changes; a constant marker causes all
-                // commands after the first one to miss their timer completion callback.
-                put("PROMPT_COMMAND", "DROIDPY_LAST_STATUS=\$?; . \"\$HOME/.droidpy_shellrc\" 2>/dev/null; DROIDPY_PROMPT_SEQ=\$((DROIDPY_PROMPT_SEQ + 1)); printf '\\033]0;DROIDPY_PROMPT:%s:%s\\007' \"\$DROIDPY_PROMPT_SEQ\" \"\$DROIDPY_LAST_STATUS\"")
+        val baseEnv = buildEnv().toMutableMap().apply {
+            put("TERM", "xterm-256color")
+            put("COLORTERM", "truecolor")
+            put("TERM_PROGRAM", "DroidPy")
+            // Suppress Bash/sh prompts completely; DroidPy renders a single blinking bar cursor.
+            put("PS1", "")
+            // Bash expands PS0 after a complete command is submitted, immediately before execution.
+            // This works with Android soft-keyboard input, unlike TerminalView key callbacks.
+            put("PS0", "\u001B]0;DROIDPY_COMMAND_START\u0007")
+            // Every prompt must have a unique OSC title. Termux only notifies
+            // onTitleChanged when the title changes; a constant marker causes all
+            // commands after the first one to miss their timer completion callback.
+            put("PROMPT_COMMAND", "DROIDPY_LAST_STATUS=\$?; . \"\$HOME/.droidpy_shellrc\" 2>/dev/null; DROIDPY_PROMPT_SEQ=\$((DROIDPY_PROMPT_SEQ + 1)); printf '\\033]0;DROIDPY_PROMPT:%s:%s\\007' \"\$DROIDPY_PROMPT_SEQ\" \"\$DROIDPY_LAST_STATUS\"")
             }
-            // canExecute() only checks mode bits. On Android it does not prove that
-            // execve() will work; a stale mount/SELinux denial otherwise creates a
-            // PTY that immediately exits with PID -1. Probe each embedded shell first.
-            val embeddedShells = listOf(
-                File(usrDir, "bin/bash"),
-                File(usrDir, "bin/sh"),
-                File(usrDir, "bin/dash")
-            )
-            val shell = embeddedShells.firstNotNullOfOrNull { candidate ->
-                if (!candidate.isFile || !candidate.canExecute()) return@firstNotNullOfOrNull null
-                try {
-                    val probe = ProcessBuilder(candidate.absolutePath, "-c", "exit 0")
-                        .directory(workspaceDir)
-                        .apply { environment().putAll(baseEnv) }
-                        .redirectErrorStream(true)
-                        .start()
-                    val probeStartedAtMs = SystemClock.elapsedRealtime()
-                    val finished = probe.waitFor(3, TimeUnit.SECONDS)
-                    val exitCode = if (finished) probe.exitValue() else null
-                    if (!finished) probe.destroyForcibly()
-                    appendNativeLog(
-                        "TerminalPerf",
-                        "shellExecProbe name=${candidate.name} elapsedMs=${SystemClock.elapsedRealtime() - probeStartedAtMs} finished=$finished exitCode=$exitCode thread=${Thread.currentThread().name}"
-                    )
-                    if (finished && exitCode == 0) candidate else {
-                        appendNativeLog("Terminal", "Embedded shell exec probe failed name=${candidate.name} finished=$finished")
-                        null
-                    }
-                } catch (error: Exception) {
-                    appendNativeLog("Terminal", "Embedded shell exec probe denied: ${error.javaClass.simpleName}")
+        // canExecute() only checks mode bits. On Android it does not prove that
+        // execve() will work; a stale mount/SELinux denial otherwise creates a
+        // PTY that immediately exits with PID -1. Probe each embedded shell first.
+        val embeddedShells = listOf(
+            File(usrDir, "bin/bash"),
+            File(usrDir, "bin/sh"),
+            File(usrDir, "bin/dash")
+        )
+        val shell = embeddedShells.firstNotNullOfOrNull { candidate ->
+            if (!candidate.isFile || !candidate.canExecute()) return@firstNotNullOfOrNull null
+            try {
+                val probe = ProcessBuilder(candidate.absolutePath, "-c", "exit 0")
+                    .directory(workspaceDir)
+                    .apply { environment().putAll(baseEnv) }
+                    .redirectErrorStream(true)
+                    .start()
+                val probeStartedAtMs = SystemClock.elapsedRealtime()
+                val finished = probe.waitFor(3, TimeUnit.SECONDS)
+                val exitCode = if (finished) probe.exitValue() else null
+                if (!finished) probe.destroyForcibly()
+                appendNativeLog(
+                    "TerminalPerf",
+                    "shellExecProbe name=${candidate.name} elapsedMs=${SystemClock.elapsedRealtime() - probeStartedAtMs} finished=$finished exitCode=$exitCode thread=${Thread.currentThread().name}"
+                )
+                if (finished && exitCode == 0) candidate else {
+                    appendNativeLog("Terminal", "Embedded shell exec probe failed name=${candidate.name} finished=$finished")
                     null
+                    }
+            } catch (error: Exception) {
+                appendNativeLog("Terminal", "Embedded shell exec probe denied: ${error.javaClass.simpleName}")
+                null
                 }
-            } ?: File("/system/bin/sh").also {
-                appendNativeLog("Terminal", "Using Android system shell fallback; embedded shell exec is unavailable")
+        } ?: File("/system/bin/sh").also {
+            appendNativeLog("Terminal", "Using Android system shell fallback; embedded shell exec is unavailable")
             }
-            val env = baseEnv.map { (key, value) -> "$key=$value" }.toTypedArray()
-            val arguments = if (shell.name == "bash") {
-                arrayOf(shell.absolutePath, "--noprofile", "--norc", "-i")
-            } else {
-                arrayOf(shell.absolutePath, "-i")
+        val env = baseEnv.map { (key, value) -> "$key=$value" }.toTypedArray()
+        val arguments = if (shell.name == "bash") {
+            arrayOf(shell.absolutePath, "--noprofile", "--norc", "-i")
+        } else {
+            arrayOf(shell.absolutePath, "-i")
             }
-            appendNativeLog(
-                "TerminalPerf",
-                "shellPreparationMs=${SystemClock.elapsedRealtime() - preparationStartedAtMs} selectedShell=${shell.name} thread=${Thread.currentThread().name}"
-            )
-            return PreparedNativeTerminalSession(
-                shellPath = shell.absolutePath,
-                workingDirectory = workspaceDir.absolutePath,
-                arguments = arguments,
-                environment = env
-            )
+        appendNativeLog(
+            "TerminalPerf",
+            "shellPreparationMs=${SystemClock.elapsedRealtime() - preparationStartedAtMs} selectedShell=${shell.name} thread=${Thread.currentThread().name}"
+        )
+        return PreparedNativeTerminalSession(
+            shellPath = shell.absolutePath,
+            workingDirectory = workspaceDir.absolutePath,
+            arguments = arguments,
+            environment = env
+        )
     }
 
     /** Construct the Termux session on the caller's main thread after IO preparation. */

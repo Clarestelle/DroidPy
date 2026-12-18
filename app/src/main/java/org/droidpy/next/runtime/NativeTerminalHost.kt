@@ -8,7 +8,7 @@ import org.droidpy.next.EmbeddedTermuxBridge
  * Terminal-specific capabilities exposed by the native runtime system.
  * The UI may render the Termux session, but it does not own the bridge.
  */
-internal data class PreparedNativeTerminalSession(
+data class PreparedNativeTerminalSession(
     val shellPath: String,
     val workingDirectory: String,
     val arguments: Array<String>,
