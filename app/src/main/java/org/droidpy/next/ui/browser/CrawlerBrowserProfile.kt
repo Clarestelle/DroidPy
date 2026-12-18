@@ -31,9 +31,19 @@ internal object CrawlerBrowserProfile {
             "目前的 Android System WebView 不支援獨立瀏覽資料區。為避免沿用舊登入資料，請先更新 Android System WebView。"
         }
 
-        val pendingFailures = retryPending(context)
-        // A stable profile preserves cookies and Web Storage after WebView
-        // destruction and across app restarts. It is deliberately not disposable.
+        // Never recreate the crawler profile while an earlier exit cleanup is
+        // still pending. Otherwise stale cookies and Web Storage could be reused.
+        val pendingFailures = runCatching { retryPending(context) }
+            .getOrElse { error ->
+                Log.w(TAG, "Startup browser cleanup could not be verified", error)
+                1
+            }
+        check(pendingFailures == 0) {
+            "上次工作階段的瀏覽資料尚未清理完成，已暫停開啟瀏覽器；請重新啟動 DroidPy 再試一次。"
+        }
+
+        // A stable profile is retained during ordinary app use and removed only
+        // after a true exit, on the next app launch.
         ProfileStore.getInstance().getOrCreateProfile(PROFILE_NAME).cookieManager
             .setAcceptCookie(true)
         return Session(PROFILE_NAME, pendingFailures)
@@ -70,31 +80,17 @@ internal object CrawlerBrowserProfile {
         return saved
     }
 
-    /** Called only after the owning Activity is genuinely finishing. */
-    fun cleanupForAppExit(context: Context): Boolean {
-        if (!isSupported()) {
-            Log.i(TAG, "App-exit browser cleanup skipped reason=multi_profile_unsupported")
-            return true
-        }
-        prepareForAppExit(context)
-        return try {
-            val store = ProfileStore.getInstance()
-            if (store.getProfile(PROFILE_NAME) != null) {
-                store.deleteProfile(PROFILE_NAME)
-            }
-            removePending(context, PROFILE_NAME)
-            Log.i(TAG, "App-exit browser profile deleted profile=$PROFILE_NAME")
-            true
-        } catch (error: Exception) {
-            Log.w(TAG, "App-exit browser profile cleanup deferred to next launch", error)
-            false
-        }
-    }
-
-    /** Retry an interrupted exit cleanup even if the browser is not opened again. */
+    /**
+     * Run before any browser screen is composed on the next app launch.
+     * Failures remain journaled and prevent the crawler profile from reopening.
+     */
     fun recoverPendingCleanup(context: Context): Int {
         if (!isSupported()) return 0
-        val failures = retryPending(context)
+        val failures = runCatching { retryPending(context) }
+            .getOrElse { error ->
+                Log.w(TAG, "Startup browser cleanup recovery failed", error)
+                1
+            }
         Log.i(TAG, "Startup browser cleanup recovery failures=$failures")
         return failures
     }
@@ -123,7 +119,9 @@ internal object CrawlerBrowserProfile {
         var failures = 0
         pending.forEach { profileName ->
             try {
-                store.deleteProfile(profileName)
+                if (store.getProfile(profileName) != null) {
+                    store.deleteProfile(profileName)
+                }
                 removePending(context, profileName)
                 Log.i(TAG, "Pending browser profile cleanup completed profile=$profileName")
             } catch (error: Exception) {

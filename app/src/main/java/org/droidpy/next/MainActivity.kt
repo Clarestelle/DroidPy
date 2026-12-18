@@ -350,11 +350,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         traceAppExit(applicationContext, "activity_on_destroy_enter", "isFinishing=$isFinishing isChangingConfigurations=$isChangingConfigurations")
-        // Backgrounding and configuration recreation are not app exits. Only
-        // a finishing Activity may delete the isolated crawler-browser profile.
+        // Backgrounding and configuration recreation never schedule cleanup.
+        // A real exit only persists the journal; the next launch performs deletion
+        // before Compose can recreate the crawler WebView profile.
         if (isFinishing && !isChangingConfigurations) {
-            val browserCleanupCompleted = CrawlerBrowserProfile.cleanupForAppExit(applicationContext)
-            traceAppExit(applicationContext, "browser_exit_cleanup_finished", "completed=$browserCleanupCompleted")
+            val journalSaved = CrawlerBrowserProfile.prepareForAppExit(applicationContext)
+            traceAppExit(
+                applicationContext,
+                "browser_cleanup_deferred_to_next_launch",
+                "journalSaved=$journalSaved"
+            )
         } else {
             traceAppExit(applicationContext, "browser_exit_cleanup_skipped", "reason=activity_not_finishing")
         }
