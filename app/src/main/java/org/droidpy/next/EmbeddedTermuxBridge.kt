@@ -1084,7 +1084,6 @@ class EmbeddedTermuxBridge(
                         File(fallbackDir, moduleName).outputStream().use { output -> input.copyTo(output) }
                     }
                 }
-                if (isOurLegacyMetadata) legacyMetadata.deleteRecursively()
                 fallbackMetadata.mkdirs()
                 appContext.assets.open("python/frostwork-0.3.1+android.dist-info/METADATA").use { input ->
                     File(fallbackMetadata, "METADATA").outputStream().use { output -> input.copyTo(output) }
