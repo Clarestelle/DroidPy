@@ -2241,7 +2241,6 @@ private fun WorkspaceFoundation(
             onOpenLogs = { settingsTool = "logs" },
             onCrawlerSessions = { settingsTool = "crawlerSessions" },
             onOpenAbout = { settingsTool = "about" },
-            onExitApp = { requestDroidPyExit(hostActivity, appContext, "settings_exit") },
             onClose = { settingsTool = null; showSettings = false },
             onCategoryChange = { settingsInitialCategory = it },
             modifier = Modifier.fillMaxSize()

@@ -23,8 +23,7 @@ private val settingsCategories = listOf(
     SettingsCategory("套件管理", "Termux APT 與 Python PyPI 套件"),
     SettingsCategory("暫存清理", "安全回收暫存檔與套件快取"),
     SettingsCategory("日誌管理", "查看、匯出及清理診斷日誌"),
-    SettingsCategory("關於 DroidPy", "版本資訊與更新"),
-    SettingsCategory("退出 DroidPy", "結束主程式並清除內嵌瀏覽器資料")
+    SettingsCategory("關於 DroidPy", "版本資訊與更新")
 )
 private val settingsCategoryTitles = settingsCategories.map { it.title }
 
@@ -43,7 +42,7 @@ fun NativeSettingsHub(
     storageCleanupBusy: Boolean, storageCleanupMessage: String,
     onCleanupStorage: (String) -> Unit,
     onOpenLogs: () -> Unit,
-    onOpenAbout: () -> Unit, onCrawlerSessions: () -> Unit, onExitApp: () -> Unit, onClose: () -> Unit,
+    onOpenAbout: () -> Unit, onCrawlerSessions: () -> Unit, onClose: () -> Unit,
     onCategoryChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -52,7 +51,7 @@ fun NativeSettingsHub(
     // Single-purpose categories open their actual screen directly from the Settings index.
     // The content pane still opens on Appearance by default, but that default
     // must not look like a user-selected category.
-    val directCategories = setOf("套件管理", "日誌管理", "關於 DroidPy", "退出 DroidPy")
+    val directCategories = setOf("套件管理", "日誌管理", "關於 DroidPy")
     var category by remember {
         mutableStateOf(initialCategory
             ?.takeIf { it in settingsCategoryTitles && it !in directCategories }
@@ -65,7 +64,6 @@ fun NativeSettingsHub(
     }
     // Phones and portrait tablets enter the category index first.
     var detailVisible by remember { mutableStateOf(false) }
-    var showExitConfirmation by remember { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val isTablet = configuration.smallestScreenWidthDp >= 600
     // Only a landscape tablet gets the persistent two-pane settings layout.
@@ -83,32 +81,12 @@ fun NativeSettingsHub(
             "套件管理" -> onOpenPackageManager()
             "日誌管理" -> onOpenLogs()
             "關於 DroidPy" -> onOpenAbout()
-            "退出 DroidPy" -> showExitConfirmation = true
             else -> if (!isWideLayout) detailVisible = true
         }
     }
 
     WorkspaceBackHandler {
         if (!isWideLayout && detailVisible) detailVisible = false else onClose()
-    }
-
-    if (showExitConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showExitConfirmation = false },
-            title = { Text("退出 DroidPy？") },
-            text = {
-                Text("將結束 DroidPy 主程式，並清除內嵌瀏覽器的 Cookie、網站儲存資料與快取。回到桌面或切換其他 App 不會觸發清理。")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showExitConfirmation = false
-                    onExitApp()
-                }) { Text("退出並清理") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExitConfirmation = false }) { Text("取消") }
-            }
-        )
     }
 
     Surface(
