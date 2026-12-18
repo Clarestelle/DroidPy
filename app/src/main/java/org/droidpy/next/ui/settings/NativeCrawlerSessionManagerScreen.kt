@@ -66,7 +66,7 @@ fun NativeCrawlerSessionManagerScreen(onClose: () -> Unit, modifier: Modifier = 
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "只顯示網站網域、保存時間與 Cookie 數量，不會顯示 Cookie、Token 或網頁儲存內容。",
+                    "登入工作階段會加密保存 7 天，到期自動刪除；退出 DroidPy 或清理瀏覽器資料不會提前刪除。此處只顯示網站網域、保存時間與 Cookie 數量，不會顯示 Cookie、Token 或網頁儲存內容。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -95,8 +95,16 @@ fun NativeCrawlerSessionManagerScreen(onClose: () -> Unit, modifier: Modifier = 
                             val saved = if (item.savedAtMillis > 0L) {
                                 SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(item.savedAtMillis))
                             } else "保存時間未知（舊版資料）"
+                            val expires = if (item.expiresAtMillis > 0L) {
+                                SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(item.expiresAtMillis))
+                            } else "未知"
                             Text(
-                                "${item.cookieCount} 筆 Cookie · $saved",
+                                "${item.cookieCount} 筆 Cookie · 保存：$saved",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "到期自動刪除：$expires",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

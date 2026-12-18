@@ -5,6 +5,16 @@ import org.junit.Test
 
 class CrawlerSessionRevisionTest {
     @Test
+    fun crawlerSessionsExpireAfterExactlySevenDays() {
+        val savedAt = 1_700_000_000_000L
+
+        assert(!isCrawlerSessionExpired(savedAt, savedAt + CRAWLER_SESSION_TTL_MILLIS - 1L))
+        assert(isCrawlerSessionExpired(savedAt, savedAt + CRAWLER_SESSION_TTL_MILLIS))
+        assert(isCrawlerSessionExpired(0L, savedAt))
+        assert(!isCrawlerSessionExpired(savedAt, savedAt - 1L))
+    }
+
+    @Test
     fun clearAllRevisionExceedsEveryPreviouslyObservableHostRevision() {
         val beforeGlobal = 0L
         val hostRevisions = listOf(1L, 0L, 7L, 3L)

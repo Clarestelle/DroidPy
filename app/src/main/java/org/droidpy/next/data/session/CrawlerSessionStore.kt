@@ -15,7 +15,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-data class CrawlerSessionSummary(val host: String, val savedAtMillis: Long, val cookieCount: Int)
+internal const val CRAWLER_SESSION_TTL_MILLIS = 7L * 24L * 60L * 60L * 1000L
+
+internal fun isCrawlerSessionExpired(savedAtMillis: Long, nowMillis: Long): Boolean =
+    savedAtMillis <= 0L || (nowMillis >= savedAtMillis && nowMillis - savedAtMillis >= CRAWLER_SESSION_TTL_MILLIS)
+
+data class CrawlerSessionSummary(val host: String, val savedAtMillis: Long, val cookieCount: Int) {
+    val expiresAtMillis: Long
+        get() = savedAtMillis + CRAWLER_SESSION_TTL_MILLIS
+}
 
 /** Monotonic revision helper shared with JVM tests. */
 internal fun nextCrawlerSessionGlobalRevision(currentGlobalRevision: Long, hostRevisions: Collection<Long>): Long {
@@ -126,6 +134,37 @@ object CrawlerSessionStore {
     }
 
     /**
+     * Delete expired encrypted sessions and advance each host revision first,
+     * so running Python processes discard any cached copy on their next check.
+     * Unreadable envelopes are preserved for safety rather than guessed at.
+     */
+    @Synchronized
+    private fun pruneExpiredSessions(context: Context, nowMillis: Long = System.currentTimeMillis()) {
+        val directory = sessionDirectory(context)
+        val prefs = preferences(context)
+        directory.listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(FILE_SUFFIX) }
+            .forEach { file ->
+                val host = file.name.removeSuffix(FILE_SUFFIX)
+                if (!host.matches(hostPattern)) return@forEach
+                val savedAt = runCatching {
+                    readEnvelope(AtomicFile(file))?.optLong("saved_at", 0L)
+                }.getOrNull() ?: return@forEach
+                if (!isCrawlerSessionExpired(savedAt, nowMillis)) return@forEach
+
+                val nextRevision = Math.addExact(prefs.getLong(REVISION_PREFIX + host, 0L), 1L)
+                check(prefs.edit().putLong(REVISION_PREFIX + host, nextRevision).commit()) {
+                    "Unable to invalidate expired crawler Session revision"
+                }
+                val atomicFile = AtomicFile(file)
+                atomicFile.delete()
+                check(!file.exists() && !File(file.path + ".bak").exists()) {
+                    "Unable to delete expired crawler Session"
+                }
+            }
+    }
+
+    /**
      * One-time migration from the previous encrypted SharedPreferences format.
      * A legacy secret is removed only after its encrypted file is durably written.
      */
@@ -165,6 +204,7 @@ object CrawlerSessionStore {
     fun save(context: Context, session: JSONObject): String {
         val host = normalizedHost(session)
         migrateLegacySessions(context)
+        pruneExpiredSessions(context)
         val prefs = preferences(context)
         val nextRevision = Math.addExact(prefs.getLong(REVISION_PREFIX + host, 0L), 1L)
         check(prefs.edit().putLong(REVISION_PREFIX + host, nextRevision).commit()) {
@@ -187,6 +227,7 @@ object CrawlerSessionStore {
     @Synchronized
     fun load(context: Context, host: String): JSONObject? {
         migrateLegacySessions(context)
+        pruneExpiredSessions(context)
         val normalized = host.trim().lowercase()
         if (!normalized.matches(hostPattern)) return null
         val file = sessionFile(context, normalized)
@@ -205,6 +246,7 @@ object CrawlerSessionStore {
     @Synchronized
     fun list(context: Context): List<CrawlerSessionSummary> {
         migrateLegacySessions(context)
+        pruneExpiredSessions(context)
         return sessionDirectory(context).listFiles()
             .orEmpty()
             .filter { it.isFile && it.name.endsWith(FILE_SUFFIX) }
@@ -228,6 +270,7 @@ object CrawlerSessionStore {
     @Synchronized
     fun revision(context: Context, host: String): Long {
         migrateLegacySessions(context)
+        pruneExpiredSessions(context)
         val prefs = preferences(context)
         val normalized = host.trim().lowercase()
         return prefs.getLong(GLOBAL_REVISION_KEY, 0L) +
