@@ -521,6 +521,26 @@ def _assess_challenge(headers, body, host="", status=0):
             or "recaptcha.net/recaptcha/api.js" in normalized
             or "g-recaptcha-response" in normalized):
         signals.append("widget:google.recaptcha")
+    # Mainland China CAPTCHA provider SDKs. These fingerprints identify
+    # the vendor only; a loaded SDK is not evidence that a challenge is active.
+    if ("turing.captcha.qcloud.com/tjcaptcha.js" in normalized
+            or "turing.captcha.qcloud.com/tcaptcha.js" in normalized
+            or "tjncaptcha-global.js" in normalized
+            or "tcaptcha-global.js" in normalized
+            or "tencentcaptcha" in normalized):
+        signals.append("widget:tencent.captcha")
+    if ("o.alicdn.com/captcha-frontend/aliyuncaptcha/aliyuncaptcha.js" in normalized
+            or "aliyuncaptchaconfig" in normalized
+            or "initaliyuncaptcha" in normalized
+            or "g.alicdn.com/awsc/awsc/awsc.js" in normalized
+            or 'awsc.use("nc"' in normalized):
+        signals.append("widget:aliyun.captcha")
+    if ("cdn.dingxiang-inc.com/ctu-group/captcha-ui/" in normalized
+            or "dx-captcha-script" in normalized
+            or "cap.dingxiang-inc.com" in normalized
+            or "static.dingxiang-inc.com" in normalized
+            or "constid.dingxiang-inc.com" in normalized):
+        signals.append("widget:dingxiang.captcha")
     if ("the requested url was rejected" in normalized
             and ("support id" in normalized or "your support id is" in normalized)):
         signals.append("body:f5.asm-rejection")
