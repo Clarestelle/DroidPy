@@ -369,6 +369,58 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_signals, ())
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ())
 
+    def test_baidu_afd_captcha_sdk_fingerprint_is_attribution_only_and_bounded(self):
+        positive_cases = (
+            (
+                "documented_bioc_facade_api",
+                b'<script>window.BiocFacade.createCaptcha({ak: "demo"});</script>',
+            ),
+            (
+                "primary_resource_host",
+                b'<script src="https://sec-captcha-cloud.baidu.com/static/BiocFacade.js"></script>',
+            ),
+            (
+                "backup_resource_host",
+                b'<script src="https://sec-captcha-cloud-1.baidu.com/static/BiocFacade.js"></script>',
+            ),
+        )
+        for name, body in positive_cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(
+                    status=403,
+                    body=b"<html>" + body + b"<p>ordinary content</p></html>",
+                ))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("baidu",))
+                self.assertEqual(
+                    monitor._LOCAL.challenge_signals,
+                    ("widget:baidu.afd_captcha",),
+                )
+
+        negative_cases = (
+            (
+                "unrelated_host_with_similar_script_name",
+                b'<script src="https://unrelated.example/static/BiocFacade.js"></script>',
+            ),
+            (
+                "unrelated_baidu_host",
+                b'<script src="https://captcha.baidu.com/static/BiocFacade.js"></script>',
+            ),
+            (
+                "facade_name_without_captcha_api",
+                b"<script>window.BiocFacade = {};</script>",
+            ),
+        )
+        for name, body in negative_cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_mainland_china_captcha_vendor_names_in_prose_are_not_fingerprints(self):
         result = monitor._classify(response(
             status=200,
