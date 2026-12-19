@@ -96,6 +96,31 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
 
+    def test_combined_weak_vendor_and_widget_signals_never_trigger_handoff(self):
+        result = monitor._classify(response(
+            status=403,
+            headers={
+                "X-KPSDK-CT": "opaque",
+                "X-IInfo": "opaque",
+            },
+            body=(
+                b"<html>Security check "
+                b"<script src='https://challenges.cloudflare.com/turnstile/v0/api.js'></script>"
+                b"<div class='g-recaptcha'></div>"
+                b"<script src='/kpsdk/ips.js'></script></html>"
+            ),
+        ))
+
+        self.assertIsNone(result)
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 65)
+        self.assertEqual(
+            set(monitor._LOCAL.challenge_vendors),
+            {"cloudflare", "google", "imperva", "kasada"},
+        )
+        self.assertIn("body:generic", monitor._LOCAL.challenge_signals)
+        self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_explicit_vendor_body_markers_include_vendor_attribution(self):
         cases = (
             ("cf-chl- challenge", "cloudflare", "body:cloudflare.challenge"),
