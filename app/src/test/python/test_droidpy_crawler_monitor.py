@@ -115,6 +115,59 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
                 self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
 
+    def test_login_redirect_is_classified_without_challenge_handoff(self):
+        login_page = response(
+            status=200,
+            url="https://example.test/account/login",
+            body=b'<html><form><input type="password"></form></html>',
+        )
+        result = monitor._classify(
+            login_page,
+            request_url="https://example.test/account/profile",
+        )
+        self.assertIn("登入頁", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "login_path")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+
+    def test_plain_rate_limit_is_not_promoted_to_browser_challenge(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=429,
+                headers={"Retry-After": "30"},
+                body=b"<html>Too many requests. Please try again later.</html>",
+            ))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "http_429_rate_limited")
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        diagnostic.assert_called_once_with(
+            "rate_limited",
+            host="example.test",
+            status=429,
+            reason="http_429_rate_limited",
+            retry_after_seconds=30,
+        )
+
+    def test_blocked_path_with_weak_vendor_fingerprint_stays_blocked(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=200,
+                url="https://example.test/blocked",
+                headers={"X-KPSDK-CT": "opaque"},
+                body=b"<html>Security check</html>",
+            ))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "blocked_path")
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("kasada",))
+        diagnostic.assert_called_once_with(
+            "access_blocked",
+            host="example.test",
+            status=200,
+            reason="blocked_path",
+        )
+
     def test_imperva_explicit_block_marker_is_high_confidence(self):
         result = monitor._classify(response(
             status=403,
