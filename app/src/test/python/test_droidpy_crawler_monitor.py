@@ -187,6 +187,46 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_signals, ())
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ())
 
+    def test_concurrent_classifications_keep_thread_local_challenge_evidence_isolated(self):
+        barrier = threading.Barrier(2)
+        results = {}
+
+        def classify(name, item):
+            monitor._classify(item)
+            barrier.wait(timeout=3)
+            results[name] = (
+                monitor._LOCAL.challenge_confidence,
+                monitor._LOCAL.challenge_signal_count,
+                monitor._LOCAL.challenge_signals,
+                monitor._LOCAL.challenge_vendors,
+            )
+
+        challenge_thread = threading.Thread(
+            target=classify,
+            args=(
+                "challenge",
+                response(
+                    status=403,
+                    body=b"<html>Verify you are human - challenge-platform</html>",
+                ),
+            ),
+        )
+        ordinary_thread = threading.Thread(
+            target=classify,
+            args=("ordinary", response(status=200, body=b"<html>ordinary content</html>")),
+        )
+        challenge_thread.start()
+        ordinary_thread.start()
+        challenge_thread.join(timeout=5)
+        ordinary_thread.join(timeout=5)
+
+        self.assertFalse(challenge_thread.is_alive(), "Challenge thread did not finish")
+        self.assertFalse(ordinary_thread.is_alive(), "Ordinary thread did not finish")
+        self.assertEqual(results["challenge"][0], 90)
+        self.assertGreater(results["challenge"][1], 0)
+        self.assertIn("body:explicit", results["challenge"][2])
+        self.assertEqual(results["ordinary"], (0, 0, (), ()))
+
     def test_login_redirect_is_classified_without_challenge_handoff(self):
         login_page = response(
             status=200,
