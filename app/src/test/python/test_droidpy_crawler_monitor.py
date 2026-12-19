@@ -244,6 +244,54 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_vendors, (vendor,))
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
 
+    def test_baidu_waf_sdk_fingerprints_are_attribution_only_and_bounded(self):
+        positive_cases = (
+            (
+                "official_nox_script_path",
+                b'<script src="https://sec-captcha-waf.cdn.bcebos.com/static/wb/app_nox_challenge.js"></script>',
+            ),
+            (
+                "documented_nox_runtime_marker_case_insensitive",
+                b"<script>window.__noxImd = {};</script>",
+            ),
+        )
+        for name, body in positive_cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(
+                    status=403,
+                    body=b"<html>" + body + b"<p>ordinary content</p></html>",
+                ))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("baidu",))
+                self.assertEqual(
+                    monitor._LOCAL.challenge_signals,
+                    ("widget:baidu.waf_nox",),
+                )
+
+        negative_cases = (
+            (
+                "wrong_host",
+                b'<script src="https://unrelated.example/static/wb/app_nox_challenge.js"></script>',
+            ),
+            (
+                "wrong_script_path",
+                b'<script src="https://sec-captcha-waf.cdn.bcebos.com/assets/app_nox_challenge.js"></script>',
+            ),
+            (
+                "nox_token_in_unrelated_prose",
+                b"<p>Example token nox_challenge.js is not a WAF script.</p>",
+            ),
+        )
+        for name, body in negative_cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_mainland_china_captcha_vendor_names_in_prose_are_not_fingerprints(self):
         result = monitor._classify(response(
             status=200,
