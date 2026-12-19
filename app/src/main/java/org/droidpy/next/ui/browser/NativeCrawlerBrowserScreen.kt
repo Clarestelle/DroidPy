@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.util.Log
 import org.droidpy.next.DroidPyLogStore
+import org.droidpy.next.data.session.parseCrawlerCookieHeader
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -519,20 +520,21 @@ fun NativeCrawlerBrowserScreen(
                                 val profileCookies = WebViewCompat.getProfile(current).cookieManager
                                 profileCookies.flush()
                                 val rawCookie = profileCookies.getCookie(target).orEmpty()
+                                // Keep the complete URL-scoped Cookie header as the source of truth.
+                                // A JSONObject keyed by cookie name cannot represent duplicate names
+                                // that are valid at different paths, so preserve every pair separately.
+                                val cookiePairs = parseCrawlerCookieHeader(rawCookie)
                                 val cookieMap = JSONObject()
-                                var cookieCount = 0
-                                rawCookie.split(";").forEach { part ->
-                                    val item = part.trim()
-                                    val equalsAt = item.indexOf('=')
-                                    if (equalsAt > 0) {
-                                        val key = item.substring(0, equalsAt).trim()
-                                        val value = item.substring(equalsAt + 1).trim()
-                                        if (key.isNotEmpty()) {
-                                            cookieMap.put(key, value)
-                                            cookieCount++
-                                        }
-                                    }
+                                val cookiePairArray = JSONArray()
+                                cookiePairs.forEach { cookie ->
+                                    cookieMap.put(cookie.name, cookie.value)
+                                    cookiePairArray.put(
+                                        JSONObject()
+                                            .put("name", cookie.name)
+                                            .put("value", cookie.value)
+                                    )
                                 }
+                                val cookieCount = cookiePairs.size
                                 val storageScript = """
                                     (function() {
                                       function readStorage(store) {
@@ -585,6 +587,7 @@ fun NativeCrawlerBrowserScreen(
                                                 .put("origin", storageSnapshot.optString("origin", parsed.scheme + "://" + parsed.host))
                                                 .put("headers", JSONObject().put("User-Agent", userAgent))
                                                 .put("cookies", cookieMap)
+                                                .put("cookie_pairs", cookiePairArray)
                                                 .put("cookie_header", rawCookie)
                                                 .put("local_storage", localStorage)
                                                 .put("session_storage", sessionStorage)

@@ -5,6 +5,27 @@ import org.junit.Test
 
 class CrawlerSessionRevisionTest {
     @Test
+    fun cookieHeaderParserPreservesDuplicateNamesAndEqualsInValues() {
+        val parsed = parseCrawlerCookieHeader(
+            "sid=private-path; token=a=b=c; sid=root-path; malformed; =empty"
+        )
+
+        assertEquals(
+            listOf(
+                CrawlerCookiePair("sid", "private-path"),
+                CrawlerCookiePair("token", "a=b=c"),
+                CrawlerCookiePair("sid", "root-path")
+            ),
+            parsed
+        )
+    }
+
+    @Test
+    fun cookieHeaderParserReturnsEmptyListForBlankHeader() {
+        assertEquals(emptyList<CrawlerCookiePair>(), parseCrawlerCookieHeader("  "))
+    }
+
+    @Test
     fun crawlerSessionsExpireAfterExactlySevenDays() {
         val savedAt = 1_700_000_000_000L
 

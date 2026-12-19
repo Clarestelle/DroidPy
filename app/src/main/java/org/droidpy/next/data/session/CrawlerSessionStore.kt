@@ -34,6 +34,24 @@ internal fun crawlerSessionExpiryDelayMillis(savedAtMillis: Long, nowMillis: Lon
     return (CRAWLER_SESSION_TTL_MILLIS - (nowMillis - savedAtMillis)).coerceAtLeast(0L)
 }
 
+/**
+ * A Cookie header may contain multiple cookies with the same name when their
+ * Path scopes differ. Keep each name/value pair instead of collapsing to a map.
+ */
+internal data class CrawlerCookiePair(val name: String, val value: String)
+
+internal fun parseCrawlerCookieHeader(cookieHeader: String): List<CrawlerCookiePair> {
+    if (cookieHeader.isBlank()) return emptyList()
+    return cookieHeader.split(';').mapNotNull { segment ->
+        val item = segment.trim()
+        val separator = item.indexOf('=')
+        if (separator <= 0) return@mapNotNull null
+        val name = item.substring(0, separator).trim()
+        if (name.isEmpty()) return@mapNotNull null
+        CrawlerCookiePair(name, item.substring(separator + 1).trim())
+    }
+}
+
 data class CrawlerSessionSummary(val host: String, val savedAtMillis: Long, val cookieCount: Int) {
     val expiresAtMillis: Long
         get() = savedAtMillis + CRAWLER_SESSION_TTL_MILLIS
@@ -280,8 +298,9 @@ object CrawlerSessionStore {
             "Unable to update crawler Session revision"
         }
         val cookieHeader = session.optString("cookie_header", "")
-        val cookieCount = if (cookieHeader.isNotBlank()) cookieHeader.split(";").count { it.contains("=") }
-            else session.optJSONObject("cookies")?.length() ?: 0
+        val cookieCount = if (cookieHeader.isNotBlank()) parseCrawlerCookieHeader(cookieHeader).size
+            else session.optJSONArray("cookie_pairs")?.length()
+                ?: session.optJSONObject("cookies")?.length() ?: 0
         writeSessionFile(context, host, encrypt(session), System.currentTimeMillis(), cookieCount)
         enqueueExpiry(context, host, ExistingWorkPolicy.REPLACE)
         return host
