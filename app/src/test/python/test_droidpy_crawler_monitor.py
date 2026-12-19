@@ -232,6 +232,17 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 "netease",
                 "widget:netease.yidun",
             ),
+            (
+                "shumei_official_web_sdk_and_regional_cdns",
+                (
+                    b'<script src="https://castatic.fengkongcloud.cn/pr/v1.0.4/smcp.min.js"></script>'
+                    b'<script src="https://castatic-xjp.fengkongcloud.cn/pr/v1.0.4/smcp.min.js"></script>'
+                    b'<script src="https://castatic-fjny.fengkongcloud.cn/pr/v1.0.4/smcp.min.js"></script>'
+                    b'<script>initSMCaptcha({organization: "demo"});</script>'
+                ),
+                "shumei",
+                "widget:shumei.captcha",
+            ),
         )
         for name, body, vendor, signal in cases:
             with self.subTest(name=name):
@@ -243,6 +254,24 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertLess(monitor._LOCAL.challenge_confidence, 80)
                 self.assertEqual(monitor._LOCAL.challenge_vendors, (vendor,))
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
+
+    def test_shumei_sdk_markers_on_unrelated_hosts_are_ignored(self):
+        cases = (
+            b'<script src="https://example.test/pr/v1.0.4/smcp.min.js"></script>',
+            b'<script src="https://castatic.fengkongcloud.cn/assets/smcp.min.js"></script>',
+            b'<p>Shumei CAPTCHA documentation mentions initSMCaptcha.</p>',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertNotIn("shumei", monitor._LOCAL.challenge_vendors)
+                self.assertNotIn(
+                    "widget:shumei.captcha",
+                    monitor._LOCAL.challenge_signals,
+                )
 
     def test_baidu_waf_sdk_fingerprints_are_attribution_only_and_bounded(self):
         positive_cases = (
@@ -298,7 +327,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             body=(
                 b"<html>Documentation about Tencent Cloud verification, "
                 b"Alibaba Cloud verification, Dingxiang security services, "
-                b"and NetEase security verification.</html>"
+                b"and NetEase security verification, and Shumei CAPTCHA.</html>"
             ),
         ))
         self.assertIsNone(result)
