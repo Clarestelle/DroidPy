@@ -187,7 +187,16 @@ private fun requestDroidPyExit(activity: ComponentActivity?, context: Context, s
         return
     }
     val journalSaved = CrawlerBrowserProfile.prepareForAppExit(context)
-    traceAppExit(context, "exit_requested", "source=$source browserCleanupJournalSaved=$journalSaved")
+    if (!journalSaved) {
+        traceAppExit(context, "exit_request_rejected", "source=$source reason=browser_cleanup_journal_write_failed")
+        android.widget.Toast.makeText(
+            context,
+            "瀏覽資料清理任務寫入失敗，DroidPy 尚未退出。請稍後重試。",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+        return
+    }
+    traceAppExit(context, "exit_requested", "source=$source browserCleanupJournalSaved=true")
     if (activity is MainActivity) {
         activity.stopRuntimeBeforeExit(source)
     } else {
