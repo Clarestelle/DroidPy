@@ -122,6 +122,9 @@ internal object CrawlerBrowserProfile {
     }
 
     private fun retryPending(context: Context): Int {
+        check(Looper.myLooper() == Looper.getMainLooper()) {
+            "Crawler ProfileStore cleanup must run on the main thread"
+        }
         val pending = readPending(context)
         trace(context, "INFO", "retry_started", "pendingCount=${pending.size}")
         if (pending.isEmpty()) return 0
@@ -134,22 +137,29 @@ internal object CrawlerBrowserProfile {
         }
         var failures = 0
         pending.forEach { profileName ->
-            var stage = "profile_lookup"
+            var stage = "profile_delete"
             try {
-                val existing = store.getProfile(profileName)
-                if (existing != null) {
-                    stage = "profile_delete"
-                    store.deleteProfile(profileName)
-                    stage = "profile_delete_verify"
-                    check(store.getProfile(profileName) == null) { "Profile deletion could not be verified" }
-                }
+                // Do not call getProfile/getOrCreateProfile here. AndroidX forbids
+                // deleting a Profile after loading its object into this process.
+                // deleteProfile(false) means the named profile does not exist.
+                val deleted = store.deleteProfile(profileName)
                 stage = "pending_marker_commit"
                 removePending(context, profileName)
-                trace(context, "INFO", "profile_cleanup_completed", "profile=$profileName existed=${existing != null} markerRemoved=true")
-                Log.i(TAG, "Pending browser profile cleanup completed profile=$profileName")
+                trace(
+                    context,
+                    "INFO",
+                    "profile_cleanup_completed",
+                    "profile=$profileName deleteRequested=$deleted markerRemoved=true"
+                )
+                Log.i(TAG, "Pending browser profile cleanup completed profile=$profileName deleted=$deleted")
             } catch (error: Exception) {
                 failures++
-                trace(context, "ERROR", "profile_cleanup_failed", "profile=$profileName stage=$stage type=${error.javaClass.simpleName}")
+                trace(
+                    context,
+                    "ERROR",
+                    "profile_cleanup_failed",
+                    "profile=$profileName stage=$stage type=${error.javaClass.simpleName}"
+                )
                 Log.w(TAG, "Pending browser profile cleanup will be retried: $profileName", error)
             }
         }
