@@ -6,6 +6,7 @@ import android.util.Log
 import android.webkit.CookieManager
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
+import org.droidpy.next.DroidPyLogStore
 
 /**
  * Owns DroidPy's persistent, isolated crawler-browser profile.
@@ -21,6 +22,10 @@ internal object CrawlerBrowserProfile {
     private const val PROFILE_PREFIX = "droidpy-crawler-"
     internal const val PROFILE_NAME = "droidpy-crawler-session"
 
+    private fun trace(context: Context, level: String, event: String, details: String = "") {
+        DroidPyLogStore.append(context, "BrowserCleanup", level, "event=$event $details".trim())
+    }
+
     data class Session(
         val name: String,
         val pendingCleanupFailures: Int
@@ -35,9 +40,11 @@ internal object CrawlerBrowserProfile {
         // still pending. Otherwise stale cookies and Web Storage could be reused.
         val pendingFailures = runCatching { retryPending(context) }
             .getOrElse { error ->
+                trace(context, "ERROR", "begin_recovery_failed", "type=${error.javaClass.simpleName}")
                 Log.w(TAG, "Startup browser cleanup could not be verified", error)
                 1
             }
+        trace(context, if (pendingFailures == 0) "INFO" else "WARN", "begin_recovery_finished", "failures=$pendingFailures")
         check(pendingFailures == 0) {
             "上次工作階段的瀏覽資料尚未清理完成，已暫停開啟瀏覽器；請重新啟動 DroidPy 再試一次。"
         }
@@ -76,6 +83,7 @@ internal object CrawlerBrowserProfile {
             .edit()
             .putStringSet(PENDING_KEY, pending)
             .commit()
+        trace(context, if (saved) "INFO" else "ERROR", "exit_journal_saved", "saved=$saved pendingCount=${pending.size}")
         Log.i(TAG, "App-exit browser cleanup journal saved=$saved")
         return saved
     }
@@ -88,9 +96,11 @@ internal object CrawlerBrowserProfile {
         if (!isSupported()) return 0
         val failures = runCatching { retryPending(context) }
             .getOrElse { error ->
+                trace(context, "ERROR", "startup_recovery_failed", "type=${error.javaClass.simpleName}")
                 Log.w(TAG, "Startup browser cleanup recovery failed", error)
                 1
             }
+        trace(context, if (failures == 0) "INFO" else "WARN", "startup_recovery_finished", "failures=$failures")
         Log.i(TAG, "Startup browser cleanup recovery failures=$failures")
         return failures
     }
@@ -113,22 +123,37 @@ internal object CrawlerBrowserProfile {
 
     private fun retryPending(context: Context): Int {
         val pending = readPending(context)
+        trace(context, "INFO", "retry_started", "pendingCount=${pending.size}")
         if (pending.isEmpty()) return 0
 
-        val store = ProfileStore.getInstance()
+        val store = try {
+            ProfileStore.getInstance()
+        } catch (error: Exception) {
+            trace(context, "ERROR", "profile_store_unavailable", "type=${error.javaClass.simpleName}")
+            throw error
+        }
         var failures = 0
         pending.forEach { profileName ->
+            var stage = "profile_lookup"
             try {
-                if (store.getProfile(profileName) != null) {
+                val existing = store.getProfile(profileName)
+                if (existing != null) {
+                    stage = "profile_delete"
                     store.deleteProfile(profileName)
+                    stage = "profile_delete_verify"
+                    check(store.getProfile(profileName) == null) { "Profile deletion could not be verified" }
                 }
+                stage = "pending_marker_commit"
                 removePending(context, profileName)
+                trace(context, "INFO", "profile_cleanup_completed", "profile=$profileName existed=${existing != null} markerRemoved=true")
                 Log.i(TAG, "Pending browser profile cleanup completed profile=$profileName")
             } catch (error: Exception) {
                 failures++
+                trace(context, "ERROR", "profile_cleanup_failed", "profile=$profileName stage=$stage type=${error.javaClass.simpleName}")
                 Log.w(TAG, "Pending browser profile cleanup will be retried: $profileName", error)
             }
         }
+        trace(context, if (failures == 0) "INFO" else "WARN", "retry_finished", "pendingCount=${pending.size} failures=$failures")
         return failures
     }
 
@@ -142,9 +167,10 @@ internal object CrawlerBrowserProfile {
     private fun removePending(context: Context, profileName: String) {
         val pending = readPending(context)
         pending.remove(profileName)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val committed = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putStringSet(PENDING_KEY, pending)
             .commit()
+        check(committed) { "Pending browser cleanup marker commit failed" }
     }
 }
