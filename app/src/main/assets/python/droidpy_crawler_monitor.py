@@ -541,6 +541,9 @@ def _assess_challenge(headers, body, host="", status=0):
             or "static.dingxiang-inc.com" in normalized
             or "constid.dingxiang-inc.com" in normalized):
         signals.append("widget:dingxiang.captcha")
+    if ("cstaticdun.126.net/load.min.js" in normalized
+            or "initnecaptcha" in normalized):
+        signals.append("widget:netease.yidun")
     if ("the requested url was rejected" in normalized
             and ("support id" in normalized or "your support id is" in normalized)):
         signals.append("body:f5.asm-rejection")
