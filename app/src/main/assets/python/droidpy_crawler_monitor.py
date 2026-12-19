@@ -518,6 +518,18 @@ def _assess_challenge(headers, body, host="", status=0):
             or "recaptcha.net/recaptcha/api.js" in normalized
             or "g-recaptcha-response" in normalized):
         signals.append("widget:google.recaptcha")
+    if ("js.hcaptcha.com/1/api.js" in normalized
+            or "hcaptcha.com/1/api.js" in normalized
+            or "h-captcha-response" in normalized
+            or "h-captcha" in normalized):
+        signals.append("widget:hcaptcha.challenge")
+    if ("static.geetest.com/static/js/gt.js" in normalized
+            or "gcaptcha4.geetest.com" in normalized
+            or "geetest_challenge" in normalized
+            or "geetest_validate" in normalized
+            or "geetest_seccode" in normalized
+            or "geetest_holder" in normalized):
+        signals.append("widget:geetest.challenge")
     if _KASADA_BODY_MARKER.search(normalized):
         signals.append("body:kasada.kpsdk")
 

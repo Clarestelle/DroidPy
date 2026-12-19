@@ -190,6 +190,25 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
 
+    def test_hcaptcha_and_geetest_widgets_are_attribution_only(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b'<script src="https://js.hcaptcha.com/1/api.js"></script>'
+                b'<div class="h-captcha" data-sitekey="public-test-key"></div>'
+                b'<script src="https://static.geetest.com/static/js/gt.js"></script>'
+                b'<input name="geetest_challenge">'
+            ),
+        ))
+        self.assertIsNone(result)
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertEqual(
+            set(monitor._LOCAL.challenge_vendors),
+            {"geetest", "hcaptcha"},
+        )
+        self.assertIn("widget:hcaptcha.challenge", monitor._LOCAL.challenge_signals)
+        self.assertIn("widget:geetest.challenge", monitor._LOCAL.challenge_signals)
+
     def test_combined_weak_vendor_and_widget_signals_never_trigger_handoff(self):
         result = monitor._classify(response(
             status=403,
