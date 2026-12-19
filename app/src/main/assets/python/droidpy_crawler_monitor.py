@@ -582,6 +582,13 @@ def _assess_challenge(headers, body, host="", status=0):
     if ("cstaticdun.126.net/load.min.js" in normalized
             or "initnecaptcha" in normalized):
         signals.append("widget:netease.yidun")
+    # Baidu AFD's security CAPTCHA is separate from Baidu WAF Nox/Tox.
+    # Its documented browser API is BiocFacade.createCaptcha; the SDK may
+    # be self-hosted, so also recognize the dedicated CAPTCHA resource hosts.
+    if ("biocfacade.createcaptcha" in normalized
+            or "sec-captcha-cloud.baidu.com" in normalized
+            or "sec-captcha-cloud-1.baidu.com" in normalized):
+        signals.append("widget:baidu.afd_captcha")
     # Shumei (数美) documents the browser CAPTCHA SDK on its official CDN.
     # Keep regional CDN variants attribution-only; SDK presence is not a block.
     if (("castatic.fengkongcloud.cn/pr/" in normalized
