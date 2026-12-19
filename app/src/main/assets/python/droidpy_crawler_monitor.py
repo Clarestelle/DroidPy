@@ -544,6 +544,11 @@ def _assess_challenge(headers, body, host="", status=0):
     if ("cstaticdun.126.net/load.min.js" in normalized
             or "initnecaptcha" in normalized):
         signals.append("widget:netease.yidun")
+    # Baidu WAF documents this JavaScript challenge component for Web pages.
+    # Keep it attribution-only: component presence does not prove a block.
+    if ("sec-captcha-waf.cdn.bcebos.com/static/wb/" in normalized
+            and "nox_" in normalized or "window.__noximd" in normalized):
+        signals.append("widget:baidu.waf_nox")
     if ("the requested url was rejected" in normalized
             and ("support id" in normalized or "your support id is" in normalized)):
         signals.append("body:f5.asm-rejection")
