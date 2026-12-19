@@ -561,7 +561,14 @@ def _assess_challenge(headers, body):
 
 
 def _classify(response, inspect_body=True, request_url=None):
+    # Classification metadata is request-scoped even though it is stored in
+    # thread-local state. Clear it before any early return (invalid host,
+    # proxy auth, origin auth, or login redirect) can leave stale evidence.
     _LOCAL.classification_reason = "no_match"
+    _LOCAL.challenge_confidence = 0
+    _LOCAL.challenge_signal_count = 0
+    _LOCAL.challenge_signals = ()
+    _LOCAL.challenge_vendors = ()
     status = int(getattr(response, "status_code", getattr(response, "status", 0)) or 0)
     url = str(getattr(response, "url", "") or "")
     host = _host(url)

@@ -144,6 +144,49 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
                 self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
 
+    def test_early_classification_returns_clear_previous_challenge_evidence(self):
+        cases = (
+            (
+                "invalid_host",
+                response(status=200, url="", body=b"ordinary"),
+                None,
+            ),
+            (
+                "proxy_auth",
+                response(status=407, body=b"Proxy Authentication Required"),
+                None,
+            ),
+            (
+                "origin_auth",
+                response(status=401, body=b"Unauthorized"),
+                None,
+            ),
+            (
+                "login_redirect",
+                response(
+                    status=200,
+                    url="https://example.test/account/login",
+                    body=b'<form><input type="password"></form>',
+                ),
+                "https://example.test/account/profile",
+            ),
+        )
+        for label, next_response, request_url in cases:
+            with self.subTest(label=label):
+                challenge = monitor._classify(response(
+                    status=403,
+                    body=b"<html>Verify you are human - challenge-platform</html>",
+                ))
+                self.assertIn("人機驗證", challenge)
+                self.assertGreater(monitor._LOCAL.challenge_confidence, 0)
+
+                monitor._classify(next_response, request_url=request_url)
+
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_login_redirect_is_classified_without_challenge_handoff(self):
         login_page = response(
             status=200,
