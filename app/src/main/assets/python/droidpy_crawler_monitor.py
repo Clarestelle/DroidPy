@@ -724,6 +724,17 @@ def _verify_retried_response(response, request_url=None, adapter=""):
     _classify(response, inspect_body=True, request_url=request_url)
     reason = getattr(_LOCAL, "classification_reason", "no_match")
     host = _host(url)
+    # A retry that still lands on /blocked remains an access block even when
+    # its body also contains an explicit challenge marker. Keep the challenge
+    # reason for verification diagnostics, but preserve the blocked-page event.
+    if ((urlsplit(url).path or "").rstrip("/").lower() == "/blocked"
+            and reason == "challenge_marker"):
+        _diagnostic(
+            "access_blocked",
+            host=host,
+            status=status,
+            reason="blocked_path",
+        )
     if reason != "no_match" or status < 200 or status >= 300:
         _diagnostic(
             "access_verification_failed",
