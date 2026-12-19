@@ -190,6 +190,27 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
 
+    def test_f5_asm_rejection_page_requires_support_id(self):
+        result = monitor._classify(response(
+            status=403,
+            body=(
+                b"<html>The requested URL was rejected. "
+                b"Please consult with your administrator. "
+                b"Your support ID is: 123456789</html>"
+            ),
+        ))
+        self.assertEqual(result, "網站出現人機驗證或安全挑戰")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+        self.assertIn("f5", monitor._LOCAL.challenge_vendors)
+        self.assertIn("body:f5.asm-rejection", monitor._LOCAL.challenge_signals)
+
+        benign = monitor._classify(response(
+            status=200,
+            body=b"Our documentation explains how an administrator can reject a URL.",
+        ))
+        self.assertIsNone(benign)
+        self.assertNotIn("f5", monitor._LOCAL.challenge_vendors)
+
     def test_hcaptcha_and_geetest_widgets_are_attribution_only(self):
         result = monitor._classify(response(
             status=200,

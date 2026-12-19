@@ -518,6 +518,10 @@ def _assess_challenge(headers, body, host="", status=0):
             or "recaptcha.net/recaptcha/api.js" in normalized
             or "g-recaptcha-response" in normalized):
         signals.append("widget:google.recaptcha")
+    if ("the requested url was rejected" in normalized
+            and ("support id" in normalized or "your support id is" in normalized)):
+        signals.append("body:f5.asm-rejection")
+        signals.append("body:explicit")
     if ("js.hcaptcha.com/1/api.js" in normalized
             or "hcaptcha.com/1/api.js" in normalized
             or "h-captcha-response" in normalized
