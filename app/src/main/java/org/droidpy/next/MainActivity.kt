@@ -349,15 +349,17 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        val shouldTerminateProcess = isFinishing && !isChangingConfigurations
         traceAppExit(applicationContext, "activity_on_destroy_enter", "isFinishing=$isFinishing isChangingConfigurations=$isChangingConfigurations")
         // Backgrounding and configuration recreation never schedule cleanup.
-        // A real exit only persists the journal; the next launch performs deletion
-        // before Compose can recreate the crawler WebView profile.
-        if (isFinishing && !isChangingConfigurations) {
+        // A real exit journals the profile deletion, then terminates this process.
+        // AndroidX ProfileStore cannot delete a profile already loaded in this process,
+        // even after its WebView is destroyed. The next app launch must be a fresh process.
+        if (shouldTerminateProcess) {
             val journalSaved = CrawlerBrowserProfile.prepareForAppExit(applicationContext)
             traceAppExit(
                 applicationContext,
-                "browser_cleanup_deferred_to_next_launch",
+                "browser_cleanup_deferred_to_next_process",
                 "journalSaved=$journalSaved"
             )
         } else {
@@ -366,6 +368,10 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) termuxRuntimeManager.clearSessionLogs()
         super.onDestroy()
         traceAppExit(applicationContext, "activity_on_destroy_complete", "isFinishing=$isFinishing")
+        if (shouldTerminateProcess) {
+            traceAppExit(applicationContext, "process_termination_requested", "reason=true_app_exit")
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
