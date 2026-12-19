@@ -129,6 +129,23 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_signals, ())
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ())
 
+    def test_kasada_body_fingerprints_alone_are_attribution_only(self):
+        cases = (
+            ("kpsdk_marker", b"<html><script>var kpsdk = true;</script></html>"),
+            ("ips_js_marker", b'<html><script src="/ips.js"></script></html>'),
+        )
+        for name, body in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(
+                    status=200,
+                    body=body,
+                ))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ("body:kasada.kpsdk",))
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("kasada",))
+
     def test_turnstile_and_recaptcha_widgets_do_not_trigger_handoff_alone(self):
         result = monitor._classify(response(
             status=200,
