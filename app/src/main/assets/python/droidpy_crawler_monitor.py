@@ -478,6 +478,42 @@ def _header_value(headers, name):
     return ""
 
 
+def _has_f5_shape_script_pair(body):
+    """Match F5 Bot Defense only when one script resource uses both query tags.
+
+    F5 permits custom script paths, so attribution is based on the same
+    host/path carrying both documented query markers, never on a filename.
+    """
+    resources = {}
+    for match in re.finditer(
+        r"""<script\\b[^>]*\\bsrc\\s*=\\s*(['"])(.*?)\\1""",
+        str(body or ""),
+        re.I | re.S,
+    ):
+        raw_url = match.group(2).strip()
+        try:
+            parsed = urlsplit(raw_url)
+            host = (parsed.hostname or "").lower()
+            path = parsed.path or ""
+            if not host or not path:
+                continue
+            tags = {
+                part.split("=", 1)[0].strip().lower()
+                for part in parsed.query.split("&")
+                if part.strip()
+            }
+        except (TypeError, ValueError):
+            continue
+        if tags.intersection(("matcher", "single")):
+            key = (host, path)
+            resources.setdefault(key, set()).update(
+                tags.intersection(("matcher", "single"))
+            )
+            if resources[key] == {"matcher", "single"}:
+                return True
+    return False
+
+
 def _assess_challenge(headers, body, host="", status=0):
     """Return a conservative confidence score and fixed vendor signal labels.
 
@@ -509,6 +545,8 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("header:imperva.incapsula")
 
     normalized = str(body or "").lower()
+    if _has_f5_shape_script_pair(body):
+        signals.append("widget:f5.shape_bot_defense")
     if ("incapsula incident id" in normalized
             or "request unsuccessful" in normalized and "incapsula" in normalized):
         signals.append("body:imperva.incapsula-block")
