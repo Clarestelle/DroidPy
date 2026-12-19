@@ -79,6 +79,56 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
         self.assertEqual(monitor._LOCAL.challenge_vendors, ("imperva",))
 
+    def test_vendor_attribution_headers_are_case_insensitive_and_bounded(self):
+        positive_cases = (
+            (
+                "kasada_mixed_case_header_name",
+                {"x-KpSdK-Ct": "opaque"},
+                "kasada",
+                "header:kasada.x-kpsdk",
+            ),
+            (
+                "imperva_mixed_case_iinfo_header",
+                {"x-iInFo": "opaque"},
+                "imperva",
+                "header:imperva.incapsula",
+            ),
+            (
+                "imperva_x_cdn_value_with_case_and_outer_whitespace",
+                {"X-CDN": "  ImPeRvA  "},
+                "imperva",
+                "header:imperva.incapsula",
+            ),
+        )
+        for name, headers, vendor, signal in positive_cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(
+                    status=200,
+                    headers=headers,
+                    body=b"<html>ordinary content</html>",
+                ))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, (vendor,))
+                self.assertEqual(monitor._LOCAL.challenge_signals, (signal,))
+
+        negative_cases = (
+            ("kasada_prefix_without_separator", {"X-KPSDK": "opaque"}),
+            ("imperva_name_as_substring", {"X-CDN": "not-imperva"}),
+        )
+        for name, headers in negative_cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(
+                    status=200,
+                    headers=headers,
+                    body=b"<html>ordinary content</html>",
+                ))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_turnstile_and_recaptcha_widgets_do_not_trigger_handoff_alone(self):
         result = monitor._classify(response(
             status=200,
