@@ -639,7 +639,8 @@ def _classify(response, inspect_body=True, request_url=None):
     _LOCAL.challenge_vendors = tuple(sorted({
         signal.split(":", 2)[1].split(".", 1)[0]
         for signal in challenge_signals
-        if ":" in signal and signal.split(":", 2)[1] != "generic"
+        if ":" in signal
+        and signal.split(":", 2)[1] not in ("explicit", "generic")
     }))
     challenge = challenge_confidence >= 80
     login_form = any(marker in body for marker in _LOGIN_MARKERS)

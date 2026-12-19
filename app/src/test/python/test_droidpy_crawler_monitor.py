@@ -256,7 +256,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                         "body:walmart.human-challenge",
                         monitor._LOCAL.challenge_signals,
                     )
-                    self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+                    self.assertEqual(monitor._LOCAL.challenge_vendors, ("walmart",))
                 else:
                     self.assertLess(monitor._LOCAL.challenge_confidence, 80)
                     self.assertNotIn(
