@@ -223,6 +223,15 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 "dingxiang",
                 "widget:dingxiang.captcha",
             ),
+            (
+                "netease_yidun_web_sdk",
+                (
+                    b'<script src="https://cstaticdun.126.net/load.min.js"></script>'
+                    b'<script>initNECaptcha({captchaId: "demo-id"});</script>'
+                ),
+                "netease",
+                "widget:netease.yidun",
+            ),
         )
         for name, body, vendor, signal in cases:
             with self.subTest(name=name):
@@ -240,7 +249,8 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             status=200,
             body=(
                 b"<html>Documentation about Tencent Cloud verification, "
-                b"Alibaba Cloud verification, and Dingxiang security services.</html>"
+                b"Alibaba Cloud verification, Dingxiang security services, "
+                b"and NetEase security verification.</html>"
             ),
         ))
         self.assertIsNone(result)
