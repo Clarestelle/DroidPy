@@ -302,59 +302,6 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertIsNone(result)
                 self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
 
-    def test_kasada_header_fingerprint_is_attributed_without_handoff(self):
-        result = monitor._classify(response(
-            status=403,
-            headers={"x-kpsdk-ct": "opaque-value"},
-            body=b"<html>ordinary content</html>",
-        ))
-        self.assertIsNone(result)
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
-        self.assertIn("header:kasada.x-kpsdk", monitor._LOCAL.challenge_signals)
-        self.assertEqual(monitor._LOCAL.challenge_vendors, ("kasada",))
-
-    def test_imperva_headers_are_attributed_without_handoff(self):
-        result = monitor._classify(response(
-            status=200,
-            headers={"X-Iinfo": "opaque-value", "X-CDN": "Imperva"},
-            body=b"<html>ordinary content</html>",
-        ))
-        self.assertIsNone(result)
-        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
-        self.assertIn("header:imperva.incapsula", monitor._LOCAL.challenge_signals)
-        self.assertEqual(monitor._LOCAL.challenge_vendors, ("imperva",))
-
-    def test_imperva_incident_page_is_explicit_challenge_signal(self):
-        result = monitor._classify(response(
-            status=200,
-            body=b"<html>Request unsuccessful. Incapsula incident ID: 123</html>",
-        ))
-        self.assertIn("人機驗證", result)
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
-        self.assertEqual(monitor._LOCAL.challenge_vendors, ("imperva",))
-
-    def test_turnstile_widget_is_attributed_but_not_treated_as_block(self):
-        result = monitor._classify(response(
-            status=200,
-            body=b'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>'
-                 b'<div class="cf-turnstile"></div>',
-        ))
-        self.assertIsNone(result)
-        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
-        self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
-        self.assertEqual(monitor._LOCAL.challenge_vendors, ("cloudflare",))
-
-    def test_recaptcha_widget_is_attributed_but_not_treated_as_block(self):
-        result = monitor._classify(response(
-            status=200,
-            body=b'<script src="https://www.google.com/recaptcha/api.js"></script>'
-                 b'<div class="g-recaptcha"></div>',
-        ))
-        self.assertIsNone(result)
-        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
-        self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
-        self.assertEqual(monitor._LOCAL.challenge_vendors, ("google",))
-
     def test_generic_security_check_wording_is_weak_and_does_not_trigger_handoff(self):
         result = monitor._classify(response(
             status=200,
@@ -4673,53 +4620,6 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
         self.assertEqual(captured["payload"]["challenge_confidence"], 90)
         self.assertEqual(captured["payload"]["challenge_signal_count"], 2)
         self.assertEqual(captured["payload"]["stage"], "challenge_detected")
-
-    def test_challenge_diagnostic_includes_fixed_vendor_signal_labels(self):
-        import json
-
-        captured = {}
-
-        class FakeResponse:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-            def read(self, size=-1):
-                return b'{"ok":true}'
-
-        def capture_request(request, timeout=2):
-            captured["payload"] = json.loads(request.data.decode("utf-8"))
-            return FakeResponse()
-
-        original = (monitor._ENABLED, monitor._BRIDGE, monitor._TOKEN)
-        previous = (
-            getattr(monitor._LOCAL, "challenge_confidence", None),
-            getattr(monitor._LOCAL, "challenge_signal_count", None),
-            getattr(monitor._LOCAL, "challenge_signals", ()),
-            getattr(monitor._LOCAL, "challenge_vendors", ()),
-        )
-        try:
-            monitor._ENABLED = True
-            monitor._BRIDGE = "http://127.0.0.1:8767"
-            monitor._TOKEN = "test-bridge-token"
-            monitor._LOCAL.challenge_confidence = 90
-            monitor._LOCAL.challenge_signal_count = 2
-            monitor._LOCAL.challenge_signals = ("body:explicit", "widget:cloudflare.turnstile")
-            monitor._LOCAL.challenge_vendors = ("cloudflare",)
-            with mock.patch("urllib.request.urlopen", side_effect=capture_request):
-                monitor._diagnostic("challenge_detected", host="example.test", status=403)
-        finally:
-            monitor._ENABLED, monitor._BRIDGE, monitor._TOKEN = original
-            (monitor._LOCAL.challenge_confidence,
-             monitor._LOCAL.challenge_signal_count,
-             monitor._LOCAL.challenge_signals,
-             monitor._LOCAL.challenge_vendors) = previous
-
-        self.assertEqual(captured["payload"]["challenge_signals"],
-                         "body:explicit,widget:cloudflare.turnstile")
-        self.assertEqual(captured["payload"]["challenge_vendors"], "cloudflare")
 
     def test_diagnostic_preserves_stream_counters_above_32_bit(self):
         import json

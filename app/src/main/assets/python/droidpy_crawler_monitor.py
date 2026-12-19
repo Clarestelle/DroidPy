@@ -520,7 +520,9 @@ def _assess_challenge(headers, body):
         if marker in normalized:
             signals.append("body:generic")
 
-    # De-duplicate fixed labels while preserving deterministic order.
+    # Count every matched marker for confidence diagnostics, while exposing
+    # each fixed signal label only once to keep vendor attribution compact.
+    signal_count = len(signals)
     signals = tuple(dict.fromkeys(signals))
     if any(signal in signals for signal in (
         "header:cloudflare.cf-mitigated",
@@ -528,16 +530,16 @@ def _assess_challenge(headers, body):
         "header:datadome.x-datadomeresponse",
         "body:imperva.incapsula-block",
     )):
-        confidence = 100 if not "body:imperva.incapsula-block" in signals else 90
+        confidence = 100 if "body:imperva.incapsula-block" not in signals else 90
     elif "body:explicit" in signals:
         confidence = 90
-    elif signals:
+    elif signal_count:
         # Vendor attribution, widget presence, and generic wording are weak
         # evidence only; none can independently reach the handoff threshold.
-        confidence = min(65, 35 + (len(signals) - 1) * 10)
+        confidence = min(65, 35 + (signal_count - 1) * 10)
     else:
         confidence = 0
-    return confidence, signals
+    return confidence, signals, signal_count
 
 
 def _classify(response, inspect_body=True, request_url=None):
@@ -586,9 +588,9 @@ def _classify(response, inspect_body=True, request_url=None):
             ).lower()
         except Exception:
             body = ""
-    challenge_confidence, challenge_signals = _assess_challenge(headers, body)
+    challenge_confidence, challenge_signals, challenge_signal_count = _assess_challenge(headers, body)
     _LOCAL.challenge_confidence = challenge_confidence
-    _LOCAL.challenge_signal_count = len(challenge_signals)
+    _LOCAL.challenge_signal_count = challenge_signal_count
     _LOCAL.challenge_signals = challenge_signals
     _LOCAL.challenge_vendors = tuple(sorted({
         signal.split(":", 2)[1].split(".", 1)[0]
