@@ -969,12 +969,23 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         callback_end = source.find("modifier = Modifier.fillMaxSize()", callback_start)
         self.assertGreater(callback_end, callback_start, "Browser cookie callback end not found")
         callback = source[callback_start:callback_end]
-        handoff_at = callback.find("respondCrawlerIntervention(requestId, session)")
-        direct_save_at = callback.find("CrawlerSessionStore.save(appContext, session)")
+        intervention_start = callback.find("if (requestId != null) {")
+        intervention_end = callback.find("\n                } else {", intervention_start)
+        self.assertGreaterEqual(intervention_start, 0, "Pending intervention branch not found")
+        self.assertGreater(intervention_end, intervention_start, "Standalone browser branch not found")
+        intervention_branch = callback[intervention_start:intervention_end]
+        standalone_branch = callback[intervention_end:]
+        handoff_at = intervention_branch.find("respondCrawlerIntervention(requestId, session)")
+        direct_save_at = intervention_branch.find("CrawlerSessionStore.save(appContext, session)")
         self.assertGreaterEqual(handoff_at, 0, "Manual verification must be handed to the waiting crawler")
         self.assertEqual(
             direct_save_at, -1,
             "Do not increment the Session revision before the bridge's revision-guarded save",
+        )
+        self.assertIn(
+            "CrawlerSessionStore.save(appContext, session)",
+            standalone_branch,
+            "Standalone browser sessions must still be persisted directly",
         )
         bridge_source = Path(
             "app/src/main/java/org/droidpy/next/EmbeddedTermuxBridge.kt"
