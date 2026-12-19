@@ -346,6 +346,45 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("widget:hcaptcha.challenge", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:geetest.challenge", monitor._LOCAL.challenge_signals)
 
+    def test_geetest_v3_v4_and_backup_sdk_fingerprints_are_attribution_only(self):
+        cases = (
+            b'<script src="https://static.geetest.com/static/js/gt.0.5.0.js"></script>'
+            b'<script>initGeetest({});</script>',
+            b'<script src="https://static.geetest.com/v4/gt4.js"></script>'
+            b'<script>initGeetest4({});</script>',
+            b'<script src="https://gcaptcha4.geevisit.com/static/gt.js"></script>',
+            b'<script src="https://gcaptcha4.gsensebot.com/static/gt.js"></script>',
+            b'<script src="https://static.geevisit.com/gt/loader.js"></script>',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=403, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("geetest",))
+                self.assertIn(
+                    "widget:geetest.challenge",
+                    monitor._LOCAL.challenge_signals,
+                )
+
+    def test_geetest_versioned_script_names_on_unrelated_hosts_are_ignored(self):
+        cases = (
+            b'<script src="https://example.com/static/js/gt.0.5.0.js"></script>',
+            b'<script src="https://static.example.com/v4/gt4.js"></script>',
+            b'<p>Documentation mentions initGeetest4 as an example.</p>',
+            b'<script src="https://example.com/gt.0.5.0.js"></script>',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertNotIn("geetest", monitor._LOCAL.challenge_vendors)
+                self.assertNotIn(
+                    "widget:geetest.challenge",
+                    monitor._LOCAL.challenge_signals,
+                )
+
     def test_combined_weak_vendor_and_widget_signals_never_trigger_handoff(self):
         result = monitor._classify(response(
             status=403,
