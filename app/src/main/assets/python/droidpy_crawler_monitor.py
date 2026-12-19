@@ -549,7 +549,7 @@ def _assess_challenge(headers, body, host="", status=0):
     baidu_nox_script = (
         "sec-captcha-waf.cdn.bcebos.com" in normalized
         and re.search(
-            r'''/static/wb/[^\s"'<>]*nox_[^\s"'<>]*\.js(?:[?#]|$)''',
+            r'''/static/wb/[^\s"'<>]*nox_[^\s"'<>]*\.js(?=[?#\s"'<>]|$)''',
             normalized,
         ) is not None
     )
