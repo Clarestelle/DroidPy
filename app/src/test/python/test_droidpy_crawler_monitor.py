@@ -811,6 +811,18 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
         self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
 
+    def test_generic_chinese_verification_terms_in_help_copy_are_weak(self):
+        result = monitor._classify(response(
+            status=200,
+            body="本文介紹人機驗證與訪問驗證的用途及常見情境。".encode("utf-8"),
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 45)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 2)
+        self.assertIn("body:generic", monitor._LOCAL.challenge_signals)
+        self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_generic_browser_status_phrases_are_weak_without_vendor_markers(self):
         result = monitor._classify(response(
             status=200,

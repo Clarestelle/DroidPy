@@ -44,11 +44,12 @@ _CHALLENGE_STRONG_MARKERS = (
     "are you a robot", "robot or human", "px-captcha",
     "datadome captcha", "perimeterx challenge", "akamai bot manager",
     "請完成驗證", "請完成人機驗證", "請確認您是真人",
-    "請先驗證您不是機器人", "人機驗證", "訪問驗證",
+    "請先驗證您不是機器人",
 )
 _CHALLENGE_WEAK_MARKERS = (
     "checking your browser", "just a moment", "attention required",
     "automated traffic", "security check", "安全檢查", "安全驗證",
+    "人機驗證", "訪問驗證",
 )
 _LOGIN_MARKERS = (
     'type="password"', "type='password'", "name=\"password\"",
