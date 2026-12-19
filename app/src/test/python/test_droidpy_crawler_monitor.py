@@ -960,7 +960,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn('path == "/crawler/diagnostic"', source)
         self.assertIn('appendNativeLog("CrawlerDiag"', source)
 
-    def test_manual_browser_handoff_persists_session_before_python_resume(self):
+    def test_manual_browser_handoff_uses_revision_guarded_atomic_persistence(self):
         source = Path(
             "app/src/main/java/org/droidpy/next/MainActivity.kt"
         ).read_text(encoding="utf-8")
@@ -969,10 +969,22 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         callback_end = source.find("modifier = Modifier.fillMaxSize()", callback_start)
         self.assertGreater(callback_end, callback_start, "Browser cookie callback end not found")
         callback = source[callback_start:callback_end]
-        save_at = callback.find("CrawlerSessionStore.save(appContext, session)")
         handoff_at = callback.find("respondCrawlerIntervention(requestId, session)")
-        self.assertGreaterEqual(save_at, 0, "Manual verification must persist encrypted Session")
-        self.assertGreater(handoff_at, save_at, "Session must be durable before Python handoff")
+        direct_save_at = callback.find("CrawlerSessionStore.save(appContext, session)")
+        self.assertGreaterEqual(handoff_at, 0, "Manual verification must be handed to the waiting crawler")
+        self.assertEqual(
+            direct_save_at, -1,
+            "Do not increment the Session revision before the bridge's revision-guarded save",
+        )
+        bridge_source = Path(
+            "app/src/main/java/org/droidpy/next/EmbeddedTermuxBridge.kt"
+        ).read_text(encoding="utf-8")
+        save_at = bridge_source.find("CrawlerSessionStore.saveIfRevision(appContext, session, pending.host, pending.sessionRevision)")
+        response_at = bridge_source.find("pending.response = result", save_at)
+        release_at = bridge_source.find("pending.latch.countDown()", response_at)
+        self.assertGreaterEqual(save_at, 0, "Bridge must persist against the captured intervention revision")
+        self.assertGreater(response_at, save_at, "Python must not resume before encrypted persistence")
+        self.assertGreater(release_at, response_at, "Waiting Python request is released after persistence")
         self.assertIn("session_persist_failed", callback)
 
     def test_native_cookie_lookup_uses_exact_request_url_and_restores_thread_state(self):

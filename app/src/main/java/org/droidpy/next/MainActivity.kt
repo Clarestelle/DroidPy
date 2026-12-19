@@ -1956,47 +1956,50 @@ private fun WorkspaceFoundation(
             initialUrl = crawlerBrowserInitialUrl,
             interventionReason = crawlerBrowserReason,
             onCookiesCaptured = { count, host, session ->
-                // Persist the first successful manual verification before handing the
-                // same snapshot back to Python. A one-shot handoff alone is not durable
-                // and would force the user through verification again on the next run.
-                val savedHost = try {
-                    CrawlerSessionStore.save(appContext, session)
-                } catch (error: Exception) {
-                    termuxRuntimeManager.terminalHostOrNull()?.logDiagnostic(
-                        "CrawlerFlow",
-                        "session_persist_failed host=" + host.replace(Regex("[^A-Za-z0-9.-]"), "").take(253) +
-                            " type=" + error.javaClass.simpleName
-                    )
-                    terminal = (terminal + "\nDroidPy Cookie 加密保存失敗，為避免下次重新認證，請保持瀏覽器並重試。\n").takeLast(120000)
-                    null
-                }
-                if (savedHost == null) {
-                    false
+                val requestId = pendingCrawlerInterventionId
+                if (requestId != null) {
+                    // The bridge atomically checks the intervention's captured revision,
+                    // encrypts the Session, and only then releases the waiting Python request.
+                    // Saving here first would increment that revision and make the bridge
+                    // correctly reject this very handoff as stale.
+                    try {
+                        termuxRuntimeManager.terminalHostOrNull()?.logDiagnostic(
+                            "CrawlerFlow",
+                            "session_handoff_submitted host=" + host.replace(Regex("[^A-Za-z0-9.-]"), "").take(253) +
+                                " cookieCount=" + count
+                        )
+                        termuxRuntimeManager.gateway.respondCrawlerIntervention(requestId, session)
+                        pendingCrawlerInterventionId = null
+                        crawlerBrowserInitialUrl = null
+                        crawlerBrowserReason = null
+                        showCrawlerBrowser = false
+                        terminal = (terminal + "\nDroidPy 正在安全保存並交接 $count 筆 Cookie（$host），正在恢復原爬蟲。\n").takeLast(120000)
+                        true
+                    } catch (error: Exception) {
+                        terminal = (terminal + "\nDroidPy 工作階段交接失敗：${error.message ?: error.javaClass.simpleName}；瀏覽器保持開啟，請重試。\n").takeLast(120000)
+                        false
+                    }
                 } else {
-                    termuxRuntimeManager.terminalHostOrNull()?.logDiagnostic(
-                        "CrawlerFlow",
-                        "session_persisted_before_handoff host=$savedHost cookieCount=$count"
-                    )
-                    val requestId = pendingCrawlerInterventionId
-                    if (requestId != null) {
-                        try {
-                            termuxRuntimeManager.terminalHostOrNull()?.logDiagnostic(
-                                "CrawlerFlow",
-                                "session_handoff_submitted host=" + host.replace(Regex("[^A-Za-z0-9.-]"), "").take(253) +
-                                    " cookieCount=" + count
-                            )
-                            termuxRuntimeManager.gateway.respondCrawlerIntervention(requestId, session)
-                            pendingCrawlerInterventionId = null
-                            crawlerBrowserInitialUrl = null
-                            crawlerBrowserReason = null
-                            showCrawlerBrowser = false
-                            terminal = (terminal + "\nDroidPy 已加密保存並交接 $count 筆 Cookie（$savedHost），正在恢復原爬蟲。\n").takeLast(120000)
-                            true
-                        } catch (error: Exception) {
-                            terminal = (terminal + "\nDroidPy 工作階段交接失敗：${error.message ?: error.javaClass.simpleName}；已先安全保存登入 Session。\n").takeLast(120000)
-                            false
-                        }
+                    // A standalone browser session has no pending Python intervention,
+                    // so persist it directly rather than using the revision-guarded handoff.
+                    val savedHost = try {
+                        CrawlerSessionStore.save(appContext, session)
+                    } catch (error: Exception) {
+                        termuxRuntimeManager.terminalHostOrNull()?.logDiagnostic(
+                            "CrawlerFlow",
+                            "session_persist_failed host=" + host.replace(Regex("[^A-Za-z0-9.-]"), "").take(253) +
+                                " type=" + error.javaClass.simpleName
+                        )
+                        terminal = (terminal + "\nDroidPy Cookie 加密保存失敗，為避免下次重新認證，請保持瀏覽器並重試。\n").takeLast(120000)
+                        null
+                    }
+                    if (savedHost == null) {
+                        false
                     } else {
+                        termuxRuntimeManager.terminalHostOrNull()?.logDiagnostic(
+                            "CrawlerFlow",
+                            "session_persisted host=$savedHost cookieCount=$count"
+                        )
                         terminal = (terminal + "\nDroidPy 已安全加密保存 $savedHost 的登入工作階段（$count 筆 Cookie）。\n").takeLast(120000)
                         showCrawlerBrowser = false
                         showEditor = true
