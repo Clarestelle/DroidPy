@@ -582,6 +582,13 @@ def _assess_challenge(headers, body, host="", status=0):
     if ("cstaticdun.126.net/load.min.js" in normalized
             or "initnecaptcha" in normalized):
         signals.append("widget:netease.yidun")
+    # Shumei (数美) documents the browser CAPTCHA SDK on its official CDN.
+    # Keep regional CDN variants attribution-only; SDK presence is not a block.
+    if (("castatic.fengkongcloud.cn/pr/" in normalized
+            or "castatic-xjp.fengkongcloud.cn/pr/" in normalized
+            or "castatic-fjny.fengkongcloud.cn/pr/" in normalized)
+            and ("smcp.min.js" in normalized or "initsmcaptcha" in normalized)):
+        signals.append("widget:shumei.captcha")
     # Baidu WAF documents this JavaScript challenge component for Web pages.
     # Keep it attribution-only: component presence does not prove a block.
     baidu_nox_script = (
