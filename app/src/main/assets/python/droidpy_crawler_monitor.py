@@ -565,7 +565,14 @@ def _assess_challenge(headers, body, host="", status=0):
             or "h-captcha" in normalized):
         signals.append("widget:hcaptcha.challenge")
     if ("static.geetest.com/static/js/gt.js" in normalized
+            or "static.geetest.com/static/js/gt.0.5.0.js" in normalized
+            or "static.geetest.com/v4/gt4.js" in normalized
             or "gcaptcha4.geetest.com" in normalized
+            or "gcaptcha4.geevisit.com" in normalized
+            or "gcaptcha4.gsensebot.com" in normalized
+            or "static.geevisit.com" in normalized
+            or "initgeetest(" in normalized
+            or "initgeetest4(" in normalized
             or "geetest_challenge" in normalized
             or "geetest_validate" in normalized
             or "geetest_seccode" in normalized
