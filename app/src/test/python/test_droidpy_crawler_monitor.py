@@ -194,7 +194,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
 
         self.assertIsNone(result)
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 65)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 55)
         self.assertEqual(
             set(monitor._LOCAL.challenge_vendors),
             {"cloudflare", "google", "imperva", "kasada"},
@@ -1151,20 +1151,41 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             reason="http_404_not_found",
         )
 
-    def test_walmart_robot_or_human_marker_is_a_challenge(self):
+    def test_generic_english_verification_copy_is_weak_on_http_200(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<html><p>Verify you are human.</p>"
+                b"<p>Are you a robot?</p><p>Robot or human?</p></html>"
+            ),
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 65)
+        self.assertIn("body:generic", monitor._LOCAL.challenge_signals)
+        self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
+    def test_walmart_press_and_hold_prompt_is_a_challenge(self):
         result = monitor._classify(response(
             status=200,
             url="https://www.walmart.com/reviews/product/20177307926",
-            body=b"<html>Are you a robot or human? Complete the CAPTCHA.</html>",
+            body=(
+                b"<html><h1>Robot or human?</h1>"
+                b"<p>Activate and hold the button to confirm that you're human.</p></html>"
+            ),
         ))
         self.assertIn("人機驗證", result)
         self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+        self.assertIn("body:walmart.human-challenge", monitor._LOCAL.challenge_signals)
 
     def test_walmart_blocked_challenge_page_triggers_manual_handoff_classification(self):
         result = monitor._classify(response(
             status=200,
             url="https://www.walmart.com/blocked?url=L3Jldmlld3MvcHJvZHVjdA",
-            body=b"<html>robot or human</html>",
+            body=(
+                b"<html><h1>Robot or human?</h1>"
+                b"<p>Activate and hold the button to confirm that you're human.</p></html>"
+            ),
         ))
         self.assertIn("人機驗證", result)
         self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")

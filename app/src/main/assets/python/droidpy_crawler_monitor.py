@@ -40,15 +40,15 @@ _CHALLENGE_STRONG_MARKERS = (
     # Distinctive challenge-page fingerprints. Generic wording is scored
     # separately so ordinary site copy cannot trigger a browser handoff alone.
     "cf-chl-", "cf-mitigated", "cf-browser-verification", "cf_chl_",
-    "verify you are human", "challenge-platform",
-    "are you a robot", "robot or human", "px-captcha",
+    "challenge-platform", "px-captcha",
     "datadome captcha", "perimeterx challenge", "akamai bot manager",
     "請完成驗證", "請完成人機驗證", "請確認您是真人",
     "請先驗證您不是機器人",
 )
 _CHALLENGE_WEAK_MARKERS = (
     "checking your browser", "just a moment", "attention required",
-    "automated traffic", "security check", "安全檢查", "安全驗證",
+    "automated traffic", "security check", "verify you are human",
+    "are you a robot", "robot or human", "安全檢查", "安全驗證",
     "人機驗證", "訪問驗證",
 )
 _LOGIN_MARKERS = (
@@ -473,7 +473,7 @@ def _header_value(headers, name):
     return ""
 
 
-def _assess_challenge(headers, body):
+def _assess_challenge(headers, body, host="", status=0):
     """Return a conservative confidence score and fixed vendor signal labels.
 
     Vendor and widget fingerprints aid diagnosis. Widget presence and vendor
@@ -535,6 +535,19 @@ def _assess_challenge(headers, body):
         if marker in normalized:
             signals.append(signal)
 
+    # Generic English verification copy is weak on ordinary HTTP 200 pages.
+    # Keep the legacy non-200 signal conservative while requiring a much more
+    # specific press-and-hold phrase for Walmart's HTTP 200 interstitial.
+    if status != 200 and "verify you are human" in normalized:
+        signals.append("body:explicit")
+    walmart_host = host == "walmart.com" or host.endswith(".walmart.com")
+    walmart_hold_prompt = (
+        "robot or human" in normalized
+        and "activate and hold the button to confirm that you're human" in normalized
+    )
+    if status == 200 and walmart_host and walmart_hold_prompt:
+        signals.append("body:walmart.human-challenge")
+        signals.append("body:explicit")
     for marker in _CHALLENGE_STRONG_MARKERS:
         if marker in normalized:
             signals.append("body:explicit")
@@ -617,7 +630,9 @@ def _classify(response, inspect_body=True, request_url=None):
             ).lower()
         except Exception:
             body = ""
-    challenge_confidence, challenge_signals, challenge_signal_count = _assess_challenge(headers, body)
+    challenge_confidence, challenge_signals, challenge_signal_count = _assess_challenge(
+        headers, body, host=host, status=status
+    )
     _LOCAL.challenge_confidence = challenge_confidence
     _LOCAL.challenge_signal_count = challenge_signal_count
     _LOCAL.challenge_signals = challenge_signals
