@@ -14,11 +14,24 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import java.util.concurrent.TimeUnit
 
 internal const val CRAWLER_SESSION_TTL_MILLIS = 7L * 24L * 60L * 60L * 1000L
 
 internal fun isCrawlerSessionExpired(savedAtMillis: Long, nowMillis: Long): Boolean =
     savedAtMillis <= 0L || (nowMillis >= savedAtMillis && nowMillis - savedAtMillis >= CRAWLER_SESSION_TTL_MILLIS)
+
+internal fun crawlerSessionExpiryDelayMillis(savedAtMillis: Long, nowMillis: Long): Long {
+    if (savedAtMillis <= 0L || nowMillis >= savedAtMillis &&
+        nowMillis - savedAtMillis >= CRAWLER_SESSION_TTL_MILLIS
+    ) return 0L
+    if (nowMillis < savedAtMillis) return CRAWLER_SESSION_TTL_MILLIS
+    return (CRAWLER_SESSION_TTL_MILLIS - (nowMillis - savedAtMillis)).coerceAtLeast(0L)
+}
 
 data class CrawlerSessionSummary(val host: String, val savedAtMillis: Long, val cookieCount: Int) {
     val expiresAtMillis: Long
@@ -164,6 +177,52 @@ object CrawlerSessionStore {
             }
     }
 
+    private fun enqueueExpiry(
+        context: Context,
+        host: String,
+        policy: ExistingWorkPolicy
+    ) {
+        val normalized = host.trim().lowercase()
+        if (!normalized.matches(hostPattern)) return
+        val envelope = readEnvelope(sessionFile(context, normalized)) ?: return
+        val savedAt = envelope.optLong("saved_at", 0L)
+        val delay = crawlerSessionExpiryDelayMillis(savedAt, System.currentTimeMillis())
+        val request = OneTimeWorkRequestBuilder<CrawlerSessionExpiryWorker>()
+            .setInputData(workDataOf(CrawlerSessionExpiryWorker.KEY_HOST to normalized))
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .build()
+        WorkManager.getInstance(context.applicationContext)
+            .enqueueUniqueWork(CrawlerSessionExpiryWorker.uniqueWorkName(normalized), policy, request)
+    }
+
+    /** Rebuild missing expiry jobs after process/app restarts without resetting existing timers. */
+    @Synchronized
+    fun schedulePendingExpirations(context: Context) {
+        list(context).forEach { enqueueExpiry(context, it.host, ExistingWorkPolicy.KEEP) }
+    }
+
+    /** Worker entry point: only deletes the exact host if its current saved record is expired. */
+    @Synchronized
+    internal fun deleteIfExpired(context: Context, host: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val normalized = host.trim().lowercase()
+        if (!normalized.matches(hostPattern)) return false
+        val file = sessionFile(context, normalized)
+        val envelope = readEnvelope(file) ?: return false
+        val savedAt = envelope.optLong("saved_at", 0L)
+        if (!isCrawlerSessionExpired(savedAt, nowMillis)) return false
+
+        val prefs = preferences(context)
+        val nextRevision = Math.addExact(prefs.getLong(REVISION_PREFIX + normalized, 0L), 1L)
+        check(prefs.edit().putLong(REVISION_PREFIX + normalized, nextRevision).commit()) {
+            "Unable to invalidate expired crawler Session revision"
+        }
+        file.delete()
+        check(!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) {
+            "Unable to delete expired crawler Session"
+        }
+        return true
+    }
+
     /**
      * One-time migration from the previous encrypted SharedPreferences format.
      * A legacy secret is removed only after its encrypted file is durably written.
@@ -214,6 +273,7 @@ object CrawlerSessionStore {
         val cookieCount = if (cookieHeader.isNotBlank()) cookieHeader.split(";").count { it.contains("=") }
             else session.optJSONObject("cookies")?.length() ?: 0
         writeSessionFile(context, host, encrypt(session), System.currentTimeMillis(), cookieCount)
+        enqueueExpiry(context, host, ExistingWorkPolicy.REPLACE)
         return host
     }
 

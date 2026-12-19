@@ -12,6 +12,9 @@ class CrawlerSessionRevisionTest {
         assert(isCrawlerSessionExpired(savedAt, savedAt + CRAWLER_SESSION_TTL_MILLIS))
         assert(isCrawlerSessionExpired(0L, savedAt))
         assert(!isCrawlerSessionExpired(savedAt, savedAt - 1L))
+        assertEquals(CRAWLER_SESSION_TTL_MILLIS, crawlerSessionExpiryDelayMillis(savedAt, savedAt))
+        assertEquals(1L, crawlerSessionExpiryDelayMillis(savedAt, savedAt + CRAWLER_SESSION_TTL_MILLIS - 1L))
+        assertEquals(0L, crawlerSessionExpiryDelayMillis(savedAt, savedAt + CRAWLER_SESSION_TTL_MILLIS))
     }
 
     @Test
