@@ -392,7 +392,9 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     self.assertIn(signal, monitor._LOCAL.challenge_signals)
                 self.assertEqual(
                     monitor._LOCAL.classification_reason,
-                    "challenge_marker" if is_challenge else "no_match",
+                    "challenge_marker"
+                    if is_challenge
+                    else ("http_403_forbidden_unclassified" if status == 403 else "no_match"),
                 )
 
     def test_embedded_pty_runner_template_is_valid_python(self):
