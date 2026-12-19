@@ -546,8 +546,14 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("widget:netease.yidun")
     # Baidu WAF documents this JavaScript challenge component for Web pages.
     # Keep it attribution-only: component presence does not prove a block.
-    if ("sec-captcha-waf.cdn.bcebos.com/static/wb/" in normalized
-            and "nox_" in normalized or "window.__noximd" in normalized):
+    baidu_nox_script = (
+        "sec-captcha-waf.cdn.bcebos.com" in normalized
+        and re.search(
+            r"/static/wb/[^\\"'\\s<>]*nox_[^\\"'\\s<>]*\\.js(?:[?#]|$)",
+            normalized,
+        ) is not None
+    )
+    if baidu_nox_script or "window.__noximd" in normalized:
         signals.append("widget:baidu.waf_nox")
     if ("the requested url was rejected" in normalized
             and ("support id" in normalized or "your support id is" in normalized)):
