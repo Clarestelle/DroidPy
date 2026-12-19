@@ -960,6 +960,21 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn('path == "/crawler/diagnostic"', source)
         self.assertIn('appendNativeLog("CrawlerDiag"', source)
 
+    def test_manual_browser_handoff_persists_session_before_python_resume(self):
+        source = Path(
+            "app/src/main/java/org/droidpy/next/MainActivity.kt"
+        ).read_text(encoding="utf-8")
+        callback_start = source.find("onCookiesCaptured = { count, host, session ->")
+        self.assertGreaterEqual(callback_start, 0, "Browser cookie callback not found")
+        callback_end = source.find("modifier = Modifier.fillMaxSize()", callback_start)
+        self.assertGreater(callback_end, callback_start, "Browser cookie callback end not found")
+        callback = source[callback_start:callback_end]
+        save_at = callback.find("CrawlerSessionStore.save(appContext, session)")
+        handoff_at = callback.find("respondCrawlerIntervention(requestId, session)")
+        self.assertGreaterEqual(save_at, 0, "Manual verification must persist encrypted Session")
+        self.assertGreater(handoff_at, save_at, "Session must be durable before Python handoff")
+        self.assertIn("session_persist_failed", callback)
+
     def test_native_cookie_lookup_uses_exact_request_url_and_restores_thread_state(self):
         old = (monitor._BRIDGE, monitor._TOKEN, getattr(monitor._LOCAL, "inside", False))
         class FakeResponse:
