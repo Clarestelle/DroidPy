@@ -327,6 +327,44 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIsNone(benign)
         self.assertNotIn("f5", monitor._LOCAL.challenge_vendors)
 
+    def test_f5_shape_bot_defense_requires_both_tags_on_same_script_resource(self):
+        positive = (
+            b'<script src="https://cdn.example.test/custom/app.js?matcher"></script>'
+            b'<script src="https://cdn.example.test/custom/app.js?single"></script>'
+        )
+        result = monitor._classify(response(status=200, body=positive))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("f5",))
+        self.assertIn(
+            "widget:f5.shape_bot_defense",
+            monitor._LOCAL.challenge_signals,
+        )
+
+    def test_f5_shape_single_tags_or_different_resources_are_ignored(self):
+        negative_cases = (
+            b'<script src="https://cdn.example.test/custom/app.js?matcher"></script>',
+            b'<script src="https://cdn.example.test/custom/app.js?single"></script>',
+            b'<script src="https://cdn.example.test/a.js?matcher"></script>'
+            b'<script src="https://cdn.example.test/b.js?single"></script>',
+            b'<script src="https://one.example.test/app.js?matcher"></script>'
+            b'<script src="https://two.example.test/app.js?single"></script>',
+            b'<p>F5 Bot Defense uses matcher and single query parameters.</p>',
+            b'<script src="https://cdn.example.test/app.js?other=matcher"></script>'
+            b'<script src="https://cdn.example.test/app.js?other=single"></script>',
+        )
+        for body in negative_cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertNotIn("f5", monitor._LOCAL.challenge_vendors)
+                self.assertNotIn(
+                    "widget:f5.shape_bot_defense",
+                    monitor._LOCAL.challenge_signals,
+                )
+
     def test_hcaptcha_and_geetest_widgets_are_attribution_only(self):
         result = monitor._classify(response(
             status=200,
