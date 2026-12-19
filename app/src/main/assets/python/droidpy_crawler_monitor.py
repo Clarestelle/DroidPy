@@ -486,7 +486,7 @@ def _has_f5_shape_script_pair(body):
     """
     resources = {}
     for match in re.finditer(
-        r"""<script\\b[^>]*\\bsrc\\s*=\\s*(['"])(.*?)\\1""",
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(.*?)\1""",
         str(body or ""),
         re.I | re.S,
     ):
