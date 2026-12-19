@@ -239,8 +239,8 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         result = monitor._classify(response(
             status=200,
             body=(
-                b"<html>Documentation about TencentCaptcha, AliyunCaptcha, "
-                b"and Dingxiang captcha integration.</html>"
+                b"<html>Documentation about Tencent Cloud verification, "
+                b"Alibaba Cloud verification, and Dingxiang security services.</html>"
             ),
         ))
         self.assertIsNone(result)
