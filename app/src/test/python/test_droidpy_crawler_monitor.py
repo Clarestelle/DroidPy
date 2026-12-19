@@ -632,12 +632,21 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("人機驗證", result)
         self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
 
-    def test_walmart_blocked_path_on_http_200_is_not_treated_as_access_success(self):
+    def test_walmart_blocked_challenge_page_triggers_manual_handoff_classification(self):
+        result = monitor._classify(response(
+            status=200,
+            url="https://www.walmart.com/blocked?url=L3Jldmlld3MvcHJvZHVjdA",
+            body=b"<html>robot or human</html>",
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+
+    def test_walmart_blocked_path_without_challenge_marker_remains_blocked(self):
         with mock.patch.object(monitor, "_diagnostic") as diagnostic:
             result = monitor._classify(response(
                 status=200,
-                url="https://www.walmart.com/blocked?url=L3Jldmlld3MvcHJvZHVjdA",
-                body=b"<html>robot or human</html>",
+                url="https://www.walmart.com/blocked?url=L3Jldml3cy9wcm9kdWN0",
+                body=b"<html><title>Blocked</title><p>Request unavailable</p></html>",
             ))
         self.assertIsNone(result)
         self.assertEqual(monitor._LOCAL.classification_reason, "blocked_path")

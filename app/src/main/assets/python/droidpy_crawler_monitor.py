@@ -512,16 +512,6 @@ def _classify(response, inspect_body=True, request_url=None):
     if not host:
         _LOCAL.classification_reason = "invalid_response_host"
         return None
-    response_path = (urlsplit(url).path or "").rstrip("/").lower()
-    if response_path == "/blocked":
-        _LOCAL.classification_reason = "blocked_path"
-        _diagnostic(
-            "access_blocked",
-            host=host,
-            status=status,
-            reason="blocked_path",
-        )
-        return None
     history = getattr(response, "history", ()) or ()
     redirect_urls = [str(getattr(item, "url", "") or "") for item in history]
     # HTTP 407 is issued by the configured proxy, not the origin website.
@@ -571,6 +561,19 @@ def _classify(response, inspect_body=True, request_url=None):
     if challenge and status in (200, 202, 400, 403, 404, 405, 408, 410, 429, 500, 502, 503, 504):
         _LOCAL.classification_reason = "challenge_marker"
         return "網站出現人機驗證或安全挑戰"
+    # Some sites return an HTTP 200 challenge document at a generic /blocked URL.
+    # Check explicit challenge markers first so the existing manual browser
+    # intervention can run; otherwise retain a distinct blocked-page result.
+    response_path = (urlsplit(url).path or "").rstrip("/").lower()
+    if response_path == "/blocked":
+        _LOCAL.classification_reason = "blocked_path"
+        _diagnostic(
+            "access_blocked",
+            host=host,
+            status=status,
+            reason="blocked_path",
+        )
+        return None
     # A plain HTTP 400 is a client/request error, not an authentication
     # challenge. Explicit challenge markers above retain priority.
     if status == 400:
