@@ -190,6 +190,64 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
 
+    def test_mainland_china_captcha_provider_sdks_are_attribution_only(self):
+        cases = (
+            (
+                "tencent_new_and_legacy_web_sdks",
+                (
+                    b'<script src="https://turing.captcha.qcloud.com/TJCaptcha.js"></script>'
+                    b'<script src="https://ca.turing.captcha.qcloud.com/TJNCaptcha-global.js"></script>'
+                    b'<script>new TencentCaptcha(appId, callback, {})</script>'
+                ),
+                "tencent",
+                "widget:tencent.captcha",
+            ),
+            (
+                "aliyun_captcha_v2_and_legacy_awsc",
+                (
+                    b'<script src="https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js"></script>'
+                    b'<script>window.AliyunCaptchaConfig = {region: "cn"};</script>'
+                    b'<script>window.initAliyunCaptcha({});</script>'
+                    b'<script src="https://g.alicdn.com/AWSC/AWSC/awsc.js"></script>'
+                ),
+                "aliyun",
+                "widget:aliyun.captcha",
+            ),
+            (
+                "dingxiang_web_sdk",
+                (
+                    b'<script id="dx-captcha-script" '
+                    b'src="https://cdn.dingxiang-inc.com/ctu-group/captcha-ui/v5/index.js"></script>'
+                    b'<div id="captcha-container"></div>'
+                ),
+                "dingxiang",
+                "widget:dingxiang.captcha",
+            ),
+        )
+        for name, body, vendor, signal in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(
+                    status=403,
+                    body=b"<html>" + body + b"<p>ordinary page content</p></html>",
+                ))
+                self.assertIsNone(result)
+                self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, (vendor,))
+                self.assertIn(signal, monitor._LOCAL.challenge_signals)
+
+    def test_mainland_china_captcha_vendor_names_in_prose_are_not_fingerprints(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<html>Documentation about TencentCaptcha, AliyunCaptcha, "
+                b"and Dingxiang captcha integration.</html>"
+            ),
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+        self.assertEqual(monitor._LOCAL.challenge_signals, ())
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_f5_asm_rejection_page_requires_support_id(self):
         result = monitor._classify(response(
             status=403,
