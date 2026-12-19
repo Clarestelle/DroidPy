@@ -99,7 +99,11 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
     def test_explicit_vendor_body_markers_include_vendor_attribution(self):
         cases = (
             ("cf-chl- challenge", "cloudflare", "body:cloudflare.challenge"),
+            ("cf-mitigated challenge", "cloudflare", "body:cloudflare.challenge"),
+            ("cf-browser-verification", "cloudflare", "body:cloudflare.challenge"),
+            ("cf_chl_ challenge", "cloudflare", "body:cloudflare.challenge"),
             ("Akamai Bot Manager", "akamai", "body:akamai.bot-manager"),
+            ("px-captcha", "perimeterx", "body:perimeterx.challenge"),
             ("PerimeterX challenge", "perimeterx", "body:perimeterx.challenge"),
             ("DataDome captcha", "datadome", "body:datadome.captcha"),
         )
@@ -4807,4 +4811,3 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
         self.assertEqual(captured["payload"]["bytes_received"], 5_000_000_000)
         self.assertEqual(captured["payload"]["chunk_count"], 123)
         self.assertEqual(captured["payload"]["content_length"], 6_000_000_000)
-
