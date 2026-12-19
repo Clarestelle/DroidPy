@@ -2128,6 +2128,8 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     return response_obj
                 headers["Content-Type"] = "text/html; charset=utf-8"
                 cookie = request.get_header("Cookie") or ""
+                if "session_id=fresh" not in cookie:
+                    headers["cf-mitigated"] = "challenge"
                 body = (
                     b"<html>Welcome</html>"
                     if "session_id=fresh" in cookie
