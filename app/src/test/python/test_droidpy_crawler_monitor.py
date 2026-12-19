@@ -35,10 +35,23 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("人機驗證", result)
         self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
 
-    def test_challenge_marker_beyond_scan_limit_is_not_scanned(self):
+    def test_challenge_marker_in_large_body_tail_is_detected(self):
         body = (
-            b"x" * monitor._CHALLENGE_BODY_SCAN_LIMIT
+            b"x" * (512 * 1024)
             + b"Verify you are human"
+            + b"y" * 128
+        )
+        result = monitor._classify(response(status=403, body=body))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+
+    def test_challenge_marker_in_large_body_middle_is_not_scanned(self):
+        body = (
+            b"h" * monitor._CHALLENGE_BODY_HEAD_LIMIT
+            + b"m" * (128 * 1024)
+            + b"Verify you are human"
+            + b"m" * (128 * 1024)
+            + b"t" * monitor._CHALLENGE_BODY_TAIL_LIMIT
         )
         result = monitor._classify(response(status=403, body=body))
         self.assertIsNone(result)

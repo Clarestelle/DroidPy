@@ -31,7 +31,9 @@ _EGRESS_CONFIG_LOCK = threading.Lock()
 _EGRESS_CONFIG_LOADED = False
 _EGRESS_PROXY_URL = None
 _EGRESS_CONFIG_FAILED = False
-_CHALLENGE_BODY_SCAN_LIMIT = 256 * 1024
+_CHALLENGE_BODY_HEAD_LIMIT = 64 * 1024
+_CHALLENGE_BODY_TAIL_LIMIT = 64 * 1024
+_CHALLENGE_BODY_SCAN_LIMIT = _CHALLENGE_BODY_HEAD_LIMIT + _CHALLENGE_BODY_TAIL_LIMIT
 _KASADA_BODY_MARKER = re.compile(
     r"(?<![a-z0-9_])kpsdk(?![a-z0-9_])|(?<![a-z0-9_.-])ips\.js(?![a-z0-9_.-])"
 )
@@ -577,6 +579,21 @@ def _assess_challenge(headers, body, host="", status=0):
     return confidence, signals, signal_count
 
 
+def _sample_challenge_body(body):
+    """Return a bounded head+tail sample without scanning a large middle section.
+
+    Small bodies are scanned in full. Large bodies contribute at most 64 KiB
+    from each edge, which catches challenge/widget scripts commonly appended
+    near the end without turning classification into an unbounded body scan.
+    """
+    raw = bytes(body or b"")
+    if len(raw) <= _CHALLENGE_BODY_SCAN_LIMIT:
+        return raw
+    head = raw[:_CHALLENGE_BODY_HEAD_LIMIT]
+    tail = raw[-_CHALLENGE_BODY_TAIL_LIMIT:]
+    return head + b"\\n<!-- droidpy body sample boundary -->\\n" + tail
+
+
 def _classify(response, inspect_body=True, request_url=None):
     # Classification metadata is request-scoped even though it is stored in
     # thread-local state. Clear it before any early return (invalid host,
@@ -625,7 +642,9 @@ def _classify(response, inspect_body=True, request_url=None):
     body = ""
     if inspect_body:
         try:
-            body = bytes(getattr(response, "content", b"") or b"")[:_CHALLENGE_BODY_SCAN_LIMIT].decode(
+            body = _sample_challenge_body(
+                getattr(response, "content", b"") or b""
+            ).decode(
                 getattr(response, "encoding", None) or "utf-8", errors="ignore"
             ).lower()
         except Exception:
