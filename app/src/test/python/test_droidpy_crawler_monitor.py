@@ -227,6 +227,57 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("body:explicit", results["challenge"][2])
         self.assertEqual(results["ordinary"], (0, 0, (), ()))
 
+    def test_auth_and_login_priority_overrides_conflicting_challenge_markers(self):
+        cases = (
+            (
+                "origin_auth",
+                response(
+                    status=401,
+                    headers={"cf-mitigated": "challenge"},
+                    body=b"Verify you are human",
+                ),
+                None,
+                "http_401",
+                "login",
+            ),
+            (
+                "proxy_auth",
+                response(
+                    status=407,
+                    headers={"cf-mitigated": "challenge"},
+                    body=b"Verify you are human",
+                ),
+                None,
+                "http_407_proxy_authentication_required",
+                None,
+            ),
+            (
+                "login_redirect",
+                response(
+                    status=200,
+                    url="https://example.test/account/login",
+                    headers={"cf-mitigated": "challenge"},
+                    body=b"Verify you are human",
+                ),
+                "https://example.test/account/profile",
+                "login_path",
+                "login",
+            ),
+        )
+
+        for name, item, request_url, expected_reason, expected_result in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(item, request_url=request_url)
+                if expected_result == "login":
+                    self.assertIsNotNone(result)
+                else:
+                    self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.classification_reason, expected_reason)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_login_redirect_is_classified_without_challenge_handoff(self):
         login_page = response(
             status=200,
