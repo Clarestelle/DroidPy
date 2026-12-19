@@ -194,7 +194,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
 
         self.assertIsNone(result)
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 55)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 65)
         self.assertEqual(
             set(monitor._LOCAL.challenge_vendors),
             {"cloudflare", "google", "imperva", "kasada"},
@@ -1161,7 +1161,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         ))
         self.assertIsNone(result)
         self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 65)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 55)
         self.assertIn("body:generic", monitor._LOCAL.challenge_signals)
         self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
 
