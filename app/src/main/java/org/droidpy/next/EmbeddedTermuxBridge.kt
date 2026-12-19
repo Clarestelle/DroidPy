@@ -2908,6 +2908,13 @@ def clipboard_set(text):
                             if (bodyJson.has("bytes_received")) add("bytesReceived=" + bodyJson.optLong("bytes_received", 0L).coerceAtLeast(0L))
                             if (bodyJson.has("chunk_count")) add("chunkCount=" + bodyJson.optLong("chunk_count", 0L).coerceAtLeast(0L))
                             if (bodyJson.has("content_length")) add("contentLength=" + bodyJson.optLong("content_length", 0L).coerceAtLeast(0L))
+                            if (bodyJson.has("retry_after_seconds")) add("retryAfterSeconds=" + bodyJson.optInt("retry_after_seconds", 0).coerceAtLeast(0))
+                            if (bodyJson.has("challenge_confidence")) add("challengeConfidence=" + bodyJson.optInt("challenge_confidence", 0).coerceIn(0, 100))
+                            if (bodyJson.has("challenge_signal_count")) add("challengeSignalCount=" + bodyJson.optInt("challenge_signal_count", 0).coerceAtLeast(0))
+                            val challengeSignals = bodyJson.optString("challenge_signals", "").replace(Regex("[^a-z0-9_:.,-]"), "").take(512)
+                            val challengeVendors = bodyJson.optString("challenge_vendors", "").replace(Regex("[^a-z0-9_:.,-]"), "").take(512)
+                            if (challengeSignals.isNotBlank()) add("challengeSignals=" + challengeSignals)
+                            if (challengeVendors.isNotBlank()) add("challengeVendors=" + challengeVendors)
                             if (bodyJson.has("approved")) add("approved=" + bodyJson.optBoolean("approved", false))
                             if (reason.isNotBlank()) add("reason=" + reason)
                         }

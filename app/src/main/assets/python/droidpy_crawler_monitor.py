@@ -608,7 +608,7 @@ def _classify(response, inspect_body=True, request_url=None):
     if status == 401:
         _LOCAL.classification_reason = "http_401"
         _diagnostic(
-            "authentication_required",
+            "login_required_observed",
             host=host,
             status=status,
             reason="http_401",
@@ -657,7 +657,7 @@ def _classify(response, inspect_body=True, request_url=None):
     if response_path == "/blocked":
         _LOCAL.classification_reason = "blocked_path"
         _diagnostic(
-            "access_blocked",
+            "access_denied_observed",
             host=host,
             status=status,
             reason="blocked_path",
@@ -728,7 +728,7 @@ def _classify(response, inspect_body=True, request_url=None):
         }
         if retry_after is not None:
             diagnostic_fields["retry_after_seconds"] = retry_after
-        _diagnostic("rate_limited", **diagnostic_fields)
+        _diagnostic("rate_limit_observed", **diagnostic_fields)
         return None
     # A plain 503 is a service-availability signal, not proof of a security
     # challenge. Explicit challenge markers above retain priority.
@@ -769,7 +769,7 @@ def _classify(response, inspect_body=True, request_url=None):
         _LOCAL.classification_reason = "login_form_marker"
         if status == 403:
             _diagnostic(
-                "authentication_required",
+                "login_required_observed",
                 host=host,
                 status=status,
                 reason="login_form_marker",
@@ -793,7 +793,7 @@ def _classify(response, inspect_body=True, request_url=None):
         )
         _LOCAL.classification_reason = denial_reason
         _diagnostic(
-            "access_denied",
+            "access_denied_observed",
             host=host,
             status=status,
             reason=denial_reason,
@@ -819,7 +819,7 @@ def _verify_retried_response(response, request_url=None, adapter=""):
     if ((urlsplit(url).path or "").rstrip("/").lower() == "/blocked"
             and reason == "challenge_marker"):
         _diagnostic(
-            "access_blocked",
+            "access_denied_observed",
             host=host,
             status=status,
             reason="blocked_path",

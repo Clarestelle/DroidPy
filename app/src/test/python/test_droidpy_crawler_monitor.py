@@ -424,13 +424,42 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.classification_reason, "http_429_rate_limited")
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         diagnostic.assert_called_once_with(
-            "rate_limited",
+            "rate_limit_observed",
             host="example.test",
             status=429,
             reason="http_429_rate_limited",
             retry_after_seconds=30,
         )
 
+    def test_plain_forbidden_is_observed_without_browser_handoff(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(
+                status=403,
+                body=b"<html>Access denied. You do not have permission.</html>",
+            ))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "http_403_access_denied")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+        diagnostic.assert_called_once_with(
+            "access_denied_observed",
+            host="example.test",
+            status=403,
+            reason="http_403_access_denied",
+        )
+
+    def test_http_401_is_observed_as_login_required(self):
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            result = monitor._classify(response(status=401, body=b""))
+
+        self.assertIn("重新登入", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "http_401")
+        diagnostic.assert_called_once_with(
+            "login_required_observed",
+            host="example.test",
+            status=401,
+            reason="http_401",
+        )
     def test_blocked_path_with_weak_vendor_fingerprint_stays_blocked(self):
         with mock.patch.object(monitor, "_diagnostic") as diagnostic:
             result = monitor._classify(response(
@@ -1347,7 +1376,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
 
         self.assertIsNone(result)
         diagnostic.assert_called_once_with(
-            "rate_limited",
+            "rate_limit_observed",
             host="example.test",
             status=429,
             reason="http_429_rate_limited",
