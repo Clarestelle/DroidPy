@@ -278,6 +278,40 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
                 self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
 
+    def test_simplified_chinese_challenge_phrases_are_classified_conservatively(self):
+        strong_phrases = (
+            "请完成验证",
+            "请完成人机验证",
+            "请确认您是真人",
+            "请先验证您不是机器人",
+        )
+        for phrase in strong_phrases:
+            with self.subTest(phrase=phrase):
+                result = monitor._classify(response(
+                    status=403,
+                    body=("<html>" + phrase + "</html>").encode("utf-8"),
+                ))
+                self.assertIsNotNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+                self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+
+        weak_phrases = (
+            "安全检查",
+            "安全验证",
+            "人机验证",
+            "访问验证",
+        )
+        for phrase in weak_phrases:
+            with self.subTest(phrase=phrase):
+                result = monitor._classify(response(
+                    status=200,
+                    body=("<html>" + phrase + "</html>").encode("utf-8"),
+                ))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertIn("body:generic", monitor._LOCAL.challenge_signals)
+                self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_walmart_hold_prompt_requires_exact_walmart_host_and_full_phrase(self):
         prompt = (
             b"<html>Robot or human? "
