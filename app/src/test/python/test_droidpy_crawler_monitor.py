@@ -57,6 +57,54 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("人機驗證", decision)
         self.assertEqual(response_obj.read(), body)
 
+    def test_kasada_sdk_fingerprint_is_attribution_only(self):
+        result = monitor._classify(response(
+            status=200,
+            headers={"X-KPSDK-CT": "opaque"},
+            body=b"<html>ordinary content</html>",
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("kasada",))
+        self.assertEqual(monitor._LOCAL.challenge_signals, ("header:kasada.x-kpsdk",))
+
+    def test_imperva_header_fingerprint_alone_is_attribution_only(self):
+        result = monitor._classify(response(
+            status=200,
+            headers={"X-IInfo": "opaque"},
+            body=b"<html>ordinary content</html>",
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("imperva",))
+
+    def test_turnstile_and_recaptcha_widgets_do_not_trigger_handoff_alone(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>'
+                b'<div class="g-recaptcha"></div>'
+            ),
+        ))
+        self.assertIsNone(result)
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertEqual(
+            set(monitor._LOCAL.challenge_vendors),
+            {"cloudflare", "google"},
+        )
+        self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
+        self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
+
+    def test_imperva_explicit_block_marker_is_high_confidence(self):
+        result = monitor._classify(response(
+            status=403,
+            body=b"<html>Incapsula incident ID: 12345</html>",
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("imperva",))
+
     def test_embedded_pty_runner_template_is_valid_python(self):
         source_path = Path(
             "app/src/main/java/org/droidpy/next/EmbeddedTermuxBridge.kt"
