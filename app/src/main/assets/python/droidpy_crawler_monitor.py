@@ -31,6 +31,7 @@ _EGRESS_CONFIG_LOCK = threading.Lock()
 _EGRESS_CONFIG_LOADED = False
 _EGRESS_PROXY_URL = None
 _EGRESS_CONFIG_FAILED = False
+_CHALLENGE_BODY_SCAN_LIMIT = 256 * 1024
 _LOGIN_PATH = re.compile(r"/(?:login|log-in|signin|sign-in|authenticate|auth)(?:/|$)", re.I)
 _CHALLENGE_STRONG_MARKERS = (
     # Distinctive challenge-page fingerprints. Generic wording is scored
@@ -583,7 +584,7 @@ def _classify(response, inspect_body=True, request_url=None):
     body = ""
     if inspect_body:
         try:
-            body = bytes(getattr(response, "content", b"") or b"")[:65536].decode(
+            body = bytes(getattr(response, "content", b"") or b"")[:_CHALLENGE_BODY_SCAN_LIMIT].decode(
                 getattr(response, "encoding", None) or "utf-8", errors="ignore"
             ).lower()
         except Exception:
@@ -969,7 +970,7 @@ class _ReplayReader:
         return line
 
 
-def _peek_urllib_body(response, limit=65536):
+def _peek_urllib_body(response, limit=_CHALLENGE_BODY_SCAN_LIMIT):
     # Read through urllib's public response API. Reading response.fp directly
     # bypasses HTTPResponse's chunked-transfer decoder and exposes wire framing
     # (for example, hexadecimal chunk lengths) to the user's script.

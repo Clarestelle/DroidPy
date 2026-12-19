@@ -29,6 +29,34 @@ def response(status=200, url="https://example.test/data", headers=None, body=b""
 
 
 class CrawlerResponseClassifierTests(unittest.TestCase):
+    def test_challenge_marker_after_64kb_is_detected_within_scan_limit(self):
+        body = b"x" * (70 * 1024) + b"Verify you are human" + b"y" * 32
+        result = monitor._classify(response(status=403, body=body))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+
+    def test_challenge_marker_beyond_scan_limit_is_not_scanned(self):
+        body = (
+            b"x" * monitor._CHALLENGE_BODY_SCAN_LIMIT
+            + b"Verify you are human"
+        )
+        result = monitor._classify(response(status=403, body=body))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+
+    def test_urllib_bounded_peek_detects_late_marker_and_replays_full_body(self):
+        headers = Message()
+        headers["Content-Type"] = "text/html; charset=utf-8"
+        body = b"x" * (70 * 1024) + b"Verify you are human" + b"tail" * 100
+        response_obj = urllib.response.addinfourl(
+            io.BytesIO(body), headers, "https://example.test/"
+        )
+        response_obj.code = 403
+        response_obj.url = "https://example.test/"
+        decision = monitor._urllib_response_decision(response_obj)
+        self.assertIn("人機驗證", decision)
+        self.assertEqual(response_obj.read(), body)
+
     def test_embedded_pty_runner_template_is_valid_python(self):
         source_path = Path(
             "app/src/main/java/org/droidpy/next/EmbeddedTermuxBridge.kt"
