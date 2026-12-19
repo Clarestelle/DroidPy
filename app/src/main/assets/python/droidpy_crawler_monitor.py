@@ -514,6 +514,23 @@ def _assess_challenge(headers, body):
         signals.append("widget:google.recaptcha")
     if ("kpsdk" in normalized or "ips.js" in normalized):
         signals.append("body:kasada.kpsdk")
+
+    # Preserve vendor attribution for distinctive explicit body fingerprints.
+    # The generic explicit marker remains present and retains the same score.
+    vendor_body_markers = (
+        ("cf-chl-", "body:cloudflare.challenge"),
+        ("cf-mitigated", "body:cloudflare.challenge"),
+        ("cf-browser-verification", "body:cloudflare.challenge"),
+        ("cf_chl_", "body:cloudflare.challenge"),
+        ("akamai bot manager", "body:akamai.bot-manager"),
+        ("px-captcha", "body:perimeterx.challenge"),
+        ("perimeterx challenge", "body:perimeterx.challenge"),
+        ("datadome captcha", "body:datadome.captcha"),
+    )
+    for marker, signal in vendor_body_markers:
+        if marker in normalized:
+            signals.append(signal)
+
     for marker in _CHALLENGE_STRONG_MARKERS:
         if marker in normalized:
             signals.append("body:explicit")

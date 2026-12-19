@@ -96,6 +96,25 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
 
+    def test_explicit_vendor_body_markers_include_vendor_attribution(self):
+        cases = (
+            ("cf-chl- challenge", "cloudflare", "body:cloudflare.challenge"),
+            ("Akamai Bot Manager", "akamai", "body:akamai.bot-manager"),
+            ("PerimeterX challenge", "perimeterx", "body:perimeterx.challenge"),
+            ("DataDome captcha", "datadome", "body:datadome.captcha"),
+        )
+        for body, vendor, signal in cases:
+            with self.subTest(vendor=vendor):
+                result = monitor._classify(response(
+                    status=403,
+                    body=("<html>" + body + "</html>").encode("utf-8"),
+                ))
+                self.assertIn("人機驗證", result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+                self.assertIn(vendor, monitor._LOCAL.challenge_vendors)
+                self.assertIn(signal, monitor._LOCAL.challenge_signals)
+                self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_imperva_explicit_block_marker_is_high_confidence(self):
         result = monitor._classify(response(
             status=403,
