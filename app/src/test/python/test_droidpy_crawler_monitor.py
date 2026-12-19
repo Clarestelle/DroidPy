@@ -225,6 +225,45 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
                 self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
 
+    def test_walmart_hold_prompt_requires_exact_walmart_host_and_full_phrase(self):
+        prompt = (
+            b"<html>Robot or human? "
+            b"Activate and hold the button to confirm that you're human.</html>"
+        )
+        cases = (
+            ("www_walmart", "https://www.walmart.com/reviews/product/1", prompt, True),
+            ("walmart_subdomain", "https://reviews.walmart.com/product/1", prompt, True),
+            ("walmart_suffix_lookalike", "https://walmart.com.example.test/product/1", prompt, False),
+            ("unrelated_host", "https://example.test/product/1", prompt, False),
+            (
+                "walmart_missing_press_and_hold_phrase",
+                "https://www.walmart.com/product/1",
+                b"<html>Robot or human?</html>",
+                False,
+            ),
+        )
+        for name, url, body, expected_challenge in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(
+                    status=200,
+                    url=url,
+                    body=body,
+                ))
+                self.assertEqual(result is not None, expected_challenge)
+                if expected_challenge:
+                    self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+                    self.assertIn(
+                        "body:walmart.human-challenge",
+                        monitor._LOCAL.challenge_signals,
+                    )
+                    self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+                else:
+                    self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+                    self.assertNotIn(
+                        "body:walmart.human-challenge",
+                        monitor._LOCAL.challenge_signals,
+                    )
+
     def test_early_classification_returns_clear_previous_challenge_evidence(self):
         cases = (
             (
