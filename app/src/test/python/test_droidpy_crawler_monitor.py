@@ -474,7 +474,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertEqual(monitor._LOCAL.challenge_vendors, ("kasada",))
         diagnostic.assert_called_once_with(
-            "access_blocked",
+            "access_denied_observed",
             host="example.test",
             status=200,
             reason="blocked_path",
@@ -758,7 +758,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("401", result)
         self.assertEqual(monitor._LOCAL.classification_reason, "http_401")
         diagnostic.assert_called_once_with(
-            "authentication_required",
+            "login_required_observed",
             host="example.test",
             status=401,
             reason="http_401",
@@ -1147,7 +1147,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 adapter="urllib",
             ))
         stages = [stage for stage, _ in events]
-        self.assertIn("access_blocked", stages)
+        self.assertIn("access_denied_observed", stages)
         self.assertIn("access_verification_failed", stages)
         self.assertNotIn("session_access_verified", stages)
 
@@ -1268,7 +1268,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(monitor._LOCAL.classification_reason, "blocked_path")
         diagnostic.assert_called_once_with(
-            "access_blocked", host="www.walmart.com", status=200,
+            "access_denied_observed", host="www.walmart.com", status=200,
             reason="blocked_path",
         )
 
@@ -1308,7 +1308,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             "http_403_access_denied",
         )
         diagnostic.assert_called_once_with(
-            "access_denied",
+            "access_denied_observed",
             host="example.test",
             status=403,
             reason="http_403_access_denied",
@@ -1325,7 +1325,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             "http_403_forbidden_unclassified",
         )
         diagnostic.assert_called_once_with(
-            "access_denied",
+            "access_denied_observed",
             host="example.test",
             status=403,
             reason="http_403_forbidden_unclassified",
@@ -1340,7 +1340,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("登入", result)
         self.assertEqual(monitor._LOCAL.classification_reason, "login_form_marker")
         diagnostic.assert_called_once_with(
-            "authentication_required",
+            "login_required_observed",
             host="example.test",
             status=403,
             reason="login_form_marker",
