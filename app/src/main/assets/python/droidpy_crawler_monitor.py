@@ -600,6 +600,18 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if baidu_nox_script or "window.__noximd" in normalized:
         signals.append("widget:baidu.waf_nox")
+    # Baidu WAF also documents the Tox async-response component. It may
+    # support dynamic-signature and CAPTCHA flows, but its presence alone
+    # remains attribution-only and never triggers a browser handoff.
+    baidu_tox_script = (
+        "sec-captcha-waf.cdn.bcebos.com" in normalized
+        and re.search(
+            r'''/static/wb/[^\s"'<>]*tox_[^\s"'<>]*\.js(?=[?#\s"'<>]|$)''',
+            normalized,
+        ) is not None
+    )
+    if baidu_tox_script:
+        signals.append("widget:baidu.waf_tox")
     if ("the requested url was rejected" in normalized
             and ("support id" in normalized or "your support id is" in normalized)):
         signals.append("body:f5.asm-rejection")
