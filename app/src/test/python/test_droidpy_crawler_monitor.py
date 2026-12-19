@@ -363,7 +363,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             (
                 "imperva_attribution_only",
                 403,
-                {"X-CDN": "IM PERVA"},
+                {"X-CDN": "Imperva"},
                 35,
                 ("imperva",),
                 "header:imperva.incapsula",
