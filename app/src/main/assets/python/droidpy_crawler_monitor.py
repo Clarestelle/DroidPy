@@ -62,7 +62,8 @@ _DIAGNOSTIC_FIELDS = ("host", "method", "reason", "status", "elapsed_ms",
                       "approved", "retry_status", "target_count", "adapter",
                       "yt_dlp_version", "curl_cffi_version", "target_probe",
                       "bytes_received", "chunk_count", "content_length", "retry_after_seconds",
-                      "challenge_confidence", "challenge_signal_count")
+                      "challenge_confidence", "challenge_signal_count",
+                      "challenge_signals", "challenge_vendors")
 
 
 def _fetch_egress_proxy_url():
@@ -151,6 +152,8 @@ def _diagnostic(stage, **fields):
     if stage == "challenge_detected":
         fields.setdefault("challenge_confidence", getattr(_LOCAL, "challenge_confidence", 0))
         fields.setdefault("challenge_signal_count", getattr(_LOCAL, "challenge_signal_count", 0))
+        fields.setdefault("challenge_signals", ",".join(getattr(_LOCAL, "challenge_signals", ())))
+        fields.setdefault("challenge_vendors", ",".join(getattr(_LOCAL, "challenge_vendors", ())))
     payload = {"stage": str(stage)[:48]}
     for name in _DIAGNOSTIC_FIELDS:
         if name not in fields:
@@ -166,6 +169,8 @@ def _diagnostic(stage, **fields):
             value = re.sub(r"[^A-Za-z0-9.+_-]", "", str(value or ""))[:48]
         elif name == "target_probe":
             value = re.sub(r"[^A-Za-z0-9_-]", "", str(value or ""))[:48]
+        elif name in ("challenge_signals", "challenge_vendors"):
+            value = re.sub(r"[^a-z0-9_:.,-]", "", str(value or "").lower())[:512]
         elif name in ("bytes_received", "content_length"):
             try:
                 value = max(0, min(int(value), 9223372036854775807))
@@ -464,44 +469,75 @@ def _header_value(headers, name):
 
 
 def _assess_challenge(headers, body):
-    """Return a conservative confidence score and matched signal labels.
+    """Return a conservative confidence score and fixed vendor signal labels.
 
-    Strong protocol/vendor fingerprints can trigger intervention. Generic
-    security wording is retained as weak evidence but never triggers it alone.
-    The returned labels are safe, fixed identifiers and contain no page text.
+    Vendor and widget fingerprints aid diagnosis. Widget presence and vendor
+    attribution alone never trigger a browser handoff.
     """
     signals = []
     mitigated = _header_value(headers, "cf-mitigated")
     if mitigated == "challenge":
-        signals.append("header:cf-mitigated")
+        signals.append("header:cloudflare.cf-mitigated")
     aws_waf_action = _header_value(headers, "x-amzn-waf-action")
     if aws_waf_action in ("challenge", "captcha"):
-        signals.append("header:aws-waf-action")
+        signals.append("header:aws_waf.x-amzn-waf-action")
     datadome_response = _header_value(headers, "x-datadomeresponse")
     if datadome_response.isdigit():
         datadome_status = int(datadome_response)
         if 100 <= datadome_status <= 599 and datadome_status != 200:
-            signals.append("header:datadome-response")
+            signals.append("header:datadome.x-datadomeresponse")
+
+    # Presence-only fingerprints: useful for attribution, not proof of a block.
+    header_names = set()
+    try:
+        header_names = {str(key).strip().lower() for key in headers.keys()}
+    except Exception:
+        pass
+    if any(name.startswith("x-kpsdk-") for name in header_names):
+        signals.append("header:kasada.x-kpsdk")
+    if "x-iinfo" in header_names or _header_value(headers, "x-cdn") == "imperva":
+        signals.append("header:imperva.incapsula")
+
     normalized = str(body or "").lower()
+    if ("incapsula incident id" in normalized
+            or "request unsuccessful" in normalized and "incapsula" in normalized):
+        signals.append("body:imperva.incapsula-block")
+    if ("cf-turnstile" in normalized
+            or "challenges.cloudflare.com/turnstile/" in normalized
+            or "cf-turnstile-response" in normalized):
+        signals.append("widget:cloudflare.turnstile")
+    if ("g-recaptcha" in normalized
+            or "google.com/recaptcha/api.js" in normalized
+            or "recaptcha.net/recaptcha/api.js" in normalized
+            or "g-recaptcha-response" in normalized):
+        signals.append("widget:google.recaptcha")
+    if ("kpsdk" in normalized or "ips.js" in normalized):
+        signals.append("body:kasada.kpsdk")
     for marker in _CHALLENGE_STRONG_MARKERS:
         if marker in normalized:
             signals.append("body:explicit")
     for marker in _CHALLENGE_WEAK_MARKERS:
         if marker in normalized:
             signals.append("body:generic")
-    if ("header:cf-mitigated" in signals
-            or "header:aws-waf-action" in signals
-            or "header:datadome-response" in signals):
-        confidence = 100
+
+    # De-duplicate fixed labels while preserving deterministic order.
+    signals = tuple(dict.fromkeys(signals))
+    if any(signal in signals for signal in (
+        "header:cloudflare.cf-mitigated",
+        "header:aws_waf.x-amzn-waf-action",
+        "header:datadome.x-datadomeresponse",
+        "body:imperva.incapsula-block",
+    )):
+        confidence = 100 if not "body:imperva.incapsula-block" in signals else 90
     elif "body:explicit" in signals:
         confidence = 90
     elif signals:
-        # Multiple generic phrases raise diagnostic confidence slightly, but
-        # remain below the intervention threshold to control false positives.
+        # Vendor attribution, widget presence, and generic wording are weak
+        # evidence only; none can independently reach the handoff threshold.
         confidence = min(65, 35 + (len(signals) - 1) * 10)
     else:
         confidence = 0
-    return confidence, tuple(signals)
+    return confidence, signals
 
 
 def _classify(response, inspect_body=True, request_url=None):
@@ -553,6 +589,11 @@ def _classify(response, inspect_body=True, request_url=None):
     challenge_confidence, challenge_signals = _assess_challenge(headers, body)
     _LOCAL.challenge_confidence = challenge_confidence
     _LOCAL.challenge_signal_count = len(challenge_signals)
+    _LOCAL.challenge_signals = challenge_signals
+    _LOCAL.challenge_vendors = tuple(sorted({
+        signal.split(":", 2)[1].split(".", 1)[0]
+        for signal in challenge_signals if ":" in signal
+    }))
     challenge = challenge_confidence >= 80
     login_form = any(marker in body for marker in _LOGIN_MARKERS)
     # Explicit challenge markers may be returned with HTTP 404, but generic
