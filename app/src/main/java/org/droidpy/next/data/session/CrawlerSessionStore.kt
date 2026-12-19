@@ -5,6 +5,7 @@ import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import android.util.Log
 import android.util.Base64
 import org.json.JSONObject
 import java.io.File
@@ -191,8 +192,17 @@ object CrawlerSessionStore {
             .setInputData(workDataOf(CrawlerSessionExpiryWorker.KEY_HOST to normalized))
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .build()
-        WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(CrawlerSessionExpiryWorker.uniqueWorkName(normalized), policy, request)
+        try {
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniqueWork(CrawlerSessionExpiryWorker.uniqueWorkName(normalized), policy, request)
+        } catch (error: Exception) {
+            // The encrypted Session is already durable. A scheduling failure must not
+            // turn a successful save into a false persistence failure; startup retries it.
+            Log.w(
+                "CrawlerSessionStore",
+                "crawler_session_expiry_schedule_failed type=${error.javaClass.simpleName}"
+            )
+        }
     }
 
     /** Rebuild missing expiry jobs after process/app restarts without resetting existing timers. */
