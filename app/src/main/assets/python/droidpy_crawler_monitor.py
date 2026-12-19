@@ -32,6 +32,9 @@ _EGRESS_CONFIG_LOADED = False
 _EGRESS_PROXY_URL = None
 _EGRESS_CONFIG_FAILED = False
 _CHALLENGE_BODY_SCAN_LIMIT = 256 * 1024
+_KASADA_BODY_MARKER = re.compile(
+    r"(?<![a-z0-9_])kpsdk(?![a-z0-9_])|(?<![a-z0-9_.-])ips\.js(?![a-z0-9_.-])"
+)
 _LOGIN_PATH = re.compile(r"/(?:login|log-in|signin|sign-in|authenticate|auth)(?:/|$)", re.I)
 _CHALLENGE_STRONG_MARKERS = (
     # Distinctive challenge-page fingerprints. Generic wording is scored
@@ -512,7 +515,7 @@ def _assess_challenge(headers, body):
             or "recaptcha.net/recaptcha/api.js" in normalized
             or "g-recaptcha-response" in normalized):
         signals.append("widget:google.recaptcha")
-    if ("kpsdk" in normalized or "ips.js" in normalized):
+    if _KASADA_BODY_MARKER.search(normalized):
         signals.append("body:kasada.kpsdk")
 
     # Preserve vendor attribution for distinctive explicit body fingerprints.

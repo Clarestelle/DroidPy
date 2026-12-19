@@ -146,6 +146,20 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_signals, ("body:kasada.kpsdk",))
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ("kasada",))
 
+    def test_incidental_ips_js_substring_is_not_kasada_fingerprint(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<html><script src='/assets/tips.js'></script>"
+                b"<p>notkpsdkmarker</p></html>"
+            ),
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+        self.assertEqual(monitor._LOCAL.challenge_signals, ())
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_turnstile_and_recaptcha_widgets_do_not_trigger_handoff_alone(self):
         result = monitor._classify(response(
             status=200,
