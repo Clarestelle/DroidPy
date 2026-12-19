@@ -811,6 +811,23 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
         self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
 
+    def test_generic_browser_status_phrases_are_weak_without_vendor_markers(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<html><title>Just a moment</title>"
+                b"<p>Checking your browser</p>"
+                b"<p>Attention required</p>"
+                b"<p>Automated traffic</p></html>"
+            ),
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 65)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 4)
+        self.assertIn("body:generic", monitor._LOCAL.challenge_signals)
+        self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_multiple_generic_security_phrases_remain_below_handoff_threshold(self):
         result = monitor._classify(response(
             status=200,
@@ -1293,12 +1310,24 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             body=b"captcha",
         ), inspect_body=False))
 
-    def test_cloudflare_just_a_moment_page(self):
+    def test_cloudflare_just_a_moment_title_alone_is_not_a_challenge(self):
         result = monitor._classify(response(
             status=200,
             body=b"<title>Just a moment...</title>",
         ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
+
+    def test_cloudflare_challenge_platform_marker_still_triggers_challenge(self):
+        result = monitor._classify(response(
+            status=200,
+            body=b"<script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'></script>",
+        ))
         self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
 
     def test_browser_storage_is_available_only_for_the_captured_origin(self):
         host = "example.test"

@@ -40,15 +40,15 @@ _CHALLENGE_STRONG_MARKERS = (
     # Distinctive challenge-page fingerprints. Generic wording is scored
     # separately so ordinary site copy cannot trigger a browser handoff alone.
     "cf-chl-", "cf-mitigated", "cf-browser-verification", "cf_chl_",
-    "verify you are human", "checking your browser", "just a moment",
-    "challenge-platform", "attention required", "automated traffic",
+    "verify you are human", "challenge-platform",
     "are you a robot", "robot or human", "px-captcha",
     "datadome captcha", "perimeterx challenge", "akamai bot manager",
     "請完成驗證", "請完成人機驗證", "請確認您是真人",
     "請先驗證您不是機器人", "人機驗證", "訪問驗證",
 )
 _CHALLENGE_WEAK_MARKERS = (
-    "security check", "安全檢查", "安全驗證",
+    "checking your browser", "just a moment", "attention required",
+    "automated traffic", "security check", "安全檢查", "安全驗證",
 )
 _LOGIN_MARKERS = (
     'type="password"', "type='password'", "name=\"password\"",
