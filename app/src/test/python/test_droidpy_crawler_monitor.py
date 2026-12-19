@@ -340,6 +340,61 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
         self.assertEqual(monitor._LOCAL.challenge_vendors, ("imperva",))
 
+    def test_vendor_specific_waf_headers_are_classified_conservatively(self):
+        cases = (
+            (
+                "aws_waf_captcha",
+                403,
+                {"X-Amzn-WAF-Action": "CAPTCHA"},
+                100,
+                ("aws_waf",),
+                "header:aws_waf.x-amzn-waf-action",
+                True,
+            ),
+            (
+                "datadome_challenge",
+                403,
+                {"X-DataDomeResponse": "403"},
+                100,
+                ("datadome",),
+                "header:datadome.x-datadomeresponse",
+                True,
+            ),
+            (
+                "imperva_attribution_only",
+                403,
+                {"X-CDN": "IM PERVA"},
+                35,
+                ("imperva",),
+                "header:imperva.incapsula",
+                False,
+            ),
+            (
+                "datadome_success",
+                200,
+                {"X-DataDomeResponse": "200"},
+                0,
+                (),
+                None,
+                False,
+            ),
+        )
+
+        for name, status, headers, confidence, vendors, signal, is_challenge in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=status, headers=headers))
+                self.assertEqual(result is not None, is_challenge)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, confidence)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, vendors)
+                if signal is None:
+                    self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                else:
+                    self.assertIn(signal, monitor._LOCAL.challenge_signals)
+                self.assertEqual(
+                    monitor._LOCAL.classification_reason,
+                    "challenge_marker" if is_challenge else "no_match",
+                )
+
     def test_embedded_pty_runner_template_is_valid_python(self):
         source_path = Path(
             "app/src/main/java/org/droidpy/next/EmbeddedTermuxBridge.kt"
