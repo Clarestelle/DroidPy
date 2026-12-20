@@ -2633,6 +2633,119 @@ def _install_httpx():
     return installed_any
 
 
+class _ObservedAiohttpContent:
+    """Observe only bytes consumed through aiohttp's public StreamReader API."""
+
+    def __init__(self, source, host, method, status):
+        self._source = source
+        self._scanner = _ObservedHTTPXStreamBase(
+            source, "aiohttp", host, method, status
+        )
+
+    def __getattr__(self, name):
+        return getattr(self._source, name)
+
+    def _record(self, result):
+        data = result[0] if isinstance(result, tuple) else result
+        self._scanner._observe(data)
+        at_eof = getattr(self._source, "at_eof", None)
+        if callable(at_eof) and at_eof():
+            self._scanner._finish("exhausted")
+        return result
+
+    async def _read(self, name, *args):
+        try:
+            result = await getattr(self._source, name)(*args)
+        except Exception as exc:
+            _diagnostic(
+                "stream_read_error", host=self._scanner._host,
+                method=self._scanner._method, status=self._scanner._status,
+                adapter="aiohttp", reason=exc.__class__.__name__,
+            )
+            self._scanner._finish("read_error")
+            raise
+        return self._record(result)
+
+    async def read(self, n=-1):
+        return await self._read("read", n)
+
+    async def readany(self):
+        return await self._read("readany")
+
+    async def readexactly(self, n):
+        return await self._read("readexactly", n)
+
+    async def readline(self):
+        return await self._read("readline")
+
+    async def readuntil(self, separator=b"\\n"):
+        return await self._read("readuntil", separator)
+
+    async def __aiter__(self):
+        self._scanner._start()
+        try:
+            async for chunk in self._source:
+                self._scanner._observe(chunk)
+                yield chunk
+            self._scanner._finish("exhausted")
+        except Exception as exc:
+            _diagnostic(
+                "stream_read_error", host=self._scanner._host,
+                method=self._scanner._method, status=self._scanner._status,
+                adapter="aiohttp", reason=exc.__class__.__name__,
+            )
+            self._scanner._finish("read_error")
+            raise
+
+    async def iter_chunked(self, n):
+        self._scanner._start()
+        try:
+            async for chunk in self._source.iter_chunked(n):
+                self._scanner._observe(chunk)
+                yield chunk
+            self._scanner._finish("exhausted")
+        except Exception as exc:
+            _diagnostic(
+                "stream_read_error", host=self._scanner._host,
+                method=self._scanner._method, status=self._scanner._status,
+                adapter="aiohttp", reason=exc.__class__.__name__,
+            )
+            self._scanner._finish("read_error")
+            raise
+
+    async def iter_any(self):
+        self._scanner._start()
+        try:
+            async for chunk in self._source.iter_any():
+                self._scanner._observe(chunk)
+                yield chunk
+            self._scanner._finish("exhausted")
+        except Exception as exc:
+            _diagnostic(
+                "stream_read_error", host=self._scanner._host,
+                method=self._scanner._method, status=self._scanner._status,
+                adapter="aiohttp", reason=exc.__class__.__name__,
+            )
+            self._scanner._finish("read_error")
+            raise
+
+    async def iter_chunks(self):
+        self._scanner._start()
+        try:
+            async for chunk, end_of_http_chunk in self._source.iter_chunks():
+                self._scanner._observe(chunk)
+                yield chunk, end_of_http_chunk
+            self._scanner._finish("exhausted")
+        except Exception as exc:
+            _diagnostic(
+                "stream_read_error", host=self._scanner._host,
+                method=self._scanner._method, status=self._scanner._status,
+                adapter="aiohttp", reason=exc.__class__.__name__,
+            )
+            self._scanner._finish("read_error")
+            raise
+
+
 def _install_aiohttp():
     """Integrate aiohttp cookies and safe, header-detectable browser handoffs."""
     try:
@@ -2732,11 +2845,19 @@ def _install_aiohttp():
                         getattr(response, "headers", {}).get("Content-Type", "") or ""
                     ).lower()
                     if "text/html" in content_type or "application/xhtml+xml" in content_type:
-                        _diagnostic(
-                            "response_body_not_inspected", host=_host(target_url),
-                            method=request_method, status=status,
-                            reason="aiohttp_streaming_response_preserved", adapter="aiohttp",
-                        )
+                        content = getattr(response, "content", None)
+                        if (
+                            content is not None
+                            and not isinstance(content, _ObservedAiohttpContent)
+                        ):
+                            response._body = _ObservedAiohttpContent(
+                                content, _host(target_url), request_method, status
+                            )
+                            _diagnostic(
+                                "stream_body_observer_installed",
+                                host=_host(target_url), method=request_method,
+                                status=status, adapter="aiohttp",
+                            )
                     return response
 
                 classification_reason = getattr(
