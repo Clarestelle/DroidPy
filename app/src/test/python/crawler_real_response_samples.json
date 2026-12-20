@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "description": "De-identified real response samples captured only during normal use, from vendor demos, or from sites owned by the project maintainer. Do not commit complete third-party HTML.",
+  "required_kinds": [
+    "block",
+    "attribution_only",
+    "widget_present",
+    "negative"
+  ],
+  "required_boundaries": [
+    "large_body_middle_marker",
+    "large_body_tail_marker",
+    "streaming_body_not_consumed"
+  ],
+  "privacy": {
+    "retain": [
+      "header names",
+      "sanitized header values",
+      "minimal body excerpt around marker",
+      "SHA-256 digest of complete body"
+    ],
+    "remove": [
+      "cookie values",
+      "tokens",
+      "sitekeys",
+      "incident IDs",
+      "support IDs",
+      "IP addresses",
+      "URL query strings",
+      "account identifiers",
+      "personal data",
+      "complete third-party HTML"
+    ]
+  },
+  "confidence_policy": {
+    "handoff_threshold": 80,
+    "weak_signal_max": 65
+  },
+  "coverage_status": "pending_real_captures",
+  "samples": []
+}

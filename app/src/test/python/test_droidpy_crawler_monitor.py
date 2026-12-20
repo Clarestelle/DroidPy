@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 import http.client
 import io
@@ -5785,3 +5786,103 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
         self.assertEqual(captured["payload"]["bytes_received"], 5_000_000_000)
         self.assertEqual(captured["payload"]["chunk_count"], 123)
         self.assertEqual(captured["payload"]["content_length"], 6_000_000_000)
+
+
+class RealResponseSampleManifestTests(unittest.TestCase):
+    """Run de-identified, provenance-tracked real response samples when available."""
+
+    MANIFEST_PATH = Path(__file__).with_name("crawler_real_response_samples.json")
+    ALLOWED_KINDS = {"block", "attribution_only", "widget_present", "negative"}
+    ALLOWED_SOURCES = {"own_capture", "vendor_demo", "own_site"}
+
+    @classmethod
+    def setUpClass(cls):
+        with cls.MANIFEST_PATH.open("r", encoding="utf-8") as sample_file:
+            cls.manifest = json.load(sample_file)
+        cls.samples = cls.manifest.get("samples", [])
+
+    def test_manifest_schema_and_provenance_are_valid(self):
+        self.assertEqual(self.manifest.get("schema_version"), 1)
+        self.assertEqual(
+            set(self.manifest.get("required_kinds", [])),
+            self.ALLOWED_KINDS,
+        )
+        self.assertIsInstance(self.samples, list)
+        seen_ids = set()
+        for sample in self.samples:
+            with self.subTest(sample=sample.get("id", "<missing-id>")):
+                self.assertRegex(sample["id"], r"^[a-z0-9][a-z0-9-]+$")
+                self.assertNotIn(sample["id"], seen_ids)
+                seen_ids.add(sample["id"])
+                self.assertIn(sample["kind"], self.ALLOWED_KINDS)
+                self.assertIn(sample["source_type"], self.ALLOWED_SOURCES)
+                self.assertRegex(sample["captured_at"], r"^20\d{2}-\d{2}-\d{2}$")
+                self.assertIsInstance(sample["status"], int)
+                self.assertIsInstance(sample["host"], str)
+                self.assertIsInstance(sample["headers"], dict)
+                self.assertEqual(
+                    sorted(name.lower() for name in sample["headers"]),
+                    sorted(name.lower() for name in sample["header_names"]),
+                )
+                self.assertIsInstance(sample["body_excerpt"], str)
+                self.assertIsInstance(sample["expected_vendors"], list)
+                self.assertIsInstance(sample["expected_confidence"], dict)
+                self.assertGreaterEqual(sample["expected_confidence"]["min"], 0)
+                self.assertLessEqual(sample["expected_confidence"]["max"], 100)
+                self.assertLessEqual(
+                    sample["expected_confidence"]["min"],
+                    sample["expected_confidence"]["max"],
+                )
+                self.assertIsInstance(sample["expected_handoff"], bool)
+                self.assertNotIn("url", sample)
+                self.assertNotIn("body", sample)
+
+    def test_manifest_samples_and_confusion_matrix(self):
+        matrix = {"tp": 0, "fn": 0, "fp": 0, "tn": 0}
+        for sample in self.samples:
+            with self.subTest(sample=sample["id"]):
+                confidence, signals, _ = monitor._assess_challenge(
+                    sample["headers"],
+                    sample["body_excerpt"],
+                    host=sample["host"],
+                    status=sample["status"],
+                )
+                vendors = tuple(sorted({
+                    signal.split(":", 2)[1].split(".", 1)[0]
+                    for signal in signals
+                    if ":" in signal
+                    and signal.split(":", 2)[1] not in ("explicit", "generic")
+                }))
+                expected = sample["expected_confidence"]
+                self.assertGreaterEqual(confidence, expected["min"])
+                self.assertLessEqual(confidence, expected["max"])
+                self.assertEqual(list(vendors), sorted(sample["expected_vendors"]))
+                self.assertEqual(confidence >= 80, sample["expected_handoff"])
+
+                actual_positive = confidence >= 80
+                expected_positive = sample["kind"] == "block"
+                if expected_positive and actual_positive:
+                    matrix["tp"] += 1
+                elif expected_positive:
+                    matrix["fn"] += 1
+                elif actual_positive:
+                    matrix["fp"] += 1
+                else:
+                    matrix["tn"] += 1
+
+        print(
+            "Real-response sample confusion matrix: "
+            f"TP={matrix['tp']} FN={matrix['fn']} "
+            f"FP={matrix['fp']} TN={matrix['tn']}; "
+            f"samples={len(self.samples)}"
+        )
+        if not self.samples:
+            print(
+                "Real-response sample corpus is pending approved captures; "
+                "synthetic fixtures are not counted as real samples."
+            )
+        self.assertEqual(
+            matrix["fp"],
+            0,
+            "A normal, attribution-only, or widget page must never trigger handoff.",
+        )
