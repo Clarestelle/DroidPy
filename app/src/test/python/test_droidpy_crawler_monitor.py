@@ -1041,6 +1041,11 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 b"<p>Example token nox_challenge.js is not a WAF script.</p>",
             ),
             (
+                "vendor_host_and_script_path_on_separate_elements",
+                b"<p>sec-captcha-waf.cdn.bcebos.com</p>"
+                b'<script src="https://unrelated.example/static/wb/app_nox_challenge.js"></script>',
+            ),
+            (
                 "nox_runtime_marker_in_plain_prose",
                 b"<p>window.__noximd is mentioned in this documentation.</p>",
             ),
@@ -1091,6 +1096,11 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             (
                 "tox_token_in_unrelated_prose",
                 b"<p>Documentation mentions tox_20241230.js and dynamic signatures.</p>",
+            ),
+            (
+                "vendor_host_and_script_path_on_separate_elements",
+                b"<p>sec-captcha-waf.cdn.bcebos.com</p>"
+                b'<script src="https://unrelated.example/static/wb/1.0/tox_20241230.js"></script>',
             ),
         )
         for name, body in negative_cases:

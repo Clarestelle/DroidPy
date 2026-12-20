@@ -735,13 +735,10 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("sdk:shumei.captcha")
     # Baidu WAF documents this JavaScript challenge component for Web pages.
     # Keep it attribution-only: component presence does not prove a block.
-    baidu_nox_script = (
-        "sec-captcha-waf.cdn.bcebos.com" in normalized
-        and re.search(
-            r'''/static/wb/[^\s"'<>]*nox_[^\s"'<>]*\.js(?=[?#\s"'<>]|$)''',
-            normalized,
-        ) is not None
-    )
+    baidu_nox_script = re.search(
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//sec-captcha-waf\.cdn\.bcebos\.com/static/wb/[^'"]*nox_[^'"]*\.js(?:[?#][^'"]*)?\1""",
+        normalized,
+    ) is not None
     baidu_nox_inline_api = re.search(
         r"""<script\b[^>]*>[\s\S]{0,8192}?\bwindow\.__noximd\b""",
         normalized,
@@ -751,13 +748,10 @@ def _assess_challenge(headers, body, host="", status=0):
     # Baidu WAF also documents the Tox async-response component. It may
     # support dynamic-signature and CAPTCHA flows, but its presence alone
     # remains attribution-only and never triggers a browser handoff.
-    baidu_tox_script = (
-        "sec-captcha-waf.cdn.bcebos.com" in normalized
-        and re.search(
-            r'''/static/wb/[^\s"'<>]*tox_[^\s"'<>]*\.js(?=[?#\s"'<>]|$)''',
-            normalized,
-        ) is not None
-    )
+    baidu_tox_script = re.search(
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//sec-captcha-waf\.cdn\.bcebos\.com/static/wb/[^'"]*tox_[^'"]*\.js(?:[?#][^'"]*)?\1""",
+        normalized,
+    ) is not None
     if baidu_tox_script:
         signals.append("sdk:baidu.waf_tox")
     f5_rejection = any(
