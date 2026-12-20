@@ -661,25 +661,27 @@ def _assess_challenge(headers, body, host="", status=0):
             else "widget:google.recaptcha"
         )
         signals.append(widget_signal)
+    # Ignore commented-out examples before identifying provider SDK integrations.
+    provider_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
     # Mainland China CAPTCHA provider SDKs. These fingerprints identify
     # vendor/API availability only; they do not prove a rendered widget or active challenge.
     tencent_sdk_script = re.search(
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:turing\.captcha\.qcloud\.com|ca\.turing\.captcha\.qcloud\.com)/[^'"]*(?:tj|tc)captcha(?:-global)?\.js(?:[?#][^'"]*)?\1""",
-        normalized,
+        provider_markup,
     )
     tencent_inline_api = re.search(
         r"""<script\b[^>]*>[\s\S]{0,8192}?\btencentcaptcha\s*\(""",
-        normalized,
+        provider_markup,
     )
     if tencent_sdk_script or tencent_inline_api:
         signals.append("sdk:tencent.captcha")
     aliyun_sdk_script = re.search(
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:o\.alicdn\.com/captcha-frontend/aliyuncaptcha/aliyuncaptcha\.js|g\.alicdn\.com/awsc/awsc/awsc\.js)(?:[?#][^'"]*)?\1""",
-        normalized,
+        provider_markup,
     )
     aliyun_inline_api = re.search(
         r"""<script\b[^>]*>[\s\S]{0,8192}?(?:\baliyuncaptchaconfig\b|\binitaliyuncaptcha\s*\(|awsc\.use\s*\(\s*['"]nc['"])""",
-        normalized,
+        provider_markup,
     )
     if aliyun_sdk_script or aliyun_inline_api:
         signals.append("sdk:aliyun.captcha")
@@ -687,29 +689,29 @@ def _assess_challenge(headers, body, host="", status=0):
     # Their presence does not prove that the provider rendered a widget.
     tencent_container = re.search(
         r"""<div\b[^>]*\sid\s*=\s*(?:(['"])tcaptcha\1|tcaptcha(?=[\s/>]))[^>]*>""",
-        normalized,
+        provider_markup,
     )
     if tencent_container:
         signals.append("container:tencent.captcha")
     aliyun_container = re.search(
         r"""<div\b[^>]*\sid\s*=\s*(?:(['"])captcha-element\1|captcha-element(?=[\s/>]))[^>]*>""",
-        normalized,
+        provider_markup,
     )
     if aliyun_container:
         signals.append("container:aliyun.captcha")
     dingxiang_sdk_script = re.search(
         r"""<script\b(?=[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:cdn\.dingxiang-inc\.com/ctu-group/captcha-ui/|cap\.dingxiang-inc\.com/|static\.dingxiang-inc\.com/|constid\.dingxiang-inc\.com/)[^'"]*\1)[^>]*>""",
-        normalized,
+        provider_markup,
     )
     dingxiang_script_id = re.search(
         r"""<script\b(?=[^>]*\bid\s*=\s*(['"])dx-captcha-script\1)[^>]*>""",
-        normalized,
+        provider_markup,
     )
     if dingxiang_sdk_script or dingxiang_script_id:
         signals.append("sdk:dingxiang.captcha")
     if re.search(
             r"""<script\b[^>]*\bsrc\s*=\s*([\'"])(?:https?:)?//cstaticdun\.126\.net/load\.min\.js(?:[?#][^\'"]*)?\1""",
-            normalized,
+            provider_markup,
     ):
         signals.append("sdk:netease.yidun")
     # Baidu AFD's security CAPTCHA is separate from Baidu WAF Nox/Tox.
@@ -717,11 +719,11 @@ def _assess_challenge(headers, body, host="", status=0):
     # be self-hosted, so also recognize the dedicated CAPTCHA resource hosts.
     baidu_afd_script = re.search(
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:sec-captcha-cloud\.baidu\.com|sec-captcha-cloud-1\.baidu\.com)/[^'"]+\1""",
-        normalized,
+        provider_markup,
     ) is not None
     baidu_afd_inline_api = re.search(
         r"""<script\b[^>]*>[\s\S]{0,8192}?\bbiocfacade\.createcaptcha\s*\(""",
-        normalized,
+        provider_markup,
     ) is not None
     if baidu_afd_script or baidu_afd_inline_api:
         signals.append("sdk:baidu.afd_captcha")
@@ -729,7 +731,7 @@ def _assess_challenge(headers, body, host="", status=0):
     # Keep regional CDN variants attribution-only; SDK presence is not a block.
     shumei_sdk_script = re.search(
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:castatic\.fengkongcloud\.cn|castatic-xjp\.fengkongcloud\.cn|castatic-fjny\.fengkongcloud\.cn)/pr/[^'"]*(?:smcp\.min\.js|initSMCaptcha)[^'"]*\1""",
-        normalized,
+        provider_markup,
     ) is not None
     if shumei_sdk_script:
         signals.append("sdk:shumei.captcha")
@@ -737,11 +739,11 @@ def _assess_challenge(headers, body, host="", status=0):
     # Keep it attribution-only: component presence does not prove a block.
     baidu_nox_script = re.search(
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//sec-captcha-waf\.cdn\.bcebos\.com/static/wb/[^'"]*nox_[^'"]*\.js(?:[?#][^'"]*)?\1""",
-        normalized,
+        provider_markup,
     ) is not None
     baidu_nox_inline_api = re.search(
         r"""<script\b[^>]*>[\s\S]{0,8192}?\bwindow\.__noximd\b""",
-        normalized,
+        provider_markup,
     ) is not None
     if baidu_nox_script or baidu_nox_inline_api:
         signals.append("sdk:baidu.waf_nox")
@@ -750,7 +752,7 @@ def _assess_challenge(headers, body, host="", status=0):
     # remains attribution-only and never triggers a browser handoff.
     baidu_tox_script = re.search(
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//sec-captcha-waf\.cdn\.bcebos\.com/static/wb/[^'"]*tox_[^'"]*\.js(?:[?#][^'"]*)?\1""",
-        normalized,
+        provider_markup,
     ) is not None
     if baidu_tox_script:
         signals.append("sdk:baidu.waf_tox")

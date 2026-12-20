@@ -982,6 +982,54 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_signals, ())
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ())
 
+    def test_commented_china_provider_sdk_examples_are_ignored(self):
+        cases = (
+            (
+                "tencent_sdk_url_and_api",
+                b'<!-- <script src="https://turing.captcha.qcloud.com/TJCaptcha.js"></script>'
+                b'<script>new TencentCaptcha(appId, callback, {})</script> -->',
+            ),
+            (
+                "aliyun_sdk_url_and_api",
+                b'<!-- <script src="https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js"></script>'
+                b'<script>window.initAliyunCaptcha({});</script> -->',
+            ),
+            (
+                "dingxiang_sdk_tag",
+                b'<!-- <script id="dx-captcha-script" src="https://cdn.dingxiang-inc.com/ctu-group/captcha-ui/v5/index.js"></script> -->',
+            ),
+            (
+                "netease_sdk_tag",
+                b'<!-- <script src="https://cstaticdun.126.net/load.min.js"></script> -->',
+            ),
+            (
+                "shumei_sdk_tag",
+                b'<!-- <script src="https://castatic.fengkongcloud.cn/pr/v1.0.4/smcp.min.js"></script> -->',
+            ),
+            (
+                "baidu_afd_sdk_url_and_api",
+                b'<!-- <script src="https://sec-captcha-cloud.baidu.com/captcha.js"></script>'
+                b'<script>BiocFacade.createCaptcha({});</script> -->',
+            ),
+            (
+                "baidu_waf_nox_sdk_url_and_api",
+                b'<!-- <script src="https://sec-captcha-waf.cdn.bcebos.com/static/wb/app_nox_challenge.js"></script>'
+                b'<script>window.__noximd = {};</script> -->',
+            ),
+            (
+                "baidu_waf_tox_sdk_url",
+                b'<!-- <script src="https://sec-captcha-waf.cdn.bcebos.com/static/wb/1.0/tox_20241230.js"></script> -->',
+            ),
+        )
+        for name, body in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_shumei_sdk_markers_on_unrelated_hosts_are_ignored(self):
         cases = (
             b'<script src="https://example.test/pr/v1.0.4/smcp.min.js"></script>',
