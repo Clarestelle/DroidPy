@@ -2350,12 +2350,17 @@ class _ObservedHTTPXAsyncStream(_ObservedHTTPXStreamBase):
     """HTTPX async stream wrapper; intentionally exposes no sync protocol."""
 
     async def __aiter__(self):
+        import asyncio
+
         self._start()
         try:
             async for chunk in self._source:
                 self._observe(chunk)
                 yield chunk
             self._finish("exhausted")
+        except (GeneratorExit, asyncio.CancelledError):
+            self._finish("consumer_stopped")
+            raise
         except Exception as exc:
             _diagnostic("stream_read_error", host=self._host,
                         method=self._method, status=self._status,

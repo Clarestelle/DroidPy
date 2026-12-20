@@ -3455,6 +3455,57 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             monitor._PAUSE_EVENT.set()
             monitor._LOCAL.inside = False
 
+    def test_httpx_async_stream_cancellation_finalizes_partial_scan(self):
+        import asyncio
+
+        async def run_case():
+            release = asyncio.Event()
+            first_chunk = asyncio.Event()
+            diagnostics = []
+
+            class Source:
+                async def __aiter__(self):
+                    yield b"partial"
+                    await release.wait()
+
+                async def aclose(self):
+                    release.set()
+
+            with mock.patch.object(
+                monitor, "_diagnostic",
+                side_effect=lambda *args, **kwargs: diagnostics.append((args, kwargs)),
+            ):
+                observed = monitor._ObservedHTTPXAsyncStream(
+                    Source(), "httpx", "stream.example.test", "GET", 200
+                )
+
+                async def consume():
+                    async for chunk in observed:
+                        self.assertEqual(chunk, b"partial")
+                        first_chunk.set()
+
+                task = asyncio.create_task(consume())
+                await asyncio.wait_for(first_chunk.wait(), timeout=2)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+                self.assertTrue(observed._finished)
+                summaries = [
+                    fields for args, fields in diagnostics
+                    if args and args[0] == "stream_body_scan_summary"
+                ]
+                self.assertEqual(len(summaries), 1)
+                self.assertEqual(summaries[0]["adapter"], "httpx")
+                self.assertEqual(summaries[0]["reason"], "partial")
+                self.assertEqual(summaries[0]["bytes_scanned"], len(b"partial"))
+                self.assertFalse(any(
+                    args and args[0] == "stream_read_error"
+                    for args, _fields in diagnostics
+                ))
+
+        asyncio.run(run_case())
+
     def test_httpx_streaming_response_is_not_consumed_or_interrupted(self):
         class FakeRequest:
             def __init__(self, method, url, headers=None, content=b"", extensions=None):
