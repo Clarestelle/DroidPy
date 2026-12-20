@@ -7253,6 +7253,60 @@ class CurlCffiStreamObserverTests(unittest.TestCase):
             thread.join(timeout=2)
 
 
+    def test_async_stream_cancellation_finalizes_partial_scan(self):
+        import asyncio
+
+        diagnostics = []
+        original_diagnostic = monitor._diagnostic
+        body = b"partial"
+
+        class AsyncResponse:
+            _stream = object()
+            headers = {"Content-Type": "text/html; charset=utf-8"}
+            url = "https://example.test/curl-async-cancel"
+            status_code = 200
+
+            async def aiter_content(self, *args, **kwargs):
+                yield body
+                await asyncio.Event().wait()
+                yield b"unread"
+
+            async def aclose(self):
+                self.closed = True
+
+        async def cancel_after_partial_read():
+            response = AsyncResponse()
+            self.assertTrue(monitor._monitor_curl_cffi_stream(response, "GET"))
+            iterator = response.aiter_content()
+            self.assertEqual(await iterator.__anext__(), body)
+            pending = asyncio.create_task(iterator.__anext__())
+            await asyncio.sleep(0)
+            pending.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await pending
+            await response.aclose()
+            await iterator.aclose()
+            self.assertTrue(response.closed)
+
+        try:
+            monitor._diagnostic = lambda *args, **kwargs: diagnostics.append(
+                (args, kwargs)
+            )
+            asyncio.run(cancel_after_partial_read())
+            summaries = [
+                fields for args, fields in diagnostics
+                if args and args[0] == "stream_body_scan_summary"
+            ]
+            self.assertEqual(len(summaries), 1)
+            self.assertEqual(summaries[0]["adapter"], "curl_cffi")
+            self.assertEqual(summaries[0]["reason"], "partial")
+            self.assertEqual(summaries[0]["bytes_scanned"], len(body))
+            stages = [args[0] for args, _ in diagnostics if args]
+            self.assertNotIn("stream_read_error", stages)
+        finally:
+            monitor._diagnostic = original_diagnostic
+
+
     def test_response_close_finalizes_partial_sync_and_async_streams(self):
         import asyncio
 
