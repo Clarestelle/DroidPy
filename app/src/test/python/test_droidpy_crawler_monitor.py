@@ -2605,7 +2605,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         headers = Message()
         headers["Content-Type"] = "text/html; charset=utf-8"
         response_obj = urllib.response.addinfourl(
-            io.BytesIO(b"<html>Verify you are human</html>"), headers, "https://example.test/"
+            io.BytesIO(b"<html>Verify you are human - challenge-platform</html>"), headers, "https://example.test/"
         )
         response_obj.code = 403
         response_obj.url = "https://example.test/"
@@ -2616,7 +2616,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
     def test_urllib_response_prefix_is_replayed_without_losing_body(self):
         headers = Message()
         headers["Content-Type"] = "text/html; charset=utf-8"
-        body = b"<html>Verify you are human</html>remaining-body"
+        body = b"<html>Verify you are human - challenge-platform</html>remaining-body"
         response_obj = urllib.response.addinfourl(io.BytesIO(body), headers, "https://example.test/")
         response_obj.code = 403
         response_obj.url = "https://example.test/"
@@ -3112,7 +3112,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 body = (
                     b"<html>Welcome</html>"
                     if "session_id=fresh" in cookie
-                    else b"<html>Verify you are human</html>"
+                    else b"<html>Verify you are human - challenge-platform</html>"
                 )
                 response_obj = urllib.response.addinfourl(
                     io.BytesIO(body), headers, request.full_url
@@ -3176,7 +3176,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 headers["Content-Type"] = "text/html; charset=utf-8"
                 if len(self.calls) == 1:
                     response_obj = urllib.response.addinfourl(
-                        io.BytesIO(b"<html>Verify you are human</html>"),
+                        io.BytesIO(b"<html>Verify you are human - challenge-platform</html>"),
                         headers, request.full_url,
                     )
                     response_obj.code = 403
@@ -3336,7 +3336,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             def send(self, request, **kwargs):
                 self.calls.append(request)
                 if len(self.calls) == 1:
-                    return FakeResponse(b"<html>Verify you are human</html>", 403)
+                    return FakeResponse(b"<html>Verify you are human - challenge-platform</html>", 403)
                 return FakeResponse(b"<html>Welcome</html>", 200)
 
         fake_httpx = SimpleNamespace(Client=FakeClient, AsyncClient=None, Request=FakeRequest)
@@ -3519,7 +3519,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             async def send(self, request, **kwargs):
                 self.calls.append(request)
                 if len(self.calls) == 1:
-                    return FakeResponse(b"<html>Verify you are human</html>", 403)
+                    return FakeResponse(b"<html>Verify you are human - challenge-platform</html>", 403)
                 return FakeResponse(b"<html>Welcome</html>", 200)
 
         fake_httpx = SimpleNamespace(Client=None, AsyncClient=FakeAsyncClient, Request=FakeRequest)
@@ -3621,7 +3621,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             status_code = 403
             url = "https://httpx-safe.example.test/data"
             headers = {"Content-Type": "text/html"}
-            content = b"<html>Verify you are human</html>"
+            content = b"<html>Verify you are human - challenge-platform</html>"
             encoding = "utf-8"
             history = []
             def close(self): pass
@@ -6540,7 +6540,7 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
                 body = b"yt-dlp retry authenticated"
                 status = 200
             else:
-                body = b"<html>Verify you are human</html>"
+                body = b"<html>Verify you are human - challenge-platform</html>"
                 status = 403
             headers = Message()
             headers["Content-Type"] = "text/html; charset=utf-8"
@@ -6630,7 +6630,7 @@ class RequestsStreamingDiagnosticsTests(unittest.TestCase):
     def test_streaming_body_middle_marker_is_observed_without_changing_bytes(self):
         body = (
             b"A" * (70 * 1024)
-            + b" Verify you are human "
+            + b" Verify you are human - challenge-platform "
             + b"B" * (90 * 1024)
         )
 
