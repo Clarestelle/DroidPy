@@ -1642,6 +1642,25 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertLess(monitor._LOCAL.challenge_confidence, 80)
                 self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
 
+    def test_unrelated_footer_example_does_not_suppress_live_challenge(self):
+        filler = b"ordinary product information " * 40
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<html><body>"
+                b"<header><h1>Developer guide</h1></header>"
+                b"<main><h2>Verify you are human</h2>"
+                b"<div id='challenge-platform'></div></main>"
+                + filler
+                + b"<footer>For example, visit our documentation index.</footer>"
+                b"</body></html>"
+            ),
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+        self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_documentation_footer_does_not_suppress_real_challenge_marker(self):
         result = monitor._classify(response(
             status=200,

@@ -70,20 +70,32 @@ _CHALLENGE_EXAMPLE_CONTEXT = (
 
 
 def _has_explanatory_challenge_context(body):
-    """Require both an educational context and an example/explanation cue.
+    """Suppress quoted challenge text only when its local context is explanatory.
 
-    A generic documentation link or footer must not suppress a real challenge
-    marker elsewhere on the page. Authoritative response headers remain
-    authoritative, and widget/vendor attribution is retained for diagnostics.
+    Page-wide documentation/example words are insufficient: an unrelated footer
+    must not downgrade a live challenge marker elsewhere in the response.
     """
     normalized = str(body or "").lower()
-    has_educational_context = any(
-        marker in normalized for marker in _CHALLENGE_EXPLANATORY_CONTEXT
+    context_markers = (
+        *_CHALLENGE_STRONG_MARKERS,
+        "incapsula incident id",
+        "request unsuccessful",
+        "the requested url was rejected",
     )
-    has_example_context = any(
-        marker in normalized for marker in _CHALLENGE_EXAMPLE_CONTEXT
-    )
-    return has_educational_context and has_example_context
+    for challenge_marker in context_markers:
+        for match in re.finditer(re.escape(challenge_marker), normalized):
+            start = max(0, match.start() - 512)
+            end = min(len(normalized), match.end() + 512)
+            nearby = normalized[start:end]
+            has_educational_context = any(
+                marker in nearby for marker in _CHALLENGE_EXPLANATORY_CONTEXT
+            )
+            has_example_context = any(
+                marker in nearby for marker in _CHALLENGE_EXAMPLE_CONTEXT
+            )
+            if has_educational_context and has_example_context:
+                return True
+    return False
 
 
 _LOGIN_MARKERS = (
