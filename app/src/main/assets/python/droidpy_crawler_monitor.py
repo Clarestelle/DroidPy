@@ -1453,11 +1453,11 @@ def _monitor_urllib_stream(response, method="GET", initial_bytes=0,
         if prefix_stream is not None:
             try:
                 position = prefix_stream.tell()
-                prefix_stream.seek(0)
+                prefix_stream.seek(0, 2)
+                prefix_length = prefix_stream.tell()
+                prefix_stream.seek(max(0, prefix_length - scan_overlap))
                 seed = prefix_stream.read(scan_overlap)
                 prefix_stream.seek(position)
-                if len(seed) > scan_overlap:
-                    seed = seed[-scan_overlap:]
                 scan_buffer.extend(seed)
             except Exception:
                 pass

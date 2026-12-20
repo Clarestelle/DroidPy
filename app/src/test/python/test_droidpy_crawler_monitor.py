@@ -31,7 +31,7 @@ def response(status=200, url="https://example.test/data", headers=None, body=b""
 
 class CrawlerResponseClassifierTests(unittest.TestCase):
     def test_challenge_marker_after_64kb_is_detected_within_scan_limit(self):
-        body = b"x" * (70 * 1024) + b"Verify you are human" + b"y" * 32
+        body = b"x" * (70 * 1024) + "请完成验证".encode("utf-8") + b"y" * 32
         result = monitor._classify(response(status=403, body=body))
         self.assertIn("人機驗證", result)
         self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
@@ -39,7 +39,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
     def test_challenge_marker_in_large_body_tail_is_detected(self):
         body = (
             b"x" * (512 * 1024)
-            + b"Verify you are human"
+            + "请完成验证".encode("utf-8")
             + b"y" * 128
         )
         result = monitor._classify(response(status=403, body=body))
@@ -50,7 +50,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         body = (
             b"h" * monitor._CHALLENGE_BODY_HEAD_LIMIT
             + b"m" * (128 * 1024)
-            + b"Verify you are human"
+            + "请完成验证".encode("utf-8")
             + b"m" * (128 * 1024)
             + b"t" * monitor._CHALLENGE_BODY_TAIL_LIMIT
         )
@@ -62,7 +62,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
     def test_urllib_bounded_peek_detects_late_marker_and_replays_full_body(self):
         headers = Message()
         headers["Content-Type"] = "text/html; charset=utf-8"
-        body = b"x" * (70 * 1024) + b"Verify you are human" + b"tail" * 100
+        body = b"x" * (70 * 1024) + "请完成验证".encode("utf-8") + b"tail" * 100
         response_obj = urllib.response.addinfourl(
             io.BytesIO(body), headers, "https://example.test/"
         )
@@ -75,7 +75,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
     def test_urllib_stream_scans_middle_and_prefix_boundary_without_consuming_body(self):
         headers = Message()
         headers["Content-Type"] = "text/html; charset=utf-8"
-        marker = b"Verify you are human"
+        marker = "请完成验证".encode("utf-8")
         body = (
             b"A" * (monitor._CHALLENGE_BODY_SCAN_LIMIT - 9)
             + marker
@@ -123,7 +123,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         headers["Content-Type"] = "text/html; charset=utf-8"
         body = (
             b"A" * (monitor._CHALLENGE_BODY_SCAN_LIMIT + 32 * 1024)
-            + b"Verify you are human"
+            + "请完成验证".encode("utf-8")
             + b"B" * 32
         )
         response_obj = urllib.response.addinfourl(
@@ -928,7 +928,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 response(
                     status=401,
                     headers={"cf-mitigated": "challenge"},
-                    body=b"Verify you are human",
+                    body="请完成验证".encode("utf-8"),
                 ),
                 None,
                 "http_401",
@@ -939,7 +939,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 response(
                     status=407,
                     headers={"cf-mitigated": "challenge"},
-                    body=b"Verify you are human",
+                    body="请完成验证".encode("utf-8"),
                 ),
                 None,
                 "http_407_proxy_authentication_required",
@@ -951,7 +951,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     status=200,
                     url="https://example.test/account/login",
                     headers={"cf-mitigated": "challenge"},
-                    body=b"Verify you are human",
+                    body="请完成验证".encode("utf-8"),
                 ),
                 "https://example.test/account/profile",
                 "login_path",
@@ -5984,7 +5984,7 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
         import requests
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-        marker = b"Verify you are human"
+        marker = "请完成验证".encode("utf-8")
         body = b"A" * (64 * 1024 - 9) + marker + b"B" * (70 * 1024)
 
         class Handler(BaseHTTPRequestHandler):
