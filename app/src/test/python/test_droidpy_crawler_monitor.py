@@ -173,6 +173,39 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.challenge_signals, ())
         self.assertEqual(monitor._LOCAL.challenge_vendors, ())
 
+    def test_google_recaptcha_enterprise_sdk_is_attribution_only(self):
+        cases = (
+            b'<script src="https://www.google.com/recaptcha/enterprise.js?render=public-test-key"></script>'
+            b'<script>grecaptcha.enterprise.ready(function () {});</script>',
+            b'<script src="https://www.recaptcha.net/recaptcha/enterprise.js?render=public-test-key"></script>',
+            b'<script>window.grecaptcha.enterprise.execute("public-test-key", {action: "test"});</script>',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+                self.assertIn(
+                    "widget:google.recaptcha_enterprise",
+                    monitor._LOCAL.challenge_signals,
+                )
+                self.assertIn("google", monitor._LOCAL.challenge_vendors)
+
+    def test_google_recaptcha_enterprise_rejects_lookalike_domains_and_plain_text(self):
+        cases = (
+            b'<script src="https://google.com.example.invalid/recaptcha/enterprise.js"></script>',
+            b'<script src="https://recaptcha.enterprise.example.invalid/enterprise.js"></script>',
+            b'<p>Google reCAPTCHA Enterprise is supported by this website.</p>',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertNotIn(
+                    "widget:google.recaptcha_enterprise",
+                    monitor._LOCAL.challenge_signals,
+                )
+
     def test_turnstile_and_recaptcha_widgets_do_not_trigger_handoff_alone(self):
         result = monitor._classify(response(
             status=200,
