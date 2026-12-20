@@ -5432,6 +5432,58 @@ class YtDlpEgressCompatibilityTests(unittest.TestCase):
 
 
 class RequestsStreamingDiagnosticsTests(unittest.TestCase):
+    def test_streaming_body_middle_marker_is_observed_without_changing_bytes(self):
+        body = (
+            b"A" * (70 * 1024)
+            + b" Verify you are human "
+            + b"B" * (90 * 1024)
+        )
+
+        class Raw:
+            def __init__(self, payload):
+                self.parts = [
+                    payload[offset:offset + 32768]
+                    for offset in range(0, len(payload), 32768)
+                ]
+                self.closed = False
+
+            def read(self, *args, **kwargs):
+                if self.parts:
+                    return self.parts.pop(0)
+                self.closed = True
+                return b""
+
+            def close(self):
+                self.closed = True
+
+        response = types.SimpleNamespace(
+            raw=Raw(body),
+            url="https://example.test/stream",
+            status_code=403,
+            headers={"Content-Length": str(len(body))},
+            encoding="utf-8",
+        )
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            monitor._monitor_requests_stream(response, "GET")
+            self.assertEqual(response.raw.parts[0], body[:32768])
+            received = bytearray()
+            while True:
+                chunk = response.raw.read()
+                if not chunk:
+                    break
+                received.extend(chunk)
+
+        self.assertEqual(bytes(received), body)
+        stages = [call.args[0] for call in diagnostic.call_args_list if call.args]
+        self.assertIn("stream_challenge_body_detected", stages)
+        self.assertIn("stream_body_scan_summary", stages)
+        detected = next(
+            call.kwargs for call in diagnostic.call_args_list
+            if call.args and call.args[0] == "stream_challenge_body_detected"
+        )
+        self.assertGreaterEqual(detected["confidence"], 80)
+        self.assertIn("body:explicit", detected["signals"])
+
     def test_streaming_http_403_is_diagnosed_without_consuming_response_body(self):
         import requests
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

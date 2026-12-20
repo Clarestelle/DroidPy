@@ -1548,10 +1548,11 @@ def _install_urllib():
 
 
 def _monitor_requests_stream(response, method):
-    """Measure bytes read from Requests' raw stream without buffering the body.
+    """Observe Requests stream bytes incrementally without changing caller reads.
 
-    yt-dlp adapts Requests responses through response.raw.read(), bypassing
-    Response.iter_content(). Instrument the shared raw read boundary instead.
+    Only a bounded rolling window is retained. Strong body markers discovered
+    after response delivery are diagnostic only; handoff cannot safely replace
+    a response the caller may already be consuming.
     """
     raw = getattr(response, "raw", None)
     if raw is None or getattr(raw, "_droidpy_stream_metrics", False):
@@ -1564,6 +1565,7 @@ def _monitor_requests_stream(response, method):
     host = _host(response_url)
     status = int(getattr(response, "status_code", 0) or 0)
     headers = getattr(response, "headers", {}) or {}
+    encoding = str(getattr(response, "encoding", None) or "utf-8")
     try:
         content_length = int(headers.get("Content-Length"))
         if content_length < 0:
@@ -1577,6 +1579,13 @@ def _monitor_requests_stream(response, method):
     last_report_bytes = 0
     last_report_time = 0.0
     finished = False
+    scan_buffer = bytearray()
+    scan_window_size = 64 * 1024
+    scan_overlap = 8 * 1024
+    scan_step = scan_window_size - scan_overlap
+    scan_windows = 0
+    scan_best_confidence = 0
+    scan_best_signals = ()
 
     def start_stream():
         nonlocal started, last_report_time
@@ -1588,10 +1597,53 @@ def _monitor_requests_stream(response, method):
                     status=status, adapter="requests",
                     content_length=content_length)
 
+    def inspect_body_window(window):
+        nonlocal scan_windows, scan_best_confidence, scan_best_signals
+        if not window:
+            return
+        scan_windows += 1
+        try:
+            text = bytes(window).decode(encoding, errors="ignore").lower()
+            confidence, signals, _ = _assess_challenge(
+                {}, text, host=host, status=status
+            )
+        except Exception as exc:
+            _diagnostic("stream_body_scan_error", host=host, method=method,
+                        status=status, adapter="requests",
+                        reason=exc.__class__.__name__)
+            return
+        if confidence > scan_best_confidence:
+            scan_best_confidence = confidence
+            scan_best_signals = tuple(signals)
+        if confidence >= 80:
+            _diagnostic(
+                "stream_challenge_body_detected",
+                host=host, method=method, status=status, adapter="requests",
+                confidence=confidence, signals=tuple(signals),
+                scan_window=scan_windows,
+            )
+
+    def observe_body(data):
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            return
+        view = memoryview(data)
+        offset = 0
+        while offset < len(view):
+            available = scan_window_size - len(scan_buffer)
+            take = min(available, len(view) - offset)
+            scan_buffer.extend(view[offset:offset + take])
+            offset += take
+            if len(scan_buffer) == scan_window_size:
+                inspect_body_window(scan_buffer)
+                del scan_buffer[:scan_step]
+
     def finish_stream(stage, reason):
         nonlocal finished
         if finished or started is None:
             return
+        if scan_buffer:
+            inspect_body_window(scan_buffer)
+            scan_buffer.clear()
         finished = True
         now = time.monotonic()
         _diagnostic(
@@ -1600,6 +1652,13 @@ def _monitor_requests_stream(response, method):
             bytes_received=received, chunk_count=chunks,
             content_length=content_length,
             elapsed_ms=int((now - started) * 1000),
+        )
+        _diagnostic(
+            "stream_body_scan_summary",
+            host=host, method=method, status=status, adapter="requests",
+            reason="complete" if reason == "exhausted" else "partial",
+            bytes_scanned=received, windows_scanned=scan_windows,
+            confidence=scan_best_confidence, signals=scan_best_signals,
         )
 
     def observe_progress():
@@ -1632,6 +1691,13 @@ def _monitor_requests_stream(response, method):
         if data:
             received += len(data)
             chunks += 1
+            try:
+                observe_body(data)
+            except Exception as exc:
+                # Scanner failures must never alter the caller's stream.
+                _diagnostic("stream_body_scan_error", host=host, method=method,
+                            status=status, adapter="requests",
+                            reason=exc.__class__.__name__)
             observe_progress()
         if not data or bool(getattr(raw, "closed", False)):
             finish_stream("stream_read_completed", "exhausted")
@@ -1657,7 +1723,6 @@ def _monitor_requests_stream(response, method):
                 raw.close = original_close
         except Exception:
             pass
-
 
 def _install_requests():
     try:
