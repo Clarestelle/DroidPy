@@ -722,7 +722,7 @@ def _sample_challenge_body(body):
         return raw
     head = raw[:_CHALLENGE_BODY_HEAD_LIMIT]
     tail = raw[-_CHALLENGE_BODY_TAIL_LIMIT:]
-    return head + b"\\n<!-- droidpy body sample boundary -->\\n" + tail
+    return head + b"\n<!-- droidpy body sample boundary -->\n" + tail
 
 
 def _assess_challenge_body(headers, raw_body, host="", status=0, encoding="utf-8"):
@@ -2678,24 +2678,28 @@ class _ObservedAiohttpContent:
     async def readline(self):
         return await self._read("readline")
 
-    async def readuntil(self, separator=b"\\n"):
+    async def readuntil(self, separator=b"\n"):
         return await self._read("readuntil", separator)
 
-    async def __aiter__(self):
+    def __aiter__(self):
         self._scanner._start()
-        try:
-            async for chunk in self._source:
-                self._scanner._observe(chunk)
-                yield chunk
-            self._scanner._finish("exhausted")
-        except Exception as exc:
-            _diagnostic(
-                "stream_read_error", host=self._scanner._host,
-                method=self._scanner._method, status=self._scanner._status,
-                adapter="aiohttp", reason=exc.__class__.__name__,
-            )
-            self._scanner._finish("read_error")
-            raise
+
+        async def generate():
+            try:
+                async for chunk in self._source:
+                    self._scanner._observe(chunk)
+                    yield chunk
+                self._scanner._finish("exhausted")
+            except Exception as exc:
+                _diagnostic(
+                    "stream_read_error", host=self._scanner._host,
+                    method=self._scanner._method, status=self._scanner._status,
+                    adapter="aiohttp", reason=exc.__class__.__name__,
+                )
+                self._scanner._finish("read_error")
+                raise
+
+        return generate()
 
     async def iter_chunked(self, n):
         self._scanner._start()
