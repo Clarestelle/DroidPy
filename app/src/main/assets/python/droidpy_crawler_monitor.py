@@ -58,29 +58,34 @@ _CHALLENGE_WEAK_MARKERS = (
 )
 _CHALLENGE_EXPLANATORY_CONTEXT = (
     "documentation", "developer guide", "integration guide", "tutorial",
-    "sample code", "code example", "for example",
+    "sample code", "code example", "開發指南", "开发指南",
+    "使用示例", "使用范例", "驗證元件", "验证组件",
+    "常見情境", "常见场景",
+)
+_CHALLENGE_EXAMPLE_CONTEXT = (
+    "for example", "example:", "example widget", "sample:",
     "本文介紹", "本文介绍", "用途及常見", "用途及常见",
-    "開發指南", "开发指南", "使用示例", "使用范例",
-    "驗證元件", "验证组件", "常見情境", "常见场景",
+    "例如", "範例提示", "范例提示",
 )
 
 
 def _has_explanatory_challenge_context(body):
-    """Identify educational/code contexts that quote challenge wording.
+    """Require both an educational context and an example/explanation cue.
 
-    This only downgrades body-derived text fingerprints. Authoritative response
-    headers remain authoritative, and ordinary widget/vendor attribution is
-    retained for diagnostics.
+    A generic documentation link or footer must not suppress a real challenge
+    marker elsewhere on the page. Authoritative response headers remain
+    authoritative, and widget/vendor attribution is retained for diagnostics.
     """
     normalized = str(body or "").lower()
-    if any(marker in normalized for marker in _CHALLENGE_EXPLANATORY_CONTEXT):
-        return True
-    has_example_markup = re.search(
-        r"<(?:pre|code|blockquote)\b", normalized
-    ) is not None
-    return has_example_markup and any(
-        marker in normalized for marker in _CHALLENGE_STRONG_MARKERS
+    has_educational_context = any(
+        marker in normalized for marker in _CHALLENGE_EXPLANATORY_CONTEXT
     )
+    has_example_context = any(
+        marker in normalized for marker in _CHALLENGE_EXAMPLE_CONTEXT
+    )
+    return has_educational_context and has_example_context
+
+
 _LOGIN_MARKERS = (
     'type="password"', "type='password'", "name=\"password\"",
     "name='password'", "sign in to continue", "log in to continue",

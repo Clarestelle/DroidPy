@@ -1642,6 +1642,22 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertLess(monitor._LOCAL.challenge_confidence, 80)
                 self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
 
+    def test_documentation_footer_does_not_suppress_real_challenge_marker(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<html><body>"
+                b"<main><h1>Verify you are human</h1>"
+                b"<div id='challenge-platform'></div></main>"
+                b"<footer><a href='/docs'>Documentation</a></footer>"
+                b"</body></html>"
+            ),
+        ))
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+        self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_generic_verify_phrase_on_forbidden_status_stays_weak(self):
         result = monitor._classify(response(
             status=403,
