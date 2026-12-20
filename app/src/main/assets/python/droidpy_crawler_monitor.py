@@ -858,12 +858,16 @@ def _assess_challenge(headers, body, host="", status=0):
         for match in re.finditer(re.escape(marker), normalized)
     ):
         signals.append("body:explicit")
-    for marker in _CHALLENGE_WEAK_MARKERS:
-        if any(
-            not _has_explanatory_challenge_context(normalized, match.start())
-            for match in re.finditer(re.escape(marker), normalized)
-        ):
-            signals.append("body:generic")
+    # Generic wording is one evidence class per response body. Multiple
+    # synonymous phrases must not stack confidence and turn ordinary help or
+    # troubleshooting copy into a stronger challenge signal.
+    has_generic_marker = any(
+        not _has_explanatory_challenge_context(normalized, match.start())
+        for marker in _CHALLENGE_WEAK_MARKERS
+        for match in re.finditer(re.escape(marker), normalized)
+    )
+    if has_generic_marker:
+        signals.append("body:generic")
 
     # Count every matched marker for confidence diagnostics, while exposing
     # each fixed signal label only once to keep vendor attribution compact.

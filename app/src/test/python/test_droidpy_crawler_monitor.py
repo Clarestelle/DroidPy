@@ -589,7 +589,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 ),
                 "generic_weak_signal",
                 None,
-                45,
+                35,
             ),
         )
         for name, response_obj, expected_classification, expected_result, confidence in cases:
