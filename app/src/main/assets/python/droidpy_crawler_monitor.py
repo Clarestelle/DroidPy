@@ -639,11 +639,11 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("sdk:google.recaptcha")
     recaptcha_widget = (
         re.search(
-            r"""(?:class|id)\s*=\s*(['"])[^'"]*\bg-recaptcha\b[^'"]*\1""",
+            r"""<[a-z][^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bg-recaptcha\b[^'"]*\1[^>]*>""",
             normalized,
         ) is not None
         or re.search(
-            r"""(?:name|id)\s*=\s*(['"])g-recaptcha-response\1""",
+            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(['"])g-recaptcha-response\1[^>]*>""",
             normalized,
         ) is not None
     )

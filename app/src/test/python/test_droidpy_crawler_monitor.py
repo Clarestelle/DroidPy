@@ -8495,6 +8495,33 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
 
+    def test_google_recaptcha_widget_requires_real_html_element(self):
+        negative_cases = (
+            ("attribute_text_in_paragraph", b'<p>Example markup: class="g-recaptcha" data-sitekey="public-key"</p>'),
+            ("attribute_text_in_comment", b'<!-- <div class="g-recaptcha" data-sitekey="public-key"></div> -->'),
+            ("response_field_text_only", b'<p>name="g-recaptcha-response"</p>'),
+        )
+        for name, body in negative_cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+                self.assertNotIn("google", monitor._LOCAL.challenge_vendors)
+
+        positive_cases = (
+            b'<div class="g-recaptcha" data-sitekey="public-key"></div>',
+            b'<textarea name="g-recaptcha-response"></textarea>',
+        )
+        for body in positive_cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 30)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+                self.assertEqual(monitor._LOCAL.challenge_signals, ("widget:google.recaptcha",))
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("google",))
+
     def test_hcaptcha_sdk_requires_script_src_on_exact_vendor_host(self):
         negative_cases = (
             (
