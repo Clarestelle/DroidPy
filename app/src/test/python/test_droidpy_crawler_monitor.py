@@ -982,6 +982,38 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_signals, ())
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ())
 
+    def test_china_provider_inline_api_markers_do_not_cross_script_boundaries(self):
+        cases = (
+            (
+                "tencent",
+                b'<script>/* provider bootstrap without API */</script>'
+                b'<script>new TencentCaptcha(appId, callback, {})</script>',
+            ),
+            (
+                "aliyun",
+                b'<script>/* provider bootstrap without API */</script>'
+                b'<script>window.initAliyunCaptcha({});</script>',
+            ),
+            (
+                "baidu_afd",
+                b'<script>/* provider bootstrap without API */</script>'
+                b'<script>BiocFacade.createCaptcha({});</script>',
+            ),
+            (
+                "baidu_waf_nox",
+                b'<script>/* provider bootstrap without API */</script>'
+                b'<script>window.__noximd = {};</script>',
+            ),
+        )
+        for name, body in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_commented_china_provider_sdk_examples_are_ignored(self):
         cases = (
             (

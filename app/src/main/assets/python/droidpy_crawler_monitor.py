@@ -669,9 +669,13 @@ def _assess_challenge(headers, body, host="", status=0):
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:turing\.captcha\.qcloud\.com|ca\.turing\.captcha\.qcloud\.com)/[^'"]*(?:tj|tc)captcha(?:-global)?\.js(?:[?#][^'"]*)?\1""",
         provider_markup,
     )
-    tencent_inline_api = re.search(
-        r"""<script\b[^>]*>[\s\S]{0,8192}?\btencentcaptcha\s*\(""",
+    provider_script_bodies = re.findall(
+        r"<script\b[^>]*>([\s\S]*?)</script\s*>",
         provider_markup,
+    )
+    tencent_inline_api = any(
+        re.search(r"\btencentcaptcha\s*\(", script_body[:8192])
+        for script_body in provider_script_bodies
     )
     if tencent_sdk_script or tencent_inline_api:
         signals.append("sdk:tencent.captcha")
@@ -679,9 +683,9 @@ def _assess_challenge(headers, body, host="", status=0):
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:o\.alicdn\.com/captcha-frontend/aliyuncaptcha/aliyuncaptcha\.js|g\.alicdn\.com/awsc/awsc/awsc\.js)(?:[?#][^'"]*)?\1""",
         provider_markup,
     )
-    aliyun_inline_api = re.search(
-        r"""<script\b[^>]*>[\s\S]{0,8192}?(?:\baliyuncaptchaconfig\b|\binitaliyuncaptcha\s*\(|awsc\.use\s*\(\s*['"]nc['"])""",
-        provider_markup,
+    aliyun_inline_api = any(
+        re.search(r"(?:\baliyuncaptchaconfig\b|\binitaliyuncaptcha\s*\(|awsc\.use\s*\(\s*['"]nc['"])", script_body[:8192])
+        for script_body in provider_script_bodies
     )
     if aliyun_sdk_script or aliyun_inline_api:
         signals.append("sdk:aliyun.captcha")
@@ -721,10 +725,10 @@ def _assess_challenge(headers, body, host="", status=0):
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:sec-captcha-cloud\.baidu\.com|sec-captcha-cloud-1\.baidu\.com)/[^'"]+\1""",
         provider_markup,
     ) is not None
-    baidu_afd_inline_api = re.search(
-        r"""<script\b[^>]*>[\s\S]{0,8192}?\bbiocfacade\.createcaptcha\s*\(""",
-        provider_markup,
-    ) is not None
+    baidu_afd_inline_api = any(
+        re.search(r"\bbiocfacade\.createcaptcha\s*\(", script_body[:8192])
+        for script_body in provider_script_bodies
+    )
     if baidu_afd_script or baidu_afd_inline_api:
         signals.append("sdk:baidu.afd_captcha")
     # Shumei (数美) documents the browser CAPTCHA SDK on its official CDN.
@@ -741,10 +745,10 @@ def _assess_challenge(headers, body, host="", status=0):
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//sec-captcha-waf\.cdn\.bcebos\.com/static/wb/[^'"]*nox_[^'"]*\.js(?:[?#][^'"]*)?\1""",
         provider_markup,
     ) is not None
-    baidu_nox_inline_api = re.search(
-        r"""<script\b[^>]*>[\s\S]{0,8192}?\bwindow\.__noximd\b""",
-        provider_markup,
-    ) is not None
+    baidu_nox_inline_api = any(
+        re.search(r"\bwindow\.__noximd\b", script_body[:8192])
+        for script_body in provider_script_bodies
+    )
     if baidu_nox_script or baidu_nox_inline_api:
         signals.append("sdk:baidu.waf_nox")
     # Baidu WAF also documents the Tox async-response component. It may
