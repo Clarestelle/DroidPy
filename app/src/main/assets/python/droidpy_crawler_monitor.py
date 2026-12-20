@@ -767,19 +767,15 @@ def _assess_challenge(headers, body, host="", status=0):
                 normalized,
             )):
         signals.append("widget:hcaptcha.challenge")
-    geetest_sdk = (
-        "static.geetest.com/static/js/gt.js" in normalized
-        or "static.geetest.com/static/js/gt.0.5.0.js" in normalized
-        or "static.geetest.com/v4/gt4.js" in normalized
-        or "gcaptcha4.geetest.com" in normalized
-        or "gcaptcha4.geevisit.com" in normalized
-        or "gcaptcha4.gsensebot.com" in normalized
-        or "static.geevisit.com" in normalized
-        or re.search(
-            r"<script\b[^>]*>[\s\S]{0,8192}?\binitgeetest4?\s*\(",
-            normalized,
-        ) is not None
-    )
+    geetest_sdk_script = re.search(
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:static\.geetest\.com/(?:static/js/gt(?:\.0\.5\.0)?\.js|v4/gt4\.js)|gcaptcha4\.(?:geetest\.com|geevisit\.com|gsensebot\.com)/|static\.geevisit\.com/)[^'"]*\1""",
+        normalized,
+    ) is not None
+    geetest_inline_init = re.search(
+        r"<script\b[^>]*>[\s\S]{0,8192}?\binitgeetest4?\s*\(",
+        normalized,
+    ) is not None
+    geetest_sdk = geetest_sdk_script or geetest_inline_init
     if geetest_sdk:
         # SDK downloads and initialization code identify the vendor, but do
         # not establish that a CAPTCHA widget was rendered on this page.

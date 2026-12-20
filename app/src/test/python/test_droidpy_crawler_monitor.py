@@ -1250,6 +1250,24 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     "vendor_attribution",
                 )
 
+    def test_geetest_sdk_requires_exact_script_src_host(self):
+        negative_cases = (
+            b'<script src="https://static.geetest.com.example.test/static/js/gt.js"></script>',
+            b'<script src="https://example.test/static.geetest.com/static/js/gt.js"></script>',
+            b'<p>Documentation: static.geetest.com/static/js/gt.js</p>',
+            b'<p>GeeTest uses gcaptcha4.geevisit.com for some integrations.</p>',
+            b'<script src="https://gcaptcha4.geevisit.com.example.test/static/gt.js"></script>',
+            b'<script src="https://example.test/gt/loader.js?from=static.geevisit.com"></script>',
+        )
+        for body in negative_cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+                self.assertNotIn("geetest", monitor._LOCAL.challenge_vendors)
+                self.assertNotIn("sdk:geetest.api", monitor._LOCAL.challenge_signals)
+
     def test_geetest_rendered_dom_markers_are_widget_presence_only(self):
         cases = (
             b'<div class="geetest_holder"></div>',
