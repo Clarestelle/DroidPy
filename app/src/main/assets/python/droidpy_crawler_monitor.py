@@ -1302,6 +1302,10 @@ def _monitor_urllib_stream(response, method="GET", initial_bytes=0,
 
     started = None
     received = max(0, int(initial_bytes or 0))
+    # The replay reader serves the already-classified prefix to the caller.
+    # Skip those replayed bytes in stream accounting/scanning; only newly
+    # consumed bytes belong to this streaming pass.
+    replayed_prefix_remaining = max(0, int(initial_bytes or 0))
     chunks = 0
     finished = False
     scan_window_size = 64 * 1024
@@ -1352,15 +1356,22 @@ def _monitor_urllib_stream(response, method="GET", initial_bytes=0,
             )
 
     def observe(data):
-        nonlocal received, chunks
+        nonlocal received, chunks, replayed_prefix_remaining
         if not data:
             return data
+        original_data = data
         if isinstance(data, memoryview):
             data = data.tobytes()
         elif isinstance(data, bytearray):
             data = bytes(data)
         if not isinstance(data, bytes):
-            return data
+            return original_data
+        if replayed_prefix_remaining:
+            skipped = min(replayed_prefix_remaining, len(data))
+            replayed_prefix_remaining -= skipped
+            data = data[skipped:]
+        if not data:
+            return original_data
         received += len(data)
         chunks += 1
         offset = 0
@@ -1372,15 +1383,17 @@ def _monitor_urllib_stream(response, method="GET", initial_bytes=0,
             if len(scan_buffer) == scan_window_size:
                 inspect_window(scan_buffer)
                 del scan_buffer[:scan_step]
-        return data
+        return original_data
 
     def finish(reason):
         nonlocal finished
         if finished:
             return
-        if scan_buffer:
+        # A seed containing only the already-inspected prefix overlap is
+        # context, not new stream content; don't count it as another window.
+        if len(scan_buffer) > scan_overlap:
             inspect_window(scan_buffer)
-            scan_buffer.clear()
+        scan_buffer.clear()
         finished = True
         elapsed = int((time.monotonic() - started) * 1000) if started is not None else 0
         _diagnostic(
