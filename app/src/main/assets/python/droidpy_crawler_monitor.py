@@ -2229,6 +2229,163 @@ def _copy_httpx_request_with_browser_state(request, httpx, include_cookies=True)
     return clone
 
 
+
+class _ObservedHTTPXStream:
+    """Observe HTTPX stream chunks lazily while preserving caller byte flow."""
+
+    def __init__(self, source, adapter, host, method, status):
+        self._source = source
+        self._adapter = adapter
+        self._host = host
+        self._method = method
+        self._status = status
+        self._received = 0
+        self._chunks = 0
+        self._windows = 0
+        self._buffer = bytearray()
+        self._best_confidence = 0
+        self._best_signals = ()
+        self._started = False
+        self._finished = False
+        self._window_size = 64 * 1024
+        self._overlap = 8 * 1024
+        self._step = self._window_size - self._overlap
+
+    def _start(self):
+        if self._started:
+            return
+        self._started = True
+        self._started_at = time.monotonic()
+        _diagnostic("stream_read_started", host=self._host,
+                    method=self._method, status=self._status,
+                    adapter=self._adapter)
+
+    def _observe(self, chunk):
+        if not isinstance(chunk, (bytes, bytearray, memoryview)) or not chunk:
+            return
+        self._start()
+        view = memoryview(chunk)
+        self._received += len(view)
+        self._chunks += 1
+        offset = 0
+        while offset < len(view):
+            take = min(self._window_size - len(self._buffer), len(view) - offset)
+            self._buffer.extend(view[offset:offset + take])
+            offset += take
+            if len(self._buffer) == self._window_size:
+                self._inspect(bytes(self._buffer))
+                del self._buffer[:self._step]
+
+    def _inspect(self, data):
+        if not data:
+            return
+        self._windows += 1
+        try:
+            confidence, signals, _ = _assess_challenge(
+                {}, data.decode("utf-8", errors="ignore").lower(),
+                host=self._host, status=self._status,
+            )
+        except Exception as exc:
+            _diagnostic("stream_body_scan_error", host=self._host,
+                        method=self._method, status=self._status,
+                        adapter=self._adapter, reason=exc.__class__.__name__)
+            return
+        if confidence > self._best_confidence:
+            self._best_confidence = confidence
+            self._best_signals = tuple(signals)
+        if confidence >= 80:
+            _diagnostic("stream_challenge_body_detected", host=self._host,
+                        method=self._method, status=self._status,
+                        adapter=self._adapter,
+                        challenge_confidence=confidence,
+                        challenge_signal_count=len(signals),
+                        challenge_signals=",".join(signals))
+
+    def _finish(self, reason):
+        if self._finished:
+            return
+        self._finished = True
+        if self._started and self._buffer:
+            self._inspect(bytes(self._buffer))
+            self._buffer.clear()
+        if self._started:
+            _diagnostic("stream_body_scan_summary", host=self._host,
+                        method=self._method, status=self._status,
+                        adapter=self._adapter,
+                        reason="complete" if reason == "exhausted" else "partial",
+                        bytes_scanned=self._received,
+                        windows_scanned=self._windows,
+                        challenge_confidence=self._best_confidence,
+                        challenge_signal_count=len(self._best_signals),
+                        challenge_signals=",".join(self._best_signals))
+
+    def __iter__(self):
+        self._start()
+        try:
+            for chunk in self._source:
+                self._observe(chunk)
+                yield chunk
+            self._finish("exhausted")
+        except Exception as exc:
+            _diagnostic("stream_read_error", host=self._host,
+                        method=self._method, status=self._status,
+                        adapter=self._adapter, reason=exc.__class__.__name__)
+            self._finish("read_error")
+            raise
+
+    async def __aiter__(self):
+        self._start()
+        try:
+            async for chunk in self._source:
+                self._observe(chunk)
+                yield chunk
+            self._finish("exhausted")
+        except Exception as exc:
+            _diagnostic("stream_read_error", host=self._host,
+                        method=self._method, status=self._status,
+                        adapter=self._adapter, reason=exc.__class__.__name__)
+            self._finish("read_error")
+            raise
+
+    def close(self):
+        try:
+            close = getattr(self._source, "close", None)
+            if callable(close):
+                return close()
+            return None
+        finally:
+            self._finish("consumer_stopped")
+
+    async def aclose(self):
+        try:
+            close = getattr(self._source, "aclose", None)
+            if callable(close):
+                return await close()
+            close = getattr(self._source, "close", None)
+            if callable(close):
+                return close()
+            return None
+        finally:
+            self._finish("consumer_stopped")
+
+
+def _monitor_httpx_stream(response, method, adapter):
+    """Wrap a live HTTPX stream without reading ahead or changing yielded bytes."""
+    source = getattr(response, "stream", None)
+    if source is None or getattr(source, "_droidpy_observed_stream", False):
+        return False
+    wrapped = _ObservedHTTPXStream(
+        source, adapter, _host(str(getattr(response, "url", "") or "")),
+        method, int(getattr(response, "status_code", 0) or 0),
+    )
+    wrapped._droidpy_observed_stream = True
+    try:
+        response.stream = wrapped
+    except Exception:
+        return False
+    return True
+
+
 def _install_httpx():
     """Monitor optional HTTPX clients without changing existing script call sites."""
     try:
@@ -2309,9 +2466,7 @@ def _install_httpx():
                 if method not in ("GET", "HEAD", "OPTIONS") or request_has_body:
                     return response
                 if stream:
-                    _diagnostic("response_body_not_inspected", host=_host(str(response.url)),
-                                method=method, status=response.status_code,
-                                reason="streaming_response_preserved", adapter="httpx")
+                    _monitor_httpx_stream(response, method, "httpx")
                     return response
                 if effective_request is None:
                     return response
@@ -2408,9 +2563,7 @@ def _install_httpx():
                 if method not in ("GET", "HEAD", "OPTIONS") or request_has_body:
                     return response
                 if stream:
-                    _diagnostic("response_body_not_inspected", host=_host(str(response.url)),
-                                method=method, status=response.status_code,
-                                reason="streaming_response_preserved", adapter="httpx")
+                    _monitor_httpx_stream(response, method, "httpx")
                     return response
                 if effective_request is None:
                     return response
