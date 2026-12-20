@@ -3071,6 +3071,37 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 )
                 self.assertEqual(result, expected_result)
 
+    def test_login_page_with_verification_widget_is_not_misclassified_as_block(self):
+        login_page = response(
+            status=200,
+            url="https://example.test/account/sign-in",
+            body=(
+                b"<html><form><h1>Please sign in</h1>"
+                b"<input type='password' name='password'>"
+                b"<button>Log in</button></form>"
+                b'<script src="https://challenges.cloudflare.com/'
+                b'turnstile/v0/api.js"></script>'
+                b"<p>Verify you are human to protect your account.</p></html>"
+            ),
+        )
+
+        result = monitor._classify(
+            login_page,
+            request_url="https://example.test/account/sign-in",
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(
+            monitor._LOCAL.challenge_classification,
+            "widget_present",
+        )
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertIn("cloudflare", monitor._LOCAL.challenge_vendors)
+        self.assertNotEqual(
+            monitor._LOCAL.classification_reason,
+            "challenge_marker",
+        )
+
     def test_generic_captcha_word_in_normal_html_does_not_trigger_handoff(self):
         self.assertIsNone(monitor._classify(response(
             status=200,
