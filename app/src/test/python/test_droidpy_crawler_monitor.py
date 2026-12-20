@@ -7226,52 +7226,6 @@ class CurlCffiStreamObserverTests(unittest.TestCase):
 
             asyncio.run(read_async())
 
-            class PartialSyncResponse:
-                _stream = object()
-                headers = {"Content-Type": "text/html; charset=utf-8"}
-                url = "https://example.test/curl-sync-close"
-                status_code = 200
-
-                def iter_content(self, *args, **kwargs):
-                    yield body[:7]
-                    yield body[7:]
-
-                def close(self):
-                    self.closed = True
-
-            sync_partial = PartialSyncResponse()
-            self.assertTrue(monitor._monitor_curl_cffi_stream(sync_partial, "GET"))
-            sync_iterator = sync_partial.iter_content()
-            self.assertEqual(next(sync_iterator), body[:7])
-            sync_partial.close()
-            sync_iterator.close()
-            self.assertTrue(sync_partial.closed)
-
-            class PartialAsyncResponse:
-                _stream = object()
-                headers = {"Content-Type": "text/html; charset=utf-8"}
-                url = "https://example.test/curl-async-close"
-                status_code = 200
-
-                async def aiter_content(self, *args, **kwargs):
-                    yield body[:7]
-                    yield body[7:]
-
-                async def aclose(self):
-                    self.closed = True
-
-            async def close_async_early():
-                async_partial = PartialAsyncResponse()
-                self.assertTrue(
-                    monitor._monitor_curl_cffi_stream(async_partial, "GET")
-                )
-                async_iterator = async_partial.aiter_content()
-                self.assertEqual(await async_iterator.__anext__(), body[:7])
-                await async_partial.aclose()
-                await async_iterator.aclose()
-                self.assertTrue(async_partial.closed)
-
-            asyncio.run(close_async_early())
 
             stages = [item[0][0] for item in diagnostics if item[0]]
             self.assertGreaterEqual(
@@ -7284,13 +7238,11 @@ class CurlCffiStreamObserverTests(unittest.TestCase):
                 fields for args, fields in diagnostics
                 if args and args[0] == "stream_body_scan_summary"
             ]
-            self.assertEqual(len(summaries), 4)
+            self.assertEqual(len(summaries), 2)
             self.assertTrue(all(item["adapter"] == "curl_cffi" for item in summaries))
-            completed = [item for item in summaries if item["reason"] == "complete"]
-            partial = [item for item in summaries if item["reason"] == "partial"]
-            self.assertEqual(len(completed), 2)
-            self.assertTrue(all(item["bytes_scanned"] == len(body) for item in completed))
-            self.assertTrue(all(item["bytes_scanned"] == 7 for item in partial))
+            self.assertTrue(all(item["bytes_scanned"] == len(body) for item in summaries))
+            self.assertTrue(all("body:explicit" in item["challenge_signals"]
+                                for item in summaries))
             self.assertEqual(sorted(received_paths), ["/async", "/sync"])
         finally:
             curl_requests.Session._request_once = original_sync_once
@@ -7299,6 +7251,75 @@ class CurlCffiStreamObserverTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+
+    def test_response_close_finalizes_partial_sync_and_async_streams(self):
+        import asyncio
+
+        diagnostics = []
+        original_diagnostic = monitor._diagnostic
+        body = b"partial"
+
+        class SyncResponse:
+            _stream = object()
+            headers = {"Content-Type": "text/html; charset=utf-8"}
+            url = "https://example.test/curl-sync-close"
+            status_code = 200
+
+            def iter_content(self, *args, **kwargs):
+                yield body
+                yield b"unread"
+
+            def close(self):
+                self.closed = True
+
+        class AsyncResponse:
+            _stream = object()
+            headers = {"Content-Type": "text/html; charset=utf-8"}
+            url = "https://example.test/curl-async-close"
+            status_code = 200
+
+            async def aiter_content(self, *args, **kwargs):
+                yield body
+                yield b"unread"
+
+            async def aclose(self):
+                self.closed = True
+
+        try:
+            monitor._diagnostic = lambda *args, **kwargs: diagnostics.append(
+                (args, kwargs)
+            )
+            sync_response = SyncResponse()
+            self.assertTrue(monitor._monitor_curl_cffi_stream(sync_response, "GET"))
+            sync_iterator = sync_response.iter_content()
+            self.assertEqual(next(sync_iterator), body)
+            sync_response.close()
+            sync_iterator.close()
+            self.assertTrue(sync_response.closed)
+
+            async def close_async_early():
+                response = AsyncResponse()
+                self.assertTrue(monitor._monitor_curl_cffi_stream(response, "GET"))
+                iterator = response.aiter_content()
+                self.assertEqual(await iterator.__anext__(), body)
+                await response.aclose()
+                await iterator.aclose()
+                self.assertTrue(response.closed)
+
+            asyncio.run(close_async_early())
+
+            summaries = [
+                fields for args, fields in diagnostics
+                if args and args[0] == "stream_body_scan_summary"
+            ]
+            self.assertEqual(len(summaries), 2)
+            self.assertTrue(all(item["adapter"] == "curl_cffi" for item in summaries))
+            self.assertTrue(all(item["reason"] == "partial" for item in summaries))
+            self.assertTrue(all(item["bytes_scanned"] == len(body)
+                                for item in summaries))
+        finally:
+            monitor._diagnostic = original_diagnostic
 
 
 
