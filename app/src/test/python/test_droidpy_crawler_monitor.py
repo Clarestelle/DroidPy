@@ -8641,8 +8641,8 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
             + b'<section><div class="cf-turnstile" data-sitekey="live-key"></div></section>'
         )
         self.assertIsNone(monitor._classify(response(status=200, body=body)))
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 45)
-        self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertNotIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
 
     def test_multiple_weak_provider_signals_never_reach_handoff_threshold(self):
