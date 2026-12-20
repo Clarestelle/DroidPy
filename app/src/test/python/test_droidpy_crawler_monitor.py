@@ -8435,10 +8435,10 @@ class ScrapyTwistedStreamObserverTests(unittest.TestCase):
 class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
     def test_explicit_challenge_overrides_widget_and_mount_container(self):
         body = (
-            b"<main>請完成驗證</main>"
-            b'<div id="tcaptcha"></div>'
-            b'<div class="cf-turnstile" data-sitekey="public-test-key"></div>'
-        )
+            "<main>請完成驗證</main>"
+            '<div id="tcaptcha"></div>'
+            '<div class="cf-turnstile" data-sitekey="public-test-key"></div>'
+        ).encode("utf-8")
         result = monitor._classify(response(status=200, body=body))
 
         self.assertEqual(result, "網站出現人機驗證或安全挑戰")
