@@ -45,7 +45,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("人機驗證", result)
         self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
 
-    def test_challenge_marker_in_large_body_middle_is_not_scanned(self):
+    def test_challenge_marker_in_large_body_middle_is_detected(self):
         body = (
             b"h" * monitor._CHALLENGE_BODY_HEAD_LIMIT
             + b"m" * (128 * 1024)
@@ -54,8 +54,9 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             + b"t" * monitor._CHALLENGE_BODY_TAIL_LIMIT
         )
         result = monitor._classify(response(status=403, body=body))
-        self.assertIsNone(result)
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+        self.assertIn("人機驗證", result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+        self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
 
     def test_urllib_bounded_peek_detects_late_marker_and_replays_full_body(self):
         headers = Message()
