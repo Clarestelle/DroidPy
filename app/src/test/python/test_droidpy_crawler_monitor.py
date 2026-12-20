@@ -5387,6 +5387,116 @@ class HttpxEgressAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "refusing direct connection"):
                 httpx.AsyncClient(trust_env=False)
 
+class AiohttpStreamObserverTests(unittest.TestCase):
+    def test_observer_is_lazy_and_preserves_read_methods(self):
+        class FakeReader:
+            def __init__(self):
+                self.data = bytearray(b"first\\nsecond\\n")
+                self.read_calls = 0
+
+            def at_eof(self):
+                return not self.data
+
+            async def read(self, n=-1):
+                self.read_calls += 1
+                if n < 0:
+                    n = len(self.data)
+                result = bytes(self.data[:n])
+                del self.data[:n]
+                return result
+
+            async def readany(self):
+                return await self.read(-1)
+
+            async def readexactly(self, n):
+                result = await self.read(n)
+                if len(result) != n:
+                    raise asyncio.IncompleteReadError(result, n)
+                return result
+
+            async def readline(self):
+                self.read_calls += 1
+                index = self.data.find(b"\\n")
+                if index < 0:
+                    return await self.read(-1)
+                return await self.read(index + 1)
+
+            async def readuntil(self, separator=b"\\n"):
+                self.read_calls += 1
+                index = self.data.find(separator)
+                if index < 0:
+                    raise asyncio.IncompleteReadError(bytes(self.data), None)
+                return await self.read(index + len(separator))
+
+        reader = FakeReader()
+        observed = monitor._ObservedAiohttpContent(
+            reader, "example.invalid", "GET", 200
+        )
+        self.assertEqual(reader.read_calls, 0)
+        self.assertEqual(observed._scanner._received, 0)
+
+        async def consume():
+            first = await observed.read(5)
+            second = await observed.readline()
+            third = await observed.readuntil(b"\\n")
+            return first, second, third
+
+        result = asyncio.run(consume())
+        self.assertEqual(result, (b"first", b"\\n", b"second\\n"))
+        self.assertEqual(reader.read_calls, 3)
+        self.assertEqual(observed._scanner._received, 12)
+        self.assertTrue(observed._scanner._finished)
+
+    def test_observer_preserves_aiohttp_iterator_shapes(self):
+        class FakeReader:
+            def __init__(self):
+                self.chunks = [b"alpha", b"beta"]
+
+            def at_eof(self):
+                return not self.chunks
+
+            async def iter_chunked(self, n):
+                while self.chunks:
+                    yield self.chunks.pop(0)
+
+            async def iter_any(self):
+                while self.chunks:
+                    yield self.chunks.pop(0)
+
+            async def iter_chunks(self):
+                while self.chunks:
+                    yield self.chunks.pop(0), True
+
+            def __aiter__(self):
+                async def generate():
+                    while self.chunks:
+                        yield self.chunks.pop(0)
+                return generate()
+
+        async def collect(iterator):
+            return [item async for item in iterator]
+
+        for method_name, expected in (
+            ("iter_chunked", [b"alpha", b"beta"]),
+            ("iter_any", [b"alpha", b"beta"]),
+            ("iter_chunks", [(b"alpha", True), (b"beta", True)]),
+            ("__aiter__", [b"alpha", b"beta"]),
+        ):
+            reader = FakeReader()
+            observed = monitor._ObservedAiohttpContent(
+                reader, "example.invalid", "GET", 200
+            )
+            iterator = (
+                observed.__aiter__() if method_name == "__aiter__"
+                else getattr(observed, method_name)(4)
+                if method_name == "iter_chunked"
+                else getattr(observed, method_name)()
+            )
+            self.assertEqual(asyncio.run(collect(iterator)), expected)
+            self.assertEqual(observed._scanner._received, 9)
+            self.assertTrue(observed._scanner._finished)
+
+
 class AiohttpEgressAdapterTests(unittest.TestCase):
     def test_aiohttp_request_routes_real_http_traffic_through_native_proxy(self):
         import aiohttp
