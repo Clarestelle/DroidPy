@@ -2582,7 +2582,7 @@ def _install_httpx():
                 if method not in ("GET", "HEAD", "OPTIONS") or request_has_body:
                     return response
                 if stream:
-                    _monitor_httpx_stream(response, method, "httpx")
+                    _monitor_httpx_stream(response, method, "httpx", httpx)
                     return response
                 if effective_request is None:
                     return response
