@@ -468,6 +468,45 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     result is not None,
                 )
 
+    def test_challenge_and_weak_evidence_remain_distinct_across_http_statuses(self):
+        explicit_body = (
+            b"<html><main>Verify you are human - "
+            b"challenge-platform</main></html>"
+        )
+        weak_body = b"<html><main>Verify you are human</main></html>"
+
+        for status in (200, 403, 404, 429, 503):
+            with self.subTest(status=status, evidence="explicit"):
+                result = monitor._classify(response(
+                    status=status,
+                    body=explicit_body,
+                ))
+                self.assertEqual(
+                    monitor._LOCAL.challenge_classification,
+                    "actual_challenge",
+                )
+                self.assertEqual(
+                    result,
+                    "網站出現人機驗證或安全挑戰",
+                )
+                self.assertGreaterEqual(monitor._LOCAL.challenge_confidence, 80)
+                self.assertEqual(
+                    monitor._LOCAL.classification_reason,
+                    "challenge_marker",
+                )
+
+            with self.subTest(status=status, evidence="generic_weak"):
+                result = monitor._classify(response(
+                    status=status,
+                    body=weak_body,
+                ))
+                self.assertIsNone(result)
+                self.assertEqual(
+                    monitor._LOCAL.challenge_classification,
+                    "generic_weak_signal",
+                )
+                self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+
     def test_http_status_alone_never_creates_challenge_evidence_class(self):
         for status in (200, 403, 429):
             with self.subTest(status=status):
