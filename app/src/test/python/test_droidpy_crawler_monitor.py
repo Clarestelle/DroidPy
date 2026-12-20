@@ -8476,3 +8476,38 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
         )
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
+    def test_hcaptcha_sdk_requires_script_src_on_exact_vendor_host(self):
+        negative_cases = (
+            (
+                "lookalike_hostname",
+                b'<script src="https://js.hcaptcha.com.example.test/1/api.js"></script>',
+            ),
+            (
+                "unrelated_host_with_vendor_path",
+                b'<script src="https://example.test/hcaptcha.com/1/api.js"></script>',
+            ),
+            (
+                "vendor_url_in_plain_prose",
+                b"<p>Documentation: https://js.hcaptcha.com/1/api.js</p>",
+            ),
+        )
+        for name, body in negative_cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
+        positive_cases = (
+            b'<script src="https://js.hcaptcha.com/1/api.js"></script>',
+            b'<script src="https://hcaptcha.com/1/api.js?render=explicit"></script>',
+        )
+        for body in positive_cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ("sdk:hcaptcha.api",))
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("hcaptcha",))
