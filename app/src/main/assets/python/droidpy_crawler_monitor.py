@@ -661,7 +661,7 @@ def _assess_challenge(headers, body, host="", status=0):
         normalized,
     )
     tencent_inline_api = re.search(
-        r"<script\b[^>]*>[\s\S]{0,8192}?\\btencentcaptcha\\s*\\(",
+        r"""<script\b[^>]*>[\s\S]{0,8192}?\btencentcaptcha\s*\(""",
         normalized,
     )
     if tencent_sdk_script or tencent_inline_api:
@@ -671,7 +671,7 @@ def _assess_challenge(headers, body, host="", status=0):
         normalized,
     )
     aliyun_inline_api = re.search(
-        r"<script\b[^>]*>[\s\S]{0,8192}?(?:\\baliyuncaptchaconfig\\b|\\binitaliyuncaptcha\\s*\\(|awsc\\.use\\s*\\(\\s*['"]nc['"])",
+        r"""<script\b[^>]*>[\s\S]{0,8192}?(?:\baliyuncaptchaconfig\b|\binitaliyuncaptcha\s*\(|awsc\.use\s*\(\s*['"]nc['"])""",
         normalized,
     )
     if aliyun_sdk_script or aliyun_inline_api:
