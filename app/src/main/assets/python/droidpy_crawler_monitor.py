@@ -56,6 +56,31 @@ _CHALLENGE_WEAK_MARKERS = (
     "人機驗證", "訪問驗證", "安全检查", "安全验证",
     "人机验证", "访问验证",
 )
+_CHALLENGE_EXPLANATORY_CONTEXT = (
+    "documentation", "developer guide", "integration guide", "tutorial",
+    "sample code", "code example", "for example",
+    "本文介紹", "本文介绍", "用途及常見", "用途及常见",
+    "開發指南", "开发指南", "使用示例", "使用范例",
+    "驗證元件", "验证组件", "常見情境", "常见场景",
+)
+
+
+def _has_explanatory_challenge_context(body):
+    """Identify educational/code contexts that quote challenge wording.
+
+    This only downgrades body-derived text fingerprints. Authoritative response
+    headers remain authoritative, and ordinary widget/vendor attribution is
+    retained for diagnostics.
+    """
+    normalized = str(body or "").lower()
+    if any(marker in normalized for marker in _CHALLENGE_EXPLANATORY_CONTEXT):
+        return True
+    has_example_markup = re.search(
+        r"<(?:pre|code|blockquote)\b", normalized
+    ) is not None
+    return has_example_markup and any(
+        marker in normalized for marker in _CHALLENGE_STRONG_MARKERS
+    )
 _LOGIN_MARKERS = (
     'type="password"', "type='password'", "name=\"password\"",
     "name='password'", "sign in to continue", "log in to continue",
@@ -546,10 +571,12 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("header:imperva.incapsula")
 
     normalized = str(body or "").lower()
+    explanatory_context = _has_explanatory_challenge_context(normalized)
     if _has_f5_shape_script_pair(body):
         signals.append("widget:f5.shape_bot_defense")
-    if ("incapsula incident id" in normalized
-            or "request unsuccessful" in normalized and "incapsula" in normalized):
+    if (not explanatory_context
+            and ("incapsula incident id" in normalized
+                 or "request unsuccessful" in normalized and "incapsula" in normalized)):
         signals.append("body:imperva.incapsula-block")
     if ("cf-turnstile" in normalized
             or "challenges.cloudflare.com/turnstile/" in normalized
@@ -626,7 +653,8 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if baidu_tox_script:
         signals.append("widget:baidu.waf_tox")
-    if ("the requested url was rejected" in normalized
+    if (not explanatory_context
+            and "the requested url was rejected" in normalized
             and ("support id" in normalized or "your support id is" in normalized)):
         signals.append("body:f5.asm-rejection")
         signals.append("body:explicit")
@@ -668,11 +696,8 @@ def _assess_challenge(headers, body, host="", status=0):
         if marker in normalized:
             signals.append(signal)
 
-    # Generic English verification copy is weak on ordinary HTTP 200 pages.
-    # Keep the legacy non-200 signal conservative while requiring a much more
-    # specific press-and-hold phrase for Walmart's HTTP 200 interstitial.
-    if status != 200 and "verify you are human" in normalized:
-        signals.append("body:explicit")
+    # Generic English verification copy remains weak regardless of status.
+    # A 403/429 response does not turn quoted/help text into a challenge.
     walmart_host = host == "walmart.com" or host.endswith(".walmart.com")
     walmart_hold_prompt = (
         "robot or human" in normalized
@@ -681,9 +706,10 @@ def _assess_challenge(headers, body, host="", status=0):
     if status == 200 and walmart_host and walmart_hold_prompt:
         signals.append("body:walmart.human-challenge")
         signals.append("body:explicit")
-    for marker in _CHALLENGE_STRONG_MARKERS:
-        if marker in normalized:
-            signals.append("body:explicit")
+    if not explanatory_context:
+        for marker in _CHALLENGE_STRONG_MARKERS:
+            if marker in normalized:
+                signals.append("body:explicit")
     for marker in _CHALLENGE_WEAK_MARKERS:
         if marker in normalized:
             signals.append("body:generic")

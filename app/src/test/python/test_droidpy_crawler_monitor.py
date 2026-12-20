@@ -1609,6 +1609,65 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertEqual(monitor._LOCAL.challenge_signal_count, 2)
 
+    def test_documentation_and_article_quotes_do_not_become_challenge_pages(self):
+        bodies = (
+            (
+                "traditional_chinese_article",
+                "<article><h1>人機驗證開發指南</h1>"
+                "<p>本文介紹人機驗證的用途及常見情境。</p>"
+                "<p>範例提示：請完成人機驗證後繼續。</p></article>",
+            ),
+            (
+                "english_code_example",
+                "<main><h1>CAPTCHA integration tutorial</h1>"
+                "<p>For example, a challenge page may say:</p>"
+                "<pre><code>Verify you are human - challenge-platform</code></pre>"
+                "</main>",
+            ),
+            (
+                "simplified_chinese_docs",
+                "<article><h1>验证码组件使用示例</h1>"
+                "<p>例如：请完成人机验证后继续。</p>"
+                "<pre>challenge-platform</pre></article>",
+            ),
+        )
+        for name, body in bodies:
+            with self.subTest(name=name):
+                result = monitor._classify(response(
+                    status=200,
+                    body=body.encode("utf-8"),
+                ))
+                self.assertIsNone(result)
+                self.assertNotEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+                self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+                self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
+    def test_generic_verify_phrase_on_forbidden_status_stays_weak(self):
+        result = monitor._classify(response(
+            status=403,
+            body=b"<article><h1>Security documentation</h1>"
+                 b"<p>For example, the browser may say Verify you are human.</p>"
+                 b"</article>",
+        ))
+        self.assertIsNone(result)
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertNotEqual(monitor._LOCAL.classification_reason, "challenge_marker")
+
+    def test_documentation_widget_remains_attribution_only(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<article><h1>Turnstile integration guide</h1>"
+                b"<p>Example widget source:</p>"
+                b'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>'
+                b"<p>Challenge pages may show Verify you are human.</p></article>"
+            ),
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertIn("cloudflare", monitor._LOCAL.challenge_vendors)
+
     def test_explicit_chinese_human_verification_phrase_triggers_challenge(self):
         result = monitor._classify(response(
             status=200,
