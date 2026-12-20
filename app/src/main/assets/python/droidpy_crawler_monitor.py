@@ -790,14 +790,15 @@ def _assess_challenge(headers, body, host="", status=0):
         # SDK downloads and initialization code identify the vendor, but do
         # not establish that a CAPTCHA widget was rendered on this page.
         signals.append("sdk:geetest.api")
+    geetest_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
     geetest_widget = (
         re.search(
-            r"""(?:name|id)\s*=\s*(['"])(?:geetest_challenge|geetest_validate|geetest_seccode)\1""",
-            normalized,
+            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(['"])(?:geetest_challenge|geetest_validate|geetest_seccode)\1[^>]*>""",
+            geetest_markup,
         ) is not None
         or re.search(
-            r"""(?:class|id)\s*=\s*(['"])[^'"]*\bgeetest_holder\b[^'"]*\1""",
-            normalized,
+            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bgeetest_holder\b[^'"]*\1[^>]*>""",
+            geetest_markup,
         ) is not None
     )
     if geetest_widget:

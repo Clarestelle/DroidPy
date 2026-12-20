@@ -1369,6 +1369,23 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     "widget_present",
                 )
 
+    def test_geetest_widget_markers_require_real_matching_elements(self):
+        cases = (
+            b'<script name="geetest_challenge"></script>',
+            b'<p id="geetest_validate"></p>',
+            b'<span class="geetest_holder"></span>',
+            b'<meta class="geetest_holder">',
+            b'<p>name="geetest_seccode"</p>',
+            b'<!-- <input name="geetest_challenge"> -->',
+            b'<!-- <div class="geetest_holder"></div> -->',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                self.assertIsNone(monitor._classify(response(status=200, body=body)))
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+                self.assertNotIn("geetest", monitor._LOCAL.challenge_vendors)
+
     def test_geetest_field_names_in_article_prose_are_not_widget_presence(self):
         result = monitor._classify(response(
             status=200,
