@@ -8431,3 +8431,26 @@ class ScrapyTwistedStreamObserverTests(unittest.TestCase):
             monitor._monitor_scrapy_twisted_stream(response, "GET")
         )
 
+
+class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
+    def test_explicit_challenge_overrides_widget_and_mount_container(self):
+        body = (
+            b"<main>請完成驗證</main>"
+            b'<div id="tcaptcha"></div>'
+            b'<div class="cf-turnstile" data-sitekey="public-test-key"></div>'
+        )
+        result = monitor._classify(response(status=200, body=body))
+
+        self.assertEqual(result, "網站出現人機驗證或安全挑戰")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+        self.assertEqual(
+            monitor._LOCAL.challenge_classification,
+            "actual_challenge",
+        )
+        self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+        self.assertIn("container:tencent.captcha", monitor._LOCAL.challenge_signals)
+        self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
+        self.assertEqual(
+            monitor._LOCAL.challenge_vendors,
+            ("cloudflare", "tencent"),
+        )
