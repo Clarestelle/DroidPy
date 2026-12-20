@@ -6801,3 +6801,70 @@ class CurlCffiStreamObserverTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+
+
+class ScrapyTwistedStreamObserverTests(unittest.TestCase):
+    def test_twisted_deliver_body_scans_consumed_html_without_changing_bytes(self):
+        marker = "请完成验证".encode("utf-8")
+        body = b"A" * (monitor._CHALLENGE_BODY_SCAN_LIMIT + 96 * 1024) + marker
+        received = []
+        diagnostics = []
+
+        class Response:
+            code = 200
+            url = "https://example.test/scrapy-stream"
+            headers = {"Content-Type": b"text/html; charset=utf-8"}
+
+            def deliverBody(self, protocol):
+                class Transport:
+                    pass
+                protocol.makeConnection(Transport())
+                for offset in range(0, len(body), 32 * 1024):
+                    chunk = body[offset:offset + 32 * 1024]
+                    received.append(chunk)
+                    protocol.dataReceived(chunk)
+                protocol.connectionLost(None)
+
+        class ConsumerProtocol:
+            def makeConnection(self, transport):
+                self.transport = transport
+
+            def dataReceived(self, data):
+                self.received = getattr(self, "received", b"") + data
+
+            def connectionLost(self, reason):
+                self.reason = reason
+
+        original_diagnostic = monitor._diagnostic
+        try:
+            monitor._diagnostic = lambda *args, **kwargs: diagnostics.append(
+                (args, kwargs)
+            )
+            response = Response()
+            self.assertTrue(monitor._monitor_scrapy_twisted_stream(response, "GET"))
+            consumer = ConsumerProtocol()
+            response.deliverBody(consumer)
+            self.assertEqual(consumer.received, body)
+            self.assertEqual(b"".join(received), body)
+            stages = [args[0] for args, _ in diagnostics if args]
+            self.assertIn("stream_body_observer_installed", stages)
+            self.assertIn("stream_challenge_body_detected", stages)
+            summary = next(
+                fields for args, fields in diagnostics
+                if args and args[0] == "stream_body_scan_summary"
+            )
+            self.assertEqual(summary["adapter"], "scrapy_twisted")
+            self.assertEqual(summary["bytes_scanned"], len(body))
+            self.assertIn("body:explicit", summary["challenge_signals"])
+        finally:
+            monitor._diagnostic = original_diagnostic
+
+    def test_twisted_non_html_response_is_not_wrapped(self):
+        class Response:
+            headers = {"Content-Type": b"application/json"}
+            deliverBody = lambda self, protocol: None
+
+        self.assertFalse(
+            monitor._monitor_scrapy_twisted_stream(Response(), "GET")
+        )
+

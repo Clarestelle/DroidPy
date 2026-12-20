@@ -2989,6 +2989,81 @@ def _apply_scrapy_twisted_egress(request, proxy_url):
     return prepared
 
 
+
+
+def _monitor_scrapy_twisted_stream(response, method):
+    """Observe Twisted response bytes as the Scrapy consumer receives them."""
+    deliver_body = getattr(response, "deliverBody", None)
+    if not callable(deliver_body) or getattr(response, "_droidpy_stream_observed", False):
+        return False
+    headers = getattr(response, "headers", {})
+    content_type = str(headers.get("Content-Type", b"") or "")
+    if isinstance(headers.get("Content-Type", b""), bytes):
+        content_type = headers.get("Content-Type", b"").decode("latin-1", errors="replace")
+    content_type = content_type.lower()
+    if not (content_type.startswith("text/html")
+            or content_type.startswith("application/xhtml+xml")):
+        return False
+
+    from types import MethodType
+
+    scanner = _ObservedHTTPXStreamBase(
+        response, "scrapy_twisted", _host(str(getattr(response, "url", "") or "")),
+        str(method or "GET").upper(),
+        int(getattr(response, "code", getattr(response, "status", 0)) or 0),
+    )
+
+    class ObservedProtocol:
+        def __init__(self, protocol):
+            self._protocol = protocol
+
+        def __getattr__(self, name):
+            return getattr(self._protocol, name)
+
+        def makeConnection(self, transport):
+            return self._protocol.makeConnection(transport)
+
+        def dataReceived(self, data):
+            scanner._observe(data)
+            return self._protocol.dataReceived(data)
+
+        def connectionLost(self, reason):
+            try:
+                return self._protocol.connectionLost(reason)
+            finally:
+                scanner._finish("exhausted")
+
+    def observed_deliver_body(_response, protocol):
+        scanner._start()
+        try:
+            return deliver_body(ObservedProtocol(protocol))
+        except BaseException as exc:
+            _diagnostic(
+                "stream_read_error", host=scanner._host,
+                method=scanner._method, status=scanner._status,
+                adapter="scrapy_twisted", reason=exc.__class__.__name__,
+            )
+            scanner._finish("read_error")
+            raise
+
+    try:
+        response.deliverBody = MethodType(observed_deliver_body, response)
+        response._droidpy_stream_observed = True
+    except Exception as exc:
+        _diagnostic(
+            "stream_body_observer_unavailable", host=scanner._host,
+            method=scanner._method, status=scanner._status,
+            adapter="scrapy_twisted", reason=exc.__class__.__name__,
+        )
+        return False
+    _diagnostic(
+        "stream_body_observer_installed", host=scanner._host,
+        method=scanner._method, status=scanner._status,
+        adapter="scrapy_twisted",
+    )
+    return True
+
+
 def _install_scrapy_twisted():
     """Monitor Scrapy's default Twisted HTTP/1.1 downloader without script changes."""
     try:
@@ -3143,6 +3218,7 @@ def _install_scrapy_twisted():
                         response.headers.get("cf-mitigated", "")
                     ).lower()
                 }
+                _monitor_scrapy_twisted_stream(response, method)
                 location = header_text(response.headers.get("Location", ""))
                 redirect_history = []
                 if location:
@@ -3158,8 +3234,10 @@ def _install_scrapy_twisted():
                     encoding=getattr(response, "encoding", None) or "utf-8",
                     history=redirect_history,
                 )
+                # Twisted delivers the body later through deliverBody; only
+                # headers may influence handoff before the consumer reads it.
                 decision = _classify(
-                    response_view, inspect_body=True, request_url=request.url
+                    response_view, inspect_body=False, request_url=request.url
                 )
                 if not decision:
                     return response
