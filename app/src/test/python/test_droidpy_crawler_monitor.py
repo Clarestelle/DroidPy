@@ -4777,7 +4777,6 @@ class Urllib3CrawlerAdapterTests(unittest.TestCase):
             self.assertEqual(len(summaries), 1)
             self.assertEqual(summaries[0]["adapter"], "urllib3")
             self.assertEqual(summaries[0]["reason"], "partial")
-        self.assertEqual(summaries[0]["bytes_scanned"], len(b"partial"))
             self.assertEqual(summaries[0]["bytes_scanned"], len(first_chunk))
             self.assertNotIn(
                 "stream_read_error",
@@ -5680,6 +5679,7 @@ class AiohttpStreamObserverTests(unittest.TestCase):
         self.assertEqual(len(summaries), 1)
         self.assertEqual(summaries[0]["adapter"], "aiohttp")
         self.assertEqual(summaries[0]["reason"], "partial")
+        self.assertEqual(summaries[0]["bytes_scanned"], len(b"partial"))
         self.assertFalse(any(
             args and args[0] == "stream_read_error"
             for args, _kwargs in diagnostics
