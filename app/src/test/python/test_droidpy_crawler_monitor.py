@@ -402,6 +402,72 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     expected,
                 )
 
+    def test_classify_reports_evidence_class_for_real_response_shapes(self):
+        cases = (
+            (
+                "vendor_attribution_only",
+                response(
+                    status=200,
+                    headers={"X-KPSDK-CT": "opaque"},
+                    body=b"<html><p>Ordinary account content</p></html>",
+                ),
+                "vendor_attribution",
+                None,
+                35,
+            ),
+            (
+                "verification_widget_present",
+                response(
+                    status=200,
+                    body=(
+                        b'<html><script src="https://challenges.cloudflare.com/'
+                        b'turnstile/v0/api.js"></script><main>Product content</main></html>'
+                    ),
+                ),
+                "widget_present",
+                None,
+                35,
+            ),
+            (
+                "explicit_live_challenge",
+                response(
+                    status=403,
+                    body=(
+                        b"<html><main>Verify you are human - "
+                        b"challenge-platform</main></html>"
+                    ),
+                ),
+                "actual_challenge",
+                "網站出現人機驗證或安全挑戰",
+                90,
+            ),
+            (
+                "generic_explanatory_copy",
+                response(
+                    status=200,
+                    body=(
+                        "本文介紹人機驗證與訪問驗證的用途及常見情境。"
+                    ).encode("utf-8"),
+                ),
+                "generic_weak_signal",
+                None,
+                45,
+            ),
+        )
+        for name, response_obj, expected_classification, expected_result, confidence in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response_obj)
+                self.assertEqual(
+                    monitor._LOCAL.challenge_classification,
+                    expected_classification,
+                )
+                self.assertEqual(result, expected_result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, confidence)
+                self.assertEqual(
+                    monitor._LOCAL.challenge_classification == "actual_challenge",
+                    result is not None,
+                )
+
     def test_http_status_alone_never_creates_challenge_evidence_class(self):
         for status in (200, 403, 429):
             with self.subTest(status=status):
