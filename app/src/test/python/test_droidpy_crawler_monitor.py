@@ -5495,6 +5495,84 @@ class AiohttpStreamObserverTests(unittest.TestCase):
             self.assertTrue(observed._scanner._finished)
 
 
+    def test_real_client_response_payload_wrapper_preserves_read_cache(self):
+        import aiohttp
+        from aiohttp import web
+
+        body = (
+            b"<html><body>"
+            + "请完成".encode("utf-8")
+            + "验证".encode("utf-8")
+            + b"</body></html>"
+        )
+        runner = web.AppRunner(web.Application())
+
+        async def handler(request):
+            response = web.StreamResponse(
+                status=200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+            )
+            await response.prepare(request)
+            await response.write(body[:18])
+            await response.write(body[18:31])
+            await response.write(body[31:])
+            await response.write_eof()
+            return response
+
+        runner.app.router.add_get("/stream", handler)
+        original_request = aiohttp.ClientSession._request
+        original_send = aiohttp.ClientRequest.send
+        diagnostics = []
+
+        async def run_case():
+            await runner.setup()
+            try:
+                site = web.TCPSite(runner, "127.0.0.1", 0)
+                await site.start()
+                port = site._server.sockets[0].getsockname()[1]
+                with (
+                    mock.patch.object(monitor, "_browser_state", return_value=None),
+                    mock.patch.object(monitor, "_fetch_egress_proxy_url", return_value=None),
+                    mock.patch.object(monitor, "_diagnostic",
+                                       side_effect=lambda *args, **kwargs: diagnostics.append((args, kwargs))),
+                ):
+                    monitor._PAUSE_EVENT.set()
+                    self.assertTrue(monitor._install_aiohttp())
+                    async with aiohttp.ClientSession(trust_env=False) as session:
+                        response = await session.get(
+                            "http://127.0.0.1:%d/stream" % port
+                        )
+                        self.assertEqual(response.status, 200)
+                        wrapped_content = response.content
+                        self.assertIsInstance(
+                            wrapped_content, monitor._ObservedAiohttpContent
+                        )
+                        self.assertIsNone(response._body)
+                        received = await response.read()
+                        self.assertEqual(received, body)
+                        self.assertEqual(response._body, body)
+                        self.assertEqual(wrapped_content._scanner._received, len(body))
+                        self.assertTrue(wrapped_content._scanner._finished)
+                        self.assertIsInstance(response.content, bytes)
+            finally:
+                await runner.cleanup()
+
+        try:
+            asyncio.run(run_case())
+        finally:
+            if getattr(aiohttp.ClientSession._request, "_droidpy_crawler_wrapped", False):
+                aiohttp.ClientSession._request = original_request
+            if getattr(aiohttp.ClientRequest.send, "_droidpy_cookie_scoped", False):
+                aiohttp.ClientRequest.send = original_send
+            monitor._PAUSE_EVENT.set()
+            monitor._LOCAL.inside = False
+
+        self.assertTrue(any(
+            args and args[0] == "stream_challenge_body_detected"
+            for args, _kwargs in diagnostics
+        ))
+
+
 class AiohttpEgressAdapterTests(unittest.TestCase):
     def test_aiohttp_request_routes_real_http_traffic_through_native_proxy(self):
         import aiohttp
