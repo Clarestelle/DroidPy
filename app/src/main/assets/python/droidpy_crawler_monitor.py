@@ -755,8 +755,11 @@ def _assess_challenge(headers, body, host="", status=0):
     if f5_rejection:
         signals.append("body:f5.asm-rejection")
         signals.append("body:explicit")
-    if ("js.hcaptcha.com/1/api.js" in normalized
-            or "hcaptcha.com/1/api.js" in normalized):
+    hcaptcha_sdk = re.search(
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:js\.)?hcaptcha\.com/1/api\.js(?:[?#][^'"]*)?\1""",
+        normalized,
+    ) is not None
+    if hcaptcha_sdk:
         signals.append("sdk:hcaptcha.api")
     if ("h-captcha-response" in normalized
             or re.search(
