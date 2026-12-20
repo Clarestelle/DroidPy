@@ -3419,31 +3419,6 @@ def _monitor_urllib3_stream(response, method):
             scanner._finish("read_error")
             raise
 
-    original_read1 = getattr(response, "read1", None)
-    if callable(original_read1):
-        def observed_read1(_response, *args, **kwargs):
-            scanner._start()
-            try:
-                data = original_read1(*args, **kwargs)
-                if data:
-                    scanner._observe(data)
-                else:
-                    scanner._finish("exhausted")
-                return data
-            except BaseException as exc:
-                _diagnostic(
-                    "stream_read_error", host=scanner._host,
-                    method=scanner._method, status=scanner._status,
-                    adapter="urllib3", reason=exc.__class__.__name__,
-                )
-                scanner._finish("read_error")
-                raise
-
-        try:
-            response.read1 = MethodType(observed_read1, response)
-        except Exception:
-            pass
-
     try:
         response.read = MethodType(observed_read, response)
         response._droidpy_stream_observed = True

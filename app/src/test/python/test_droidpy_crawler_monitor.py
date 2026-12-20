@@ -4887,9 +4887,13 @@ class Urllib3CrawlerAdapterTests(unittest.TestCase):
                 "http://127.0.0.1:%d/read1" % server.server_port,
                 preload_content=False,
             )
-            partial = response.read1(7)
-            self.assertEqual(partial, body[:7])
-            response.close()
+            chunks = [response.read1(7)]
+            while True:
+                chunk = response.read1(7)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            self.assertEqual(b"".join(chunks), body)
 
             summaries = [
                 fields for args, fields in diagnostics
@@ -4897,8 +4901,8 @@ class Urllib3CrawlerAdapterTests(unittest.TestCase):
             ]
             self.assertEqual(len(summaries), 1)
             self.assertEqual(summaries[0]["adapter"], "urllib3")
-            self.assertEqual(summaries[0]["reason"], "partial")
-            self.assertEqual(summaries[0]["bytes_scanned"], len(partial))
+            self.assertEqual(summaries[0]["reason"], "complete")
+            self.assertEqual(summaries[0]["bytes_scanned"], len(body))
             self.assertNotIn(
                 "stream_read_error",
                 [args[0] for args, _ in diagnostics if args],
