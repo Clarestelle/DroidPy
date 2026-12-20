@@ -2373,16 +2373,26 @@ class _ObservedHTTPXAsyncStream(_ObservedHTTPXStreamBase):
             self._finish("consumer_stopped")
 
 
-def _monitor_httpx_stream(response, method, adapter):
-    """Wrap a live HTTPX stream without reading ahead or changing yielded bytes."""
+def _monitor_httpx_stream(response, method, adapter, httpx):
+    """Wrap a live HTTPX stream while preserving its runtime stream protocol."""
     source = getattr(response, "stream", None)
     if source is None or getattr(source, "_droidpy_observed_stream", False):
         return False
+    is_async = callable(getattr(source, "__aiter__", None))
     wrapper_type = (
-        _ObservedHTTPXAsyncStream
-        if callable(getattr(source, "__aiter__", None))
-        else _ObservedHTTPXSyncStream
+        _ObservedHTTPXAsyncStream if is_async else _ObservedHTTPXSyncStream
     )
+    protocol_type = getattr(
+        httpx, "AsyncByteStream" if is_async else "SyncByteStream", None
+    )
+    if protocol_type is not None and not issubclass(wrapper_type, protocol_type):
+        # HTTPX Response.close/aclose validates stream protocol with isinstance,
+        # not structural checks. Keep the scanner wrapper a real protocol subtype.
+        wrapper_type = type(
+            "_DroidPyObservedHTTPX%sStream" % ("Async" if is_async else "Sync"),
+            (wrapper_type, protocol_type),
+            {},
+        )
     wrapped = wrapper_type(
         source, adapter, _host(str(getattr(response, "url", "") or "")),
         method, int(getattr(response, "status_code", 0) or 0),
@@ -2475,7 +2485,7 @@ def _install_httpx():
                 if method not in ("GET", "HEAD", "OPTIONS") or request_has_body:
                     return response
                 if stream:
-                    _monitor_httpx_stream(response, method, "httpx")
+                    _monitor_httpx_stream(response, method, "httpx", httpx)
                     return response
                 if effective_request is None:
                     return response
