@@ -72,6 +72,79 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("人機驗證", decision)
         self.assertEqual(response_obj.read(), body)
 
+    def test_urllib_read1_replays_peeked_prefix_and_scans_stream(self):
+        headers = Message()
+        headers["Content-Type"] = "text/html; charset=utf-8"
+        marker = "请完成验证".encode("utf-8")
+        body = (
+            b"A" * (monitor._CHALLENGE_BODY_SCAN_LIMIT + 16 * 1024)
+            + marker
+            + b"B" * 64
+        )
+        response_obj = urllib.response.addinfourl(
+            io.BytesIO(body), headers, "https://example.test/read1"
+        )
+        response_obj.code = 200
+        response_obj.url = "https://example.test/read1"
+        self.assertTrue(callable(response_obj.read1))
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            self.assertIsNone(monitor._urllib_response_decision(response_obj))
+            received = bytearray()
+            while True:
+                chunk = response_obj.read1(4096)
+                if not chunk:
+                    break
+                received.extend(chunk)
+            self.assertEqual(bytes(received), body)
+
+        self.assertTrue(any(
+            call.args and call.args[0] == "stream_challenge_body_detected"
+            for call in diagnostic.call_args_list
+        ))
+        summaries = [
+            call.kwargs for call in diagnostic.call_args_list
+            if call.args and call.args[0] == "stream_body_scan_summary"
+        ]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(summaries[0]["bytes_scanned"], len(body))
+
+    def test_urllib_readinto1_replays_peeked_prefix_and_scans_stream(self):
+        headers = Message()
+        headers["Content-Type"] = "text/html; charset=utf-8"
+        marker = "请完成验证".encode("utf-8")
+        body = (
+            b"A" * (monitor._CHALLENGE_BODY_SCAN_LIMIT + 16 * 1024)
+            + marker
+            + b"B" * 64
+        )
+        response_obj = urllib.response.addinfourl(
+            io.BytesIO(body), headers, "https://example.test/readinto1"
+        )
+        response_obj.code = 200
+        response_obj.url = "https://example.test/readinto1"
+        self.assertTrue(callable(response_obj.readinto1))
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            self.assertIsNone(monitor._urllib_response_decision(response_obj))
+            received = bytearray()
+            buffer = bytearray(4096)
+            while True:
+                count = response_obj.readinto1(buffer)
+                if not count:
+                    break
+                received.extend(buffer[:count])
+            self.assertEqual(bytes(received), body)
+
+        self.assertTrue(any(
+            call.args and call.args[0] == "stream_challenge_body_detected"
+            for call in diagnostic.call_args_list
+        ))
+        summaries = [
+            call.kwargs for call in diagnostic.call_args_list
+            if call.args and call.args[0] == "stream_body_scan_summary"
+        ]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(summaries[0]["bytes_scanned"], len(body))
+
     def test_urllib_stream_scans_middle_and_prefix_boundary_without_consuming_body(self):
         headers = Message()
         headers["Content-Type"] = "text/html; charset=utf-8"

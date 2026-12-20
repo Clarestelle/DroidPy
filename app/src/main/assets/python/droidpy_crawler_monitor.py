@@ -1164,16 +1164,28 @@ def _response_url(response):
 
 class _ReplayReader:
     """Replay inspected decoded bytes before continuing the original response API."""
-    def __init__(self, prefix, read, readline):
+    def __init__(self, prefix, read, readline, read1=None):
         self._prefix = io.BytesIO(prefix)
         self._read = read
         self._readline = readline
+        self._read1 = read1 if callable(read1) else read
 
     def read(self, size=-1):
         if size is None or size < 0:
             return self._prefix.read() + self._read()
         head = self._prefix.read(size)
         return head if len(head) == size else head + self._read(size - len(head))
+
+    def read1(self, size=-1):
+        if size is None or size < 0:
+            return self._prefix.read() + self._read1()
+        head = self._prefix.read(size)
+        return head if len(head) == size else head + self._read1(size - len(head))
+
+    def readinto1(self, buffer):
+        data = self.read1(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
 
     def readline(self, size=-1):
         if size == 0:
@@ -1216,6 +1228,7 @@ def _peek_urllib_body(response, limit=_CHALLENGE_BODY_SCAN_LIMIT):
     # (for example, hexadecimal chunk lengths) to the user's script.
     read = getattr(response, "read", None)
     readline = getattr(response, "readline", None)
+    read1 = getattr(response, "read1", None)
     if not callable(read) or not callable(readline):
         return b""
     try:
@@ -1224,10 +1237,13 @@ def _peek_urllib_body(response, limit=_CHALLENGE_BODY_SCAN_LIMIT):
         return b""
     if isinstance(prefix, str):
         prefix = prefix.encode("utf-8", errors="replace")
-    replay = _ReplayReader(prefix or b"", read, readline)
+    replay = _ReplayReader(prefix or b"", read, readline, read1=read1)
     # Keep response.fp untouched so urllib retains ownership of the original
     # stream, chunk decoder, close semantics, and other response internals.
-    for name in ("read", "readline", "readinto", "readlines"):
+    replay_methods = ("read", "readline", "readinto", "readlines")
+    if callable(read1):
+        replay_methods += ("read1", "readinto1")
+    for name in replay_methods:
         try:
             setattr(response, name, getattr(replay, name))
         except Exception:
@@ -1281,7 +1297,7 @@ def _monitor_urllib_stream(response, method="GET", initial_bytes=0,
     """
     if getattr(response, "_droidpy_urllib_stream_metrics", False):
         return
-    names = ("read", "readline", "readinto", "readlines")
+    names = ("read", "read1", "readline", "readinto", "readinto1", "readlines")
     originals = {
         name: getattr(response, name, None)
         for name in names
