@@ -554,6 +554,10 @@ def _assess_challenge(headers, body, host="", status=0):
             or "challenges.cloudflare.com/turnstile/" in normalized
             or "cf-turnstile-response" in normalized):
         signals.append("widget:cloudflare.turnstile")
+    if ("google.com/recaptcha/enterprise.js" in normalized
+            or "recaptcha.net/recaptcha/enterprise.js" in normalized
+            or "grecaptcha.enterprise" in normalized):
+        signals.append("widget:google.recaptcha_enterprise")
     if ("g-recaptcha" in normalized
             or "google.com/recaptcha/api.js" in normalized
             or "recaptcha.net/recaptcha/api.js" in normalized
