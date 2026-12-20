@@ -760,6 +760,12 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             b"<p>The captcha-element node is reserved for Aliyun CAPTCHA.</p>",
             b"<code>&lt;div id='tcaptcha'&gt;</code>",
             b"<code>&lt;div id='captcha-element'&gt;</code>",
+            b'<div data-id="tcaptcha"></div>',
+            b'<div aria-id="tcaptcha"></div>',
+            b'<div data-id="captcha-element"></div>',
+            b'<div aria-id="captcha-element"></div>',
+            b'<span id="tcaptcha"></span>',
+            b'<span id="captcha-element"></span>',
         )
         for body in cases:
             with self.subTest(body=body):
