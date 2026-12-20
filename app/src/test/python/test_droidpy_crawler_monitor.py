@@ -3102,6 +3102,38 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             "challenge_marker",
         )
 
+    def test_ordinary_account_dashboard_with_kasada_header_is_attribution_only(self):
+        dashboard = response(
+            status=200,
+            url="https://example.test/account/overview",
+            headers={"X-KPSDK-CT": "opaque"},
+            body=(
+                b"<html><nav>Account settings Orders Help Center</nav>"
+                b"<main><h1>Welcome back</h1><p>Your recent orders and saved "
+                b"addresses are shown here.</p>"
+                b"<aside>For help with a verification prompt on another page, "
+                b"see the account security guide.</aside></main></html>"
+            ),
+        )
+
+        result = monitor._classify(
+            dashboard,
+            request_url="https://example.test/account/overview",
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(
+            monitor._LOCAL.challenge_classification,
+            "vendor_attribution",
+        )
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("kasada",))
+        self.assertNotEqual(
+            monitor._LOCAL.classification_reason,
+            "challenge_marker",
+        )
+        self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
+
     def test_generic_captcha_word_in_normal_html_does_not_trigger_handoff(self):
         self.assertIsNone(monitor._classify(response(
             status=200,
