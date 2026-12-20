@@ -685,19 +685,34 @@ def _assess_challenge(headers, body, host="", status=0):
                 normalized,
             )):
         signals.append("widget:hcaptcha.challenge")
-    if ("static.geetest.com/static/js/gt.js" in normalized
-            or "static.geetest.com/static/js/gt.0.5.0.js" in normalized
-            or "static.geetest.com/v4/gt4.js" in normalized
-            or "gcaptcha4.geetest.com" in normalized
-            or "gcaptcha4.geevisit.com" in normalized
-            or "gcaptcha4.gsensebot.com" in normalized
-            or "static.geevisit.com" in normalized
-            or "initgeetest(" in normalized
-            or "initgeetest4(" in normalized
-            or "geetest_challenge" in normalized
-            or "geetest_validate" in normalized
-            or "geetest_seccode" in normalized
-            or "geetest_holder" in normalized):
+    geetest_sdk = (
+        "static.geetest.com/static/js/gt.js" in normalized
+        or "static.geetest.com/static/js/gt.0.5.0.js" in normalized
+        or "static.geetest.com/v4/gt4.js" in normalized
+        or "gcaptcha4.geetest.com" in normalized
+        or "gcaptcha4.geevisit.com" in normalized
+        or "gcaptcha4.gsensebot.com" in normalized
+        or "static.geevisit.com" in normalized
+        or re.search(
+            r"<script\b[^>]*>[\s\S]{0,8192}?\binitgeetest4?\s*\(",
+            normalized,
+        ) is not None
+    )
+    if geetest_sdk:
+        # SDK downloads and initialization code identify the vendor, but do
+        # not establish that a CAPTCHA widget was rendered on this page.
+        signals.append("sdk:geetest.api")
+    geetest_widget = (
+        re.search(
+            r"""(?:name|id)\s*=\s*(['"])(?:geetest_challenge|geetest_validate|geetest_seccode)\1""",
+            normalized,
+        ) is not None
+        or re.search(
+            r"""(?:class|id)\s*=\s*(['"])[^'"]*\bgeetest_holder\b[^'"]*\1""",
+            normalized,
+        ) is not None
+    )
+    if geetest_widget:
         signals.append("widget:geetest.challenge")
     if _KASADA_BODY_MARKER.search(normalized):
         signals.append("body:kasada.kpsdk")

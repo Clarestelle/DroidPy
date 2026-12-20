@@ -982,6 +982,26 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     monitor._LOCAL.challenge_signals,
                 )
 
+    def test_geetest_field_names_in_article_prose_are_not_widget_presence(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<main><h1>Integration notes</h1>"
+                b"<p>The geetest_challenge and geetest_validate fields "
+                b"are returned by the example API.</p></main>"
+            ),
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+        self.assertEqual(
+            monitor._challenge_classification(
+                monitor._LOCAL.challenge_confidence,
+                monitor._LOCAL.challenge_signals,
+            ),
+            "no_signal",
+        )
+
     def test_geetest_versioned_script_names_on_unrelated_hosts_are_ignored(self):
         cases = (
             b'<script src="https://example.com/static/js/gt.0.5.0.js"></script>',
