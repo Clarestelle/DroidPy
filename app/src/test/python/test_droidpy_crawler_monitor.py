@@ -8616,6 +8616,34 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
             ("cloudflare", "tencent"),
         )
 
+    def test_widget_markup_in_explanatory_examples_is_suppressed_per_marker(self):
+        examples = (
+            b"<main><h1>Developer guide</h1><p>For example:</p>"
+            b'<div class="g-recaptcha" data-sitekey="public-key"></div></main>',
+            b"<main><h1>Integration guide</h1><p>Example widget:</p>"
+            b'<div class="h-captcha" data-sitekey="public-key"></div></main>',
+            b"<main><h1>Documentation</h1><p>For example:</p>"
+            b'<input name="geetest_challenge"></main>',
+            b"<main><h1>Developer guide</h1><p>For example:</p>"
+            b'<div class="cf-turnstile" data-sitekey="public-key"></div></main>',
+        )
+        for body in examples:
+            with self.subTest(body=body):
+                self.assertIsNone(monitor._classify(response(status=200, body=body)))
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+
+    def test_live_widget_is_not_suppressed_by_an_unrelated_example(self):
+        body = (
+            b"<main><h1>Developer guide</h1><p>For example:</p>"
+            b'<div class="g-recaptcha"></div></main>'
+            b'<section><div class="cf-turnstile" data-sitekey="live-key"></div></section>'
+        )
+        self.assertIsNone(monitor._classify(response(status=200, body=body)))
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 45)
+        self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
+        self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
+
     def test_multiple_weak_provider_signals_never_reach_handoff_threshold(self):
         body = (
             b'<div id="tcaptcha"></div>'

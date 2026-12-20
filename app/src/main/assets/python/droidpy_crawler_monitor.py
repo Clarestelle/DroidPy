@@ -91,6 +91,16 @@ def _has_explanatory_challenge_context(body, marker_start):
     return has_educational_context and has_example_context
 
 
+def _has_unsuppressed_markup_match(body, patterns):
+    """Check each widget marker independently against nearby explanatory copy."""
+    normalized = str(body or "").lower()
+    for pattern in patterns:
+        for match in re.finditer(pattern, normalized):
+            if not _has_explanatory_challenge_context(normalized, match.start()):
+                return True
+    return False
+
+
 _LOGIN_MARKERS = (
     'type="password"', "type='password'", "name=\"password\"",
     "name='password'", "sign in to continue", "log in to continue",
@@ -598,15 +608,12 @@ def _assess_challenge(headers, body, host="", status=0):
     if turnstile_sdk:
         signals.append("sdk:cloudflare.turnstile")
     turnstile_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
-    turnstile_widget = (
-        re.search(
+    turnstile_widget = _has_unsuppressed_markup_match(
+        turnstile_markup,
+        (
             r"""<div\b[^>]*\s(?:class|id)\s*=\s*(?:(['"])[^'"]*\bcf-turnstile\b[^'"]*\1|cf-turnstile(?=[\s/>]))[^>]*>""",
-            turnstile_markup,
-        ) is not None
-        or re.search(
             r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(?:(['"])cf-turnstile-response\1|cf-turnstile-response(?=[\s/>]))[^>]*>""",
-            turnstile_markup,
-        ) is not None
+        ),
     )
     if turnstile_widget:
         signals.append("widget:cloudflare.turnstile")
@@ -640,15 +647,12 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if recaptcha_sdk:
         signals.append("sdk:google.recaptcha")
-    recaptcha_widget = (
-        re.search(
+    recaptcha_widget = _has_unsuppressed_markup_match(
+        recaptcha_markup,
+        (
             r"""<div\b[^>]*\s(?:class|id)\s*=\s*(?:(['"])[^'"]*\bg-recaptcha\b[^'"]*\1|g-recaptcha(?=[\s/>]))[^>]*>""",
-            recaptcha_markup,
-        ) is not None
-        or re.search(
             r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(?:(['"])g-recaptcha-response\1|g-recaptcha-response(?=[\s/>]))[^>]*>""",
-            recaptcha_markup,
-        ) is not None
+        ),
     )
     if recaptcha_widget:
         widget_signal = (
@@ -776,15 +780,12 @@ def _assess_challenge(headers, body, host="", status=0):
     if hcaptcha_sdk:
         signals.append("sdk:hcaptcha.api")
     hcaptcha_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
-    hcaptcha_widget = (
-        re.search(
+    hcaptcha_widget = _has_unsuppressed_markup_match(
+        hcaptcha_markup,
+        (
             r"""<div\b[^>]*\s(?:class|id)\s*=\s*(?:(['"])[^'"]*\bh-captcha\b[^'"]*\1|h-captcha(?=[\s/>]))[^>]*>""",
-            hcaptcha_markup,
-        ) is not None
-        or re.search(
             r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(?:(['"])h-captcha-response\1|h-captcha-response(?=[\s/>]))[^>]*>""",
-            hcaptcha_markup,
-        ) is not None
+        ),
     )
     if hcaptcha_widget:
         signals.append("widget:hcaptcha.challenge")
@@ -802,15 +803,12 @@ def _assess_challenge(headers, body, host="", status=0):
         # not establish that a CAPTCHA widget was rendered on this page.
         signals.append("sdk:geetest.api")
     geetest_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
-    geetest_widget = (
-        re.search(
+    geetest_widget = _has_unsuppressed_markup_match(
+        geetest_markup,
+        (
             r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(?:(['"])(?:geetest_challenge|geetest_validate|geetest_seccode)\1|(?:geetest_challenge|geetest_validate|geetest_seccode)(?=[\s/>]))[^>]*>""",
-            geetest_markup,
-        ) is not None
-        or re.search(
             r"""<div\b[^>]*\s(?:class|id)\s*=\s*(?:(['"])[^'"]*\bgeetest_holder\b[^'"]*\1|geetest_holder(?=[\s/>]))[^>]*>""",
-            geetest_markup,
-        ) is not None
+        ),
     )
     if geetest_widget:
         signals.append("widget:geetest.challenge")
