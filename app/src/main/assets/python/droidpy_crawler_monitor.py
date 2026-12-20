@@ -2857,7 +2857,7 @@ def _install_aiohttp():
                             content is not None
                             and not isinstance(content, _ObservedAiohttpContent)
                         ):
-                            response._payload = _ObservedAiohttpContent(
+                            response.content = _ObservedAiohttpContent(
                                 content, _host(target_url), request_method, status
                             )
                             _diagnostic(
