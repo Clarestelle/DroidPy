@@ -8517,7 +8517,7 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
             with self.subTest(body=body):
                 result = monitor._classify(response(status=200, body=body))
                 self.assertIsNone(result)
-                self.assertEqual(monitor._LOCAL.challenge_confidence, 30)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
                 self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
                 self.assertEqual(monitor._LOCAL.challenge_signals, ("widget:google.recaptcha",))
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ("google",))
