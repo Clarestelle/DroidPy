@@ -3050,11 +3050,16 @@ def _monitor_scrapy_twisted_stream(response, method):
                 if not completed:
                     try:
                         from twisted.internet.error import ConnectionDone
+                        from twisted.web.client import ResponseDone
+
                         checker = getattr(reason, "check", None)
-                        completed = bool(
-                            checker(ConnectionDone) if callable(checker)
-                            else isinstance(getattr(reason, "value", None), ConnectionDone)
-                        )
+                        if callable(checker):
+                            completed = bool(checker(ResponseDone, ConnectionDone))
+                        else:
+                            reason_value = getattr(reason, "value", reason)
+                            completed = isinstance(
+                                reason_value, (ResponseDone, ConnectionDone)
+                            )
                     except Exception:
                         completed = False
                 scanner._finish("exhausted" if completed else "consumer_stopped")

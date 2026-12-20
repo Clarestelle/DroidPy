@@ -7121,19 +7121,28 @@ class ScrapyTwistedStreamObserverTests(unittest.TestCase):
 
     def test_twisted_connection_loss_reason_distinguishes_complete_and_partial(self):
         from twisted.internet.error import ConnectionDone
+        from twisted.web.client import ResponseDone
+        from twisted.web.http import PotentialDataLoss
         from twisted.web.http_headers import Headers
 
         class Failure:
-            def __init__(self, completed):
-                self.completed = completed
+            def __init__(self, value):
+                self.value = value
 
             def check(self, *error_types):
-                return ConnectionDone if self.completed and ConnectionDone in error_types else None
+                return next(
+                    (error_type for error_type in error_types
+                     if isinstance(self.value, error_type)),
+                    None,
+                )
 
         for reason, expected in (
             (None, "complete"),
-            (Failure(True), "complete"),
-            (Failure(False), "partial"),
+            (Failure(ConnectionDone()), "complete"),
+            (Failure(ResponseDone()), "complete"),
+            (ResponseDone(), "complete"),
+            (Failure(PotentialDataLoss()), "partial"),
+            (Failure(RuntimeError("connection lost")), "partial"),
         ):
             diagnostics = []
 
