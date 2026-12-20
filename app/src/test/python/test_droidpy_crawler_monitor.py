@@ -72,6 +72,84 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("人機驗證", decision)
         self.assertEqual(response_obj.read(), body)
 
+    def test_urllib_stream_scans_middle_and_prefix_boundary_without_consuming_body(self):
+        headers = Message()
+        headers["Content-Type"] = "text/html; charset=utf-8"
+        marker = b"Verify you are human"
+        body = (
+            b"A" * (monitor._CHALLENGE_BODY_SCAN_LIMIT - 9)
+            + marker
+            + b"B" * (220 * 1024)
+            + marker
+            + b"C" * (80 * 1024)
+        )
+        response_obj = urllib.response.addinfourl(
+            io.BytesIO(body), headers, "https://example.test/stream"
+        )
+        response_obj.code = 200
+        response_obj.url = "https://example.test/stream"
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            self.assertIsNone(monitor._urllib_response_decision(response_obj))
+            received = bytearray()
+            while True:
+                chunk = response_obj.read(4096)
+                if not chunk:
+                    break
+                received.extend(chunk)
+            self.assertEqual(bytes(received), body)
+
+        detected = [
+            call.kwargs for call in diagnostic.call_args_list
+            if call.args and call.args[0] == "stream_challenge_body_detected"
+        ]
+        self.assertTrue(detected)
+        self.assertTrue(any(
+            item["adapter"] == "urllib"
+            and item["challenge_confidence"] >= 80
+            and "body:explicit" in item["challenge_signals"]
+            for item in detected
+        ))
+        summaries = [
+            call.kwargs for call in diagnostic.call_args_list
+            if call.args and call.args[0] == "stream_body_scan_summary"
+        ]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(summaries[0]["adapter"], "urllib")
+        self.assertEqual(summaries[0]["bytes_scanned"], len(body))
+        self.assertGreaterEqual(summaries[0]["windows_scanned"], 2)
+
+    def test_urllib_stream_readinto_scans_body_and_preserves_bytes(self):
+        headers = Message()
+        headers["Content-Type"] = "text/html; charset=utf-8"
+        body = (
+            b"A" * (monitor._CHALLENGE_BODY_SCAN_LIMIT + 32 * 1024)
+            + b"Verify you are human"
+            + b"B" * 32
+        )
+        response_obj = urllib.response.addinfourl(
+            io.BytesIO(body), headers, "https://example.test/readinto"
+        )
+        response_obj.code = 200
+        response_obj.url = "https://example.test/readinto"
+        with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            self.assertIsNone(monitor._urllib_response_decision(response_obj))
+            received = bytearray(len(body))
+            count = response_obj.readinto(received)
+            self.assertEqual(count, len(body))
+            self.assertEqual(bytes(received), body)
+            self.assertEqual(response_obj.readinto(bytearray(1)), 0)
+
+        self.assertTrue(any(
+            call.args and call.args[0] == "stream_challenge_body_detected"
+            for call in diagnostic.call_args_list
+        ))
+        summaries = [
+            call.kwargs for call in diagnostic.call_args_list
+            if call.args and call.args[0] == "stream_body_scan_summary"
+        ]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(summaries[0]["bytes_scanned"], len(body))
+
     def test_kasada_sdk_fingerprint_is_attribution_only(self):
         result = monitor._classify(response(
             status=200,

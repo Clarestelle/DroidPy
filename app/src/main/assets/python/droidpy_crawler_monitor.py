@@ -1235,7 +1235,7 @@ def _peek_urllib_body(response, limit=_CHALLENGE_BODY_SCAN_LIMIT):
     return prefix or b""
 
 
-def _urllib_response_decision(response, request_url=None):
+def _urllib_response_decision(response, request_url=None, method="GET"):
     status = _response_status(response)
     url = _response_url(response)
     headers = getattr(response, "headers", {}) or {}
@@ -1255,11 +1255,231 @@ def _urllib_response_decision(response, request_url=None):
     view.encoding = "utf-8"
     view.history = ()
     decision = _classify(view, inspect_body=should_inspect, request_url=request_url)
+    if should_inspect:
+        _monitor_urllib_stream(
+            response,
+            method=method,
+            initial_bytes=len(body),
+            initial_confidence=getattr(_LOCAL, "challenge_confidence", 0),
+            initial_signals=getattr(_LOCAL, "challenge_signals", ()),
+        )
     if should_inspect and not decision:
         _diagnostic("response_not_challenge", host=_host(url), status=status,
                     reason=getattr(_LOCAL, "classification_reason", "no_match"), adapter="urllib")
     return decision
 
+
+
+def _monitor_urllib_stream(response, method="GET", initial_bytes=0,
+                           initial_confidence=0, initial_signals=()):
+    """Classify bytes as urllib callers consume them, without pre-reading more.
+
+    The bounded prefix was already inspected before the response was returned.
+    Subsequent bytes are scanned in overlapping windows as the caller reads;
+    late discoveries are diagnostic-only because the caller already owns the
+    response and its bytes must never be replaced or consumed by this monitor.
+    """
+    if getattr(response, "_droidpy_urllib_stream_metrics", False):
+        return
+    names = ("read", "readline", "readinto", "readlines")
+    originals = {
+        name: getattr(response, name, None)
+        for name in names
+    }
+    if not callable(originals["read"]):
+        return
+
+    url = _response_url(response)
+    host = _host(url)
+    status = _response_status(response)
+    headers = getattr(response, "headers", {}) or {}
+    try:
+        content_length = int(headers.get("Content-Length"))
+        if content_length < 0:
+            content_length = None
+    except (TypeError, ValueError):
+        content_length = None
+
+    started = None
+    received = max(0, int(initial_bytes or 0))
+    chunks = 0
+    finished = False
+    scan_window_size = 64 * 1024
+    scan_overlap = 8 * 1024
+    scan_step = scan_window_size - scan_overlap
+    scan_buffer = bytearray()
+    scan_windows = 0
+    scan_best_confidence = max(0, min(int(initial_confidence or 0), 100))
+    scan_best_signals = tuple(initial_signals or ())
+
+    def start_stream():
+        nonlocal started
+        if started is not None:
+            return
+        started = time.monotonic()
+        _diagnostic(
+            "stream_read_started", host=host, method=method, status=status,
+            adapter="urllib", content_length=content_length,
+        )
+
+    def inspect_window(window):
+        nonlocal scan_windows, scan_best_confidence, scan_best_signals
+        if not window:
+            return
+        scan_windows += 1
+        try:
+            text = bytes(window).decode("utf-8", errors="ignore").lower()
+            confidence, signals, _ = _assess_challenge(
+                {}, text, host=host, status=status
+            )
+        except Exception as exc:
+            _diagnostic(
+                "stream_body_scan_error", host=host, method=method,
+                status=status, adapter="urllib",
+                reason=exc.__class__.__name__,
+            )
+            return
+        if confidence > scan_best_confidence:
+            scan_best_confidence = confidence
+            scan_best_signals = tuple(signals)
+        if confidence >= 80:
+            _diagnostic(
+                "stream_challenge_body_detected",
+                host=host, method=method, status=status, adapter="urllib",
+                challenge_confidence=confidence,
+                challenge_signal_count=len(signals),
+                challenge_signals=",".join(signals),
+            )
+
+    def observe(data):
+        nonlocal received, chunks
+        if not data:
+            return data
+        if isinstance(data, memoryview):
+            data = data.tobytes()
+        elif isinstance(data, bytearray):
+            data = bytes(data)
+        if not isinstance(data, bytes):
+            return data
+        received += len(data)
+        chunks += 1
+        offset = 0
+        while offset < len(data):
+            available = scan_window_size - len(scan_buffer)
+            take = min(available, len(data) - offset)
+            scan_buffer.extend(data[offset:offset + take])
+            offset += take
+            if len(scan_buffer) == scan_window_size:
+                inspect_window(scan_buffer)
+                del scan_buffer[:scan_step]
+        return data
+
+    def finish(reason):
+        nonlocal finished
+        if finished:
+            return
+        if scan_buffer:
+            inspect_window(scan_buffer)
+            scan_buffer.clear()
+        finished = True
+        elapsed = int((time.monotonic() - started) * 1000) if started is not None else 0
+        _diagnostic(
+            "stream_body_scan_summary",
+            host=host, method=method, status=status, adapter="urllib",
+            reason="complete" if reason == "exhausted" else "partial",
+            bytes_scanned=received, windows_scanned=scan_windows,
+            challenge_confidence=scan_best_confidence,
+            challenge_signal_count=len(scan_best_signals),
+            challenge_signals=",".join(scan_best_signals),
+            elapsed_ms=elapsed,
+        )
+
+    def make_reader(original):
+        def monitored(*args, **kwargs):
+            start_stream()
+            try:
+                data = original(*args, **kwargs)
+            except Exception as exc:
+                _diagnostic(
+                    "stream_read_error", host=host, method=method,
+                    status=status, adapter="urllib",
+                    reason=exc.__class__.__name__,
+                    bytes_received=received, chunk_count=chunks,
+                    content_length=content_length,
+                )
+                finish("read_error")
+                raise
+            if isinstance(data, list):
+                for item in data:
+                    observe(item)
+                if not data:
+                    finish("exhausted")
+                return data
+            if isinstance(data, int):
+                # readinto() returns a byte count; inspect only bytes written.
+                if data > 0 and args:
+                    observe(memoryview(args[0])[:data])
+                elif data == 0:
+                    finish("exhausted")
+                return data
+            observe(data)
+            if not data:
+                finish("exhausted")
+            return data
+        return monitored
+
+    wrappers = {}
+    for name, original in originals.items():
+        if callable(original):
+            wrappers[name] = make_reader(original)
+
+    original_close = getattr(response, "close", None)
+    def monitored_close(*args, **kwargs):
+        try:
+            if callable(original_close):
+                return original_close(*args, **kwargs)
+            return None
+        finally:
+            finish("consumer_stopped")
+
+    # Seed only the overlap from the already-inspected prefix. This detects a
+    # marker split exactly across the prefix/stream boundary without rescanning
+    # or retaining the entire prefix a second time.
+    if initial_bytes:
+        # _peek_urllib_body keeps the inspected prefix on the replay reader.
+        replay = getattr(response, "read", None)
+        owner = getattr(replay, "__self__", None)
+        prefix_stream = getattr(owner, "_prefix", None)
+        if prefix_stream is not None:
+            try:
+                position = prefix_stream.tell()
+                prefix_stream.seek(0)
+                seed = prefix_stream.read(scan_overlap)
+                prefix_stream.seek(position)
+                if len(seed) > scan_overlap:
+                    seed = seed[-scan_overlap:]
+                scan_buffer.extend(seed)
+            except Exception:
+                pass
+
+    try:
+        for name, wrapper in wrappers.items():
+            setattr(response, name, wrapper)
+        if callable(original_close):
+            response.close = monitored_close
+        response._droidpy_urllib_stream_metrics = True
+    except Exception:
+        for name, original in originals.items():
+            if callable(original):
+                try:
+                    setattr(response, name, original)
+                except Exception:
+                    pass
+        if callable(original_close):
+            try:
+                response.close = original_close
+            except Exception:
+                pass
 
 def _copy_urllib_request_with_browser_state(request):
     import urllib.request
@@ -1487,7 +1707,7 @@ def _install_urllib():
             except urllib.error.HTTPError as error:
                 if method not in ("GET", "HEAD", "OPTIONS") or getattr(request, "data", None) is not None:
                     raise
-                decision = _urllib_response_decision(error, request_url=request.full_url)
+                decision = _urllib_response_decision(error, request_url=request.full_url, method=method)
                 if not decision:
                     raise
                 target_url = _response_url(error)
@@ -1515,7 +1735,7 @@ def _install_urllib():
 
             if method not in ("GET", "HEAD", "OPTIONS") or getattr(request, "data", None) is not None:
                 return response
-            decision = _urllib_response_decision(response, request_url=request.full_url)
+            decision = _urllib_response_decision(response, request_url=request.full_url, method=method)
             if not decision:
                 return response
             target_url = _response_url(response)
