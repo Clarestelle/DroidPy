@@ -656,23 +656,35 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append(widget_signal)
     # Mainland China CAPTCHA provider SDKs. These fingerprints identify
     # vendor/API availability only; they do not prove a rendered widget or active challenge.
-    if ("turing.captcha.qcloud.com/tjcaptcha.js" in normalized
-            or "turing.captcha.qcloud.com/tcaptcha.js" in normalized
-            or "tjncaptcha-global.js" in normalized
-            or "tcaptcha-global.js" in normalized
-            or "tencentcaptcha" in normalized):
+    tencent_sdk_script = re.search(
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:turing\.captcha\.qcloud\.com|ca\.turing\.captcha\.qcloud\.com)/[^'"]*(?:tj|tc)captcha(?:-global)?\.js(?:[?#][^'"]*)?\1""",
+        normalized,
+    )
+    tencent_inline_api = re.search(
+        r"<script\b[^>]*>[\s\S]{0,8192}?\\btencentcaptcha\\s*\\(",
+        normalized,
+    )
+    if tencent_sdk_script or tencent_inline_api:
         signals.append("sdk:tencent.captcha")
-    if ("o.alicdn.com/captcha-frontend/aliyuncaptcha/aliyuncaptcha.js" in normalized
-            or "aliyuncaptchaconfig" in normalized
-            or "initaliyuncaptcha" in normalized
-            or "g.alicdn.com/awsc/awsc/awsc.js" in normalized
-            or 'awsc.use("nc"' in normalized):
+    aliyun_sdk_script = re.search(
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:o\.alicdn\.com/captcha-frontend/aliyuncaptcha/aliyuncaptcha\.js|g\.alicdn\.com/awsc/awsc/awsc\.js)(?:[?#][^'"]*)?\1""",
+        normalized,
+    )
+    aliyun_inline_api = re.search(
+        r"<script\b[^>]*>[\s\S]{0,8192}?(?:\\baliyuncaptchaconfig\\b|\\binitaliyuncaptcha\\s*\\(|awsc\\.use\\s*\\(\\s*['"]nc['"])",
+        normalized,
+    )
+    if aliyun_sdk_script or aliyun_inline_api:
         signals.append("sdk:aliyun.captcha")
-    if ("cdn.dingxiang-inc.com/ctu-group/captcha-ui/" in normalized
-            or "dx-captcha-script" in normalized
-            or "cap.dingxiang-inc.com" in normalized
-            or "static.dingxiang-inc.com" in normalized
-            or "constid.dingxiang-inc.com" in normalized):
+    dingxiang_sdk_script = re.search(
+        r"""<script\b(?=[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:cdn\.dingxiang-inc\.com/ctu-group/captcha-ui/|cap\.dingxiang-inc\.com/|static\.dingxiang-inc\.com/|constid\.dingxiang-inc\.com/)[^'"]*\1)[^>]*>""",
+        normalized,
+    )
+    dingxiang_script_id = re.search(
+        r"""<script\b(?=[^>]*\bid\s*=\s*(['"])dx-captcha-script\1)[^>]*>""",
+        normalized,
+    )
+    if dingxiang_sdk_script or dingxiang_script_id:
         signals.append("sdk:dingxiang.captcha")
     if re.search(
             r"""<script\b[^>]*\bsrc\s*=\s*([\'"])(?:https?:)?//cstaticdun\.126\.net/load\.min\.js(?:[?#][^\'"]*)?\1""",

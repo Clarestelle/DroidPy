@@ -738,6 +738,22 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 b"<p>Documentation mentions initNECaptcha as an example API.</p>",
             ),
             (
+                "tencent_constructor_name_in_ordinary_prose",
+                b"<p>Documentation example: TencentCaptcha(appId, callback, options).</p>",
+            ),
+            (
+                "aliyun_initializer_name_in_ordinary_prose",
+                b"<p>Use initAliyunCaptcha after configuring the page.</p>",
+            ),
+            (
+                "dingxiang_sdk_url_in_ordinary_prose",
+                b"<p>See https://cdn.dingxiang-inc.com/ctu-group/captcha-ui/v5/index.js.</p>",
+            ),
+            (
+                "dingxiang_script_id_as_plain_text",
+                b"<p>The dx-captcha-script element is used by the integration.</p>",
+            ),
+            (
                 "provider_names_in_ordinary_prose",
                 b"<p>Tencent Cloud, Alibaba Cloud, Dingxiang, and NetEase CAPTCHA services.</p>",
             ),
