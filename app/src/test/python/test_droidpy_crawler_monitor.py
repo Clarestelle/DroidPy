@@ -5817,6 +5817,7 @@ class AiohttpStreamObserverTests(unittest.TestCase):
 
         runner.app.router.add_get("/release", handler)
         runner.app.router.add_get("/close", handler)
+        runner.app.router.add_get("/context", handler)
         original_request = aiohttp.ClientSession._request
         original_send = aiohttp.ClientRequest.send
         diagnostics = []
@@ -5838,10 +5839,20 @@ class AiohttpStreamObserverTests(unittest.TestCase):
                     monitor._PAUSE_EVENT.set()
                     self.assertTrue(monitor._install_aiohttp())
                     async with aiohttp.ClientSession(trust_env=False) as session:
-                        for path in ("release", "close"):
-                            response = await session.get(
-                                "http://127.0.0.1:%d/%s" % (port, path)
-                            )
+                        for path in ("release", "close", "context"):
+                            url = "http://127.0.0.1:%d/%s" % (port, path)
+                            if path == "context":
+                                async with session.get(url) as response:
+                                    observed = response.content
+                                    self.assertIsInstance(
+                                        observed, monitor._ObservedAiohttpContent
+                                    )
+                                    self.assertEqual(
+                                        await observed.read(7), payload[:7]
+                                    )
+                                self.assertTrue(observed._scanner._finished)
+                                continue
+                            response = await session.get(url)
                             observed = response.content
                             self.assertIsInstance(
                                 observed, monitor._ObservedAiohttpContent
@@ -5856,7 +5867,7 @@ class AiohttpStreamObserverTests(unittest.TestCase):
                     fields for args, fields in diagnostics
                     if args and args[0] == "stream_body_scan_summary"
                 ]
-                self.assertEqual(len(summaries), 2)
+                self.assertEqual(len(summaries), 3)
                 self.assertTrue(all(item["reason"] == "partial" for item in summaries))
                 self.assertTrue(all(item["bytes_scanned"] == 7 for item in summaries))
             finally:
