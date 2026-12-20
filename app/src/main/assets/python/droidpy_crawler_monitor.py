@@ -2230,8 +2230,8 @@ def _copy_httpx_request_with_browser_state(request, httpx, include_cookies=True)
 
 
 
-class _ObservedHTTPXStream:
-    """Observe HTTPX stream chunks lazily while preserving caller byte flow."""
+class _ObservedHTTPXStreamBase:
+    """Shared bounded scanner for lazily observed HTTPX response chunks."""
 
     def __init__(self, source, adapter, host, method, status):
         self._source = source
@@ -2255,7 +2255,6 @@ class _ObservedHTTPXStream:
         if self._started:
             return
         self._started = True
-        self._started_at = time.monotonic()
         _diagnostic("stream_read_started", host=self._host,
                     method=self._method, status=self._status,
                     adapter=self._adapter)
@@ -2319,24 +2318,14 @@ class _ObservedHTTPXStream:
                         challenge_signal_count=len(self._best_signals),
                         challenge_signals=",".join(self._best_signals))
 
+
+class _ObservedHTTPXSyncStream(_ObservedHTTPXStreamBase):
+    """HTTPX sync stream wrapper; intentionally exposes no async protocol."""
+
     def __iter__(self):
         self._start()
         try:
             for chunk in self._source:
-                self._observe(chunk)
-                yield chunk
-            self._finish("exhausted")
-        except Exception as exc:
-            _diagnostic("stream_read_error", host=self._host,
-                        method=self._method, status=self._status,
-                        adapter=self._adapter, reason=exc.__class__.__name__)
-            self._finish("read_error")
-            raise
-
-    async def __aiter__(self):
-        self._start()
-        try:
-            async for chunk in self._source:
                 self._observe(chunk)
                 yield chunk
             self._finish("exhausted")
@@ -2356,14 +2345,29 @@ class _ObservedHTTPXStream:
         finally:
             self._finish("consumer_stopped")
 
+
+class _ObservedHTTPXAsyncStream(_ObservedHTTPXStreamBase):
+    """HTTPX async stream wrapper; intentionally exposes no sync protocol."""
+
+    async def __aiter__(self):
+        self._start()
+        try:
+            async for chunk in self._source:
+                self._observe(chunk)
+                yield chunk
+            self._finish("exhausted")
+        except Exception as exc:
+            _diagnostic("stream_read_error", host=self._host,
+                        method=self._method, status=self._status,
+                        adapter=self._adapter, reason=exc.__class__.__name__)
+            self._finish("read_error")
+            raise
+
     async def aclose(self):
         try:
             close = getattr(self._source, "aclose", None)
             if callable(close):
                 return await close()
-            close = getattr(self._source, "close", None)
-            if callable(close):
-                return close()
             return None
         finally:
             self._finish("consumer_stopped")
@@ -2374,7 +2378,12 @@ def _monitor_httpx_stream(response, method, adapter):
     source = getattr(response, "stream", None)
     if source is None or getattr(source, "_droidpy_observed_stream", False):
         return False
-    wrapped = _ObservedHTTPXStream(
+    wrapper_type = (
+        _ObservedHTTPXAsyncStream
+        if callable(getattr(source, "__aiter__", None))
+        else _ObservedHTTPXSyncStream
+    )
+    wrapped = wrapper_type(
         source, adapter, _host(str(getattr(response, "url", "") or "")),
         method, int(getattr(response, "status_code", 0) or 0),
     )
