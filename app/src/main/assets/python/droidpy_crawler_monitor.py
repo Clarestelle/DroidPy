@@ -2657,6 +2657,9 @@ class _ObservedAiohttpContent:
         try:
             result = await getattr(self._source, name)(*args)
         except Exception as exc:
+            partial = getattr(exc, "partial", None)
+            if isinstance(partial, (bytes, bytearray, memoryview)):
+                self._scanner._observe(partial)
             _diagnostic(
                 "stream_read_error", host=self._scanner._host,
                 method=self._scanner._method, status=self._scanner._status,
@@ -2854,7 +2857,7 @@ def _install_aiohttp():
                             content is not None
                             and not isinstance(content, _ObservedAiohttpContent)
                         ):
-                            response._body = _ObservedAiohttpContent(
+                            response._payload = _ObservedAiohttpContent(
                                 content, _host(target_url), request_method, status
                             )
                             _diagnostic(
