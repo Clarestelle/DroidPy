@@ -987,22 +987,22 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             (
                 "tencent",
                 b'<script>/* provider bootstrap without API */</script>'
-                b'<script>new TencentCaptcha(appId, callback, {})</script>',
+                b'<p>new TencentCaptcha(appId, callback, {})</p>',
             ),
             (
                 "aliyun",
                 b'<script>/* provider bootstrap without API */</script>'
-                b'<script>window.initAliyunCaptcha({});</script>',
+                b'<p>window.initAliyunCaptcha({});</p>',
             ),
             (
                 "baidu_afd",
                 b'<script>/* provider bootstrap without API */</script>'
-                b'<script>BiocFacade.createCaptcha({});</script>',
+                b'<p>BiocFacade.createCaptcha({});</p>',
             ),
             (
                 "baidu_waf_nox",
                 b'<script>/* provider bootstrap without API */</script>'
-                b'<script>window.__noximd = {};</script>',
+                b'<p>window.__noximd = {};</p>',
             ),
         )
         for name, body in cases:

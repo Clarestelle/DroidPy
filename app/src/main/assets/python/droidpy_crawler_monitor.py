@@ -684,7 +684,7 @@ def _assess_challenge(headers, body, host="", status=0):
         provider_markup,
     )
     aliyun_inline_api = any(
-        re.search(r"(?:\baliyuncaptchaconfig\b|\binitaliyuncaptcha\s*\(|awsc\.use\s*\(\s*['"]nc['"])", script_body[:8192])
+        re.search(r"""(?:\baliyuncaptchaconfig\b|\binitaliyuncaptcha\s*\(|awsc\.use\s*\(\s*[\'"]nc[\'"])""", script_body[:8192])
         for script_body in provider_script_bodies
     )
     if aliyun_sdk_script or aliyun_inline_api:
