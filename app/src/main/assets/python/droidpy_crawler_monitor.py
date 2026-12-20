@@ -623,7 +623,10 @@ def _assess_challenge(headers, body, host="", status=0):
             r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:www\.)?recaptcha\.net/recaptcha/enterprise\.js(?:[?#][^'"]*)?\1""",
             normalized,
         ) is not None
-        or "grecaptcha.enterprise" in normalized
+        or re.search(
+            r"<script\b[^>]*>[\s\S]{0,8192}?\bgrecaptcha\.enterprise\b",
+            normalized,
+        ) is not None
     )
     if recaptcha_enterprise_sdk:
         signals.append("sdk:google.recaptcha_enterprise")

@@ -381,7 +381,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         )
         result = monitor._classify(response(status=200, body=body))
         self.assertIsNone(result)
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 45)
         self.assertEqual(monitor._LOCAL.challenge_vendors, ("google",))
         self.assertIn(
             "sdk:google.recaptcha_enterprise",
@@ -494,7 +494,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 35,
             ),
             (
-                "verification_widget_present",
+                "turnstile_sdk_attribution_only",
                 response(
                     status=200,
                     body=(
@@ -502,7 +502,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                         b'turnstile/v0/api.js"></script><main>Product content</main></html>'
                     ),
                 ),
-                "widget_present",
+                "vendor_attribution",
                 None,
                 35,
             ),
@@ -593,13 +593,13 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
                 self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
 
-    def test_widget_plus_forbidden_status_stays_widget_presence_not_challenge(self):
+    def test_turnstile_sdk_plus_forbidden_status_stays_vendor_attribution(self):
         result = monitor._classify(response(
             status=403,
             body=b'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>',
         ))
         self.assertIsNone(result)
-        self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+        self.assertEqual(monitor._LOCAL.challenge_classification, "vendor_attribution")
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertIn("cloudflare", monitor._LOCAL.challenge_vendors)
 
@@ -1997,7 +1997,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             ),
         ))
         self.assertIsNone(result)
-        self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+        self.assertEqual(monitor._LOCAL.challenge_classification, "vendor_attribution")
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertIn("cloudflare", monitor._LOCAL.challenge_vendors)
 
@@ -3288,7 +3288,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(
             monitor._LOCAL.challenge_classification,
-            "widget_present",
+            "vendor_attribution",
         )
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertIn("cloudflare", monitor._LOCAL.challenge_vendors)
@@ -3346,7 +3346,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         ))
 
         self.assertIsNone(result)
-        self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+        self.assertEqual(monitor._LOCAL.challenge_classification, "vendor_attribution")
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertEqual(
             set(monitor._LOCAL.challenge_vendors),
