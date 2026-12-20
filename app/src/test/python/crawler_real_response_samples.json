@@ -10,7 +10,8 @@
   "required_boundaries": [
     "large_body_middle_marker",
     "large_body_tail_marker",
-    "streaming_body_not_consumed"
+    "streaming_body_incremental_observation",
+    "streaming_body_not_preconsumed"
   ],
   "privacy": {
     "retain": [

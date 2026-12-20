@@ -5855,6 +5855,12 @@ class RealResponseSampleManifestTests(unittest.TestCase):
 
     def test_manifest_schema_and_provenance_are_valid(self):
         self.assertEqual(self.manifest.get("schema_version"), 1)
+        self.assertTrue({
+            "large_body_middle_marker",
+            "large_body_tail_marker",
+            "streaming_body_incremental_observation",
+            "streaming_body_not_preconsumed",
+        }.issubset(set(self.manifest.get("required_boundaries", []))))
         self.assertEqual(
             set(self.manifest.get("required_kinds", [])),
             self.ALLOWED_KINDS,
