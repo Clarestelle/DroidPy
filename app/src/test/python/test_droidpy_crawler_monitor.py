@@ -5553,7 +5553,7 @@ class AiohttpStreamObserverTests(unittest.TestCase):
                         self.assertEqual(response._body, body)
                         self.assertEqual(wrapped_content._scanner._received, len(body))
                         self.assertTrue(wrapped_content._scanner._finished)
-                        self.assertIsInstance(response.content, bytes)
+                        self.assertIs(response.content, wrapped_content)
             finally:
                 await runner.cleanup()
 
