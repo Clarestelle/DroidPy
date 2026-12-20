@@ -609,18 +609,20 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if turnstile_widget:
         signals.append("widget:cloudflare.turnstile")
+    # Exclude commented documentation/examples from SDK attribution too.
+    recaptcha_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
     recaptcha_enterprise_sdk = (
         re.search(
             r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:www\.)?google\.com/recaptcha/enterprise\.js(?:[?#][^'"]*)?\1""",
-            normalized,
+            recaptcha_markup,
         ) is not None
         or re.search(
             r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:www\.)?recaptcha\.net/recaptcha/enterprise\.js(?:[?#][^'"]*)?\1""",
-            normalized,
+            recaptcha_markup,
         ) is not None
         or re.search(
             r"<script\b[^>]*>[\s\S]{0,8192}?\bgrecaptcha\.enterprise\b",
-            normalized,
+            recaptcha_markup,
         ) is not None
     )
     if recaptcha_enterprise_sdk:
@@ -628,17 +630,15 @@ def _assess_challenge(headers, body, host="", status=0):
     recaptcha_sdk = (
         re.search(
             r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:www\.)?google\.com/recaptcha/api\.js(?:[?#][^'"]*)?\1""",
-            normalized,
+            recaptcha_markup,
         ) is not None
         or re.search(
             r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:www\.)?recaptcha\.net/recaptcha/api\.js(?:[?#][^'"]*)?\1""",
-            normalized,
+            recaptcha_markup,
         ) is not None
     )
     if recaptcha_sdk:
         signals.append("sdk:google.recaptcha")
-    # Ignore commented-out examples: they are not rendered DOM elements.
-    recaptcha_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
     recaptcha_widget = (
         re.search(
             r"""<[a-z][^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bg-recaptcha\b[^'"]*\1[^>]*>""",

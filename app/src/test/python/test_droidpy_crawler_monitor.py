@@ -393,6 +393,50 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         )
         self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
 
+    def test_google_recaptcha_sdk_and_widget_classification_stays_distinct(self):
+        cases = (
+            (
+                "ordinary_sdk_and_widget",
+                b'<script src="https://www.google.com/recaptcha/api.js"></script>'
+                b'<div class="g-recaptcha" data-sitekey="public-key"></div>',
+                "sdk:google.recaptcha",
+                "widget:google.recaptcha",
+            ),
+            (
+                "commented_enterprise_sdk_does_not_relabel_ordinary_widget",
+                b'<!-- <script src="https://www.google.com/recaptcha/enterprise.js"></script> -->'
+                b'<div class="g-recaptcha" data-sitekey="public-key"></div>',
+                None,
+                "widget:google.recaptcha",
+            ),
+            (
+                "commented_enterprise_api_does_not_relabel_ordinary_widget",
+                b'<!-- <script>grecaptcha.enterprise.execute("public-key");</script> -->'
+                b'<div class="g-recaptcha" data-sitekey="public-key"></div>',
+                None,
+                "widget:google.recaptcha",
+            ),
+        )
+        for name, body, expected_sdk, expected_widget in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+                self.assertIn(expected_widget, monitor._LOCAL.challenge_signals)
+                if expected_sdk:
+                    self.assertIn(expected_sdk, monitor._LOCAL.challenge_signals)
+                else:
+                    self.assertNotIn(
+                        "sdk:google.recaptcha_enterprise",
+                        monitor._LOCAL.challenge_signals,
+                    )
+                self.assertNotIn(
+                    "widget:google.recaptcha_enterprise",
+                    monitor._LOCAL.challenge_signals,
+                )
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("google",))
+                self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+
     def test_google_recaptcha_sdk_or_api_names_in_prose_are_not_widgets(self):
         cases = (
             b'<p>Google reCAPTCHA uses google.com/recaptcha/api.js.</p>',
