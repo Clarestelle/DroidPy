@@ -978,8 +978,44 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ("geetest",))
                 self.assertIn(
+                    "sdk:geetest.api",
+                    monitor._LOCAL.challenge_signals,
+                )
+                self.assertNotIn(
                     "widget:geetest.challenge",
                     monitor._LOCAL.challenge_signals,
+                )
+                self.assertEqual(
+                    monitor._challenge_classification(
+                        monitor._LOCAL.challenge_confidence,
+                        monitor._LOCAL.challenge_signals,
+                    ),
+                    "vendor_attribution",
+                )
+
+    def test_geetest_rendered_dom_markers_are_widget_presence_only(self):
+        cases = (
+            b'<div class="geetest_holder"></div>',
+            b'<input type="hidden" name="geetest_challenge">',
+            b'<input type="hidden" id="geetest_validate">',
+            b'<input name="geetest_seccode">',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("geetest",))
+                self.assertIn(
+                    "widget:geetest.challenge",
+                    monitor._LOCAL.challenge_signals,
+                )
+                self.assertEqual(
+                    monitor._challenge_classification(
+                        monitor._LOCAL.challenge_confidence,
+                        monitor._LOCAL.challenge_signals,
+                    ),
+                    "widget_present",
                 )
 
     def test_geetest_field_names_in_article_prose_are_not_widget_presence(self):
