@@ -3134,6 +3134,34 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         )
         self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
 
+    def test_rate_limited_help_page_with_vendor_and_widget_stays_non_challenge(self):
+        result = monitor._classify(response(
+            status=429,
+            url="https://example.test/help/account-rate-limits",
+            headers={
+                "X-KPSDK-CT": "opaque",
+                "Retry-After": "30",
+            },
+            body=(
+                b"<html><main><h1>Account rate limits</h1>"
+                b"<p>Security check information and verification widget guidance.</p>"
+                b'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>'
+                b"</main></html>"
+            ),
+        ))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertEqual(
+            set(monitor._LOCAL.challenge_vendors),
+            {"cloudflare", "kasada"},
+        )
+        self.assertEqual(
+            monitor._LOCAL.classification_reason,
+            "http_429_rate_limited",
+        )
+
     def test_generic_captcha_word_in_normal_html_does_not_trigger_handoff(self):
         self.assertIsNone(monitor._classify(response(
             status=200,
