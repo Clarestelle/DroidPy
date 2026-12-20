@@ -3467,6 +3467,92 @@ def _install_urllib3():
     return bool(manager_ready or pool_ready)
 
 
+
+
+def _monitor_curl_cffi_stream(response, method):
+    """Observe curl_cffi HTML streams only as the caller consumes their chunks."""
+    stream = getattr(response, "_stream", None)
+    if stream is None or getattr(response, "_droidpy_stream_observed", False):
+        return False
+    headers = getattr(response, "headers", {})
+    content_type = _header_value(headers, "content-type")
+    if not (content_type.startswith("text/html")
+            or content_type.startswith("application/xhtml+xml")):
+        return False
+
+    from types import MethodType
+
+    scanner = _ObservedHTTPXStreamBase(
+        stream, "curl_cffi", _host(str(getattr(response, "url", "") or "")),
+        str(method or "GET").upper(),
+        int(getattr(response, "status_code", 0) or 0),
+    )
+    installed = False
+    original_iter = getattr(response, "iter_content", None)
+    if callable(original_iter):
+        def observed_iter_content(_response, *args, **kwargs):
+            scanner._start()
+            try:
+                for chunk in original_iter(*args, **kwargs):
+                    scanner._observe(chunk)
+                    yield chunk
+                scanner._finish("exhausted")
+            except GeneratorExit:
+                scanner._finish("consumer_stopped")
+                raise
+            except BaseException as exc:
+                _diagnostic(
+                    "stream_read_error", host=scanner._host,
+                    method=scanner._method, status=scanner._status,
+                    adapter="curl_cffi", reason=exc.__class__.__name__,
+                )
+                scanner._finish("read_error")
+                raise
+
+        try:
+            response.iter_content = MethodType(observed_iter_content, response)
+            installed = True
+        except Exception:
+            pass
+
+    original_async_iter = getattr(response, "aiter_content", None)
+    if callable(original_async_iter):
+        async def observed_aiter_content(_response, *args, **kwargs):
+            import asyncio
+            scanner._start()
+            try:
+                async for chunk in original_async_iter(*args, **kwargs):
+                    scanner._observe(chunk)
+                    yield chunk
+                scanner._finish("exhausted")
+            except (GeneratorExit, asyncio.CancelledError):
+                scanner._finish("consumer_stopped")
+                raise
+            except BaseException as exc:
+                _diagnostic(
+                    "stream_read_error", host=scanner._host,
+                    method=scanner._method, status=scanner._status,
+                    adapter="curl_cffi", reason=exc.__class__.__name__,
+                )
+                scanner._finish("read_error")
+                raise
+
+        try:
+            response.aiter_content = MethodType(observed_aiter_content, response)
+            installed = True
+        except Exception:
+            pass
+
+    if installed:
+        response._droidpy_stream_observed = True
+        _diagnostic(
+            "stream_body_observer_installed", host=scanner._host,
+            method=scanner._method, status=scanner._status,
+            adapter="curl_cffi",
+        )
+    return installed
+
+
 def _install_curl_cffi():
     """Apply URL-scoped WebView cookies to curl_cffi sync and async sessions.
 
@@ -3785,6 +3871,8 @@ def _install_curl_cffi():
                         hop_args[0] = None
 
             response = run_chain()
+            if stream:
+                _monitor_curl_cffi_stream(response, method)
             if getattr(_LOCAL, "curl_cffi_handoff_retry", False):
                 return response
             if str(method or "GET").upper() not in ("GET", "HEAD", "OPTIONS") or request_has_body:
@@ -3957,6 +4045,8 @@ def _install_curl_cffi():
                         hop_args[0] = None
 
             response = await run_chain()
+            if stream:
+                _monitor_curl_cffi_stream(response, method)
             if async_retry_guard.get():
                 return response
             if str(method or "GET").upper() not in ("GET", "HEAD", "OPTIONS") or request_has_body:

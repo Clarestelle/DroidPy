@@ -6711,3 +6711,93 @@ class RealResponseSampleManifestTests(unittest.TestCase):
             0,
             "A normal, attribution-only, or widget page must never trigger handoff.",
         )
+
+
+class CurlCffiStreamObserverTests(unittest.TestCase):
+    def test_sync_and_async_html_streams_are_observed_without_changing_bytes(self):
+        import asyncio
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from curl_cffi import requests as curl_requests
+
+        marker = "请完成验证".encode("utf-8")
+        body = (
+            b"<html><body>" + b"A" * (
+                monitor._CHALLENGE_BODY_SCAN_LIMIT + 96 * 1024
+            ) + marker + b"</body></html>"
+        )
+        received_paths = []
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                received_paths.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                for offset in range(0, len(body), 32 * 1024):
+                    self.wfile.write(body[offset:offset + 32 * 1024])
+                    self.wfile.flush()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        original_sync_once = curl_requests.Session._request_once
+        original_async_once = curl_requests.AsyncSession._request_once
+        original_diagnostic = monitor._diagnostic
+        diagnostics = []
+        base = "http://127.0.0.1:%d" % server.server_port
+
+        try:
+            monitor._PAUSE_EVENT.set()
+            monitor._diagnostic = lambda *args, **kwargs: diagnostics.append(
+                (args, kwargs)
+            )
+            self.assertTrue(monitor._install_curl_cffi())
+
+            with curl_requests.Session() as session:
+                response = session.get(base + "/sync", stream=True)
+                self.assertIsNotNone(response._stream)
+                received = b"".join(response.iter_content())
+                self.assertEqual(received, body)
+
+            async def read_async():
+                async with curl_requests.AsyncSession() as session:
+                    response = await session.get(base + "/async", stream=True)
+                    self.assertIsNotNone(response._stream)
+                    chunks = []
+                    async for chunk in response.aiter_content():
+                        chunks.append(chunk)
+                    self.assertEqual(b"".join(chunks), body)
+
+            asyncio.run(read_async())
+
+            stages = [item[0][0] for item in diagnostics if item[0]]
+            self.assertGreaterEqual(
+                stages.count("stream_body_observer_installed"), 2
+            )
+            self.assertGreaterEqual(
+                stages.count("stream_challenge_body_detected"), 2
+            )
+            summaries = [
+                fields for args, fields in diagnostics
+                if args and args[0] == "stream_body_scan_summary"
+            ]
+            self.assertEqual(len(summaries), 2)
+            self.assertTrue(all(item["adapter"] == "curl_cffi" for item in summaries))
+            self.assertTrue(all(item["bytes_scanned"] == len(body) for item in summaries))
+            self.assertTrue(all("body:explicit" in item["challenge_signals"]
+                                for item in summaries))
+            self.assertEqual(sorted(received_paths), ["/async", "/sync"])
+        finally:
+            curl_requests.Session._request_once = original_sync_once
+            curl_requests.AsyncSession._request_once = original_async_once
+            monitor._diagnostic = original_diagnostic
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
