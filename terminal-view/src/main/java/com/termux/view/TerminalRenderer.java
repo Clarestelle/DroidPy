@@ -193,14 +193,14 @@ public final class TerminalRenderer {
         float left = startColumn * mFontWidth;
         float right = left + runWidthColumns * mFontWidth;
 
-        mes = mes / mFontWidth;
-        boolean savedMatrix = false;
-        if (Math.abs(mes - runWidthColumns) > 0.01) {
-            canvas.save();
-            canvas.scale(runWidthColumns / mes, 1.f);
-            left *= mes / runWidthColumns;
-            right *= mes / runWidthColumns;
-            savedMatrix = true;
+        // A wide glyph from a fallback font (e.g. CJK) rarely measures
+        // exactly runWidthColumns * mFontWidth. Scaling the canvas to force
+        // the fit squeezes the glyph horizontally, so instead draw it at
+        // its natural width, centered within its cells. Background and
+        // cursor below still span the full cell bounds (left..right).
+        float textLeft = left;
+        if (Math.abs(mes - runWidthColumns * mFontWidth) > 0.01f * mFontWidth) {
+            textLeft = left + (runWidthColumns * mFontWidth - mes) / 2f;
         }
 
         if (selected) {
@@ -242,10 +242,9 @@ public final class TerminalRenderer {
             mTextPaint.setColor(foreColor);
 
             // The text alignment is the default Paint.Align.LEFT.
-            canvas.drawText(text, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, mTextPaint);
+            canvas.drawText(text, startCharIndex, runWidthChars, textLeft, y - mFontLineSpacingAndAscent, mTextPaint);
         }
 
-        if (savedMatrix) canvas.restore();
     }
 
     public float getFontWidth() {
