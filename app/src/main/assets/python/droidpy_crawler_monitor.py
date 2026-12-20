@@ -2997,9 +2997,16 @@ def _monitor_scrapy_twisted_stream(response, method):
     if not callable(deliver_body) or getattr(response, "_droidpy_stream_observed", False):
         return False
     headers = getattr(response, "headers", {})
-    content_type = str(headers.get("Content-Type", b"") or "")
-    if isinstance(headers.get("Content-Type", b""), bytes):
-        content_type = headers.get("Content-Type", b"").decode("latin-1", errors="replace")
+    get_raw_headers = getattr(headers, "getRawHeaders", None)
+    raw_values = get_raw_headers("Content-Type") if callable(get_raw_headers) else None
+    if not raw_values:
+        raw_value = headers.get("Content-Type", headers.get(b"Content-Type", b""))
+        raw_values = raw_value if isinstance(raw_value, (list, tuple)) else [raw_value]
+    raw_value = raw_values[0] if raw_values else b""
+    if isinstance(raw_value, bytes):
+        content_type = raw_value.decode("latin-1", errors="replace")
+    else:
+        content_type = str(raw_value or "")
     content_type = content_type.lower()
     if not (content_type.startswith("text/html")
             or content_type.startswith("application/xhtml+xml")):

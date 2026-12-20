@@ -6840,7 +6840,12 @@ class ScrapyTwistedStreamObserverTests(unittest.TestCase):
             monitor._diagnostic = lambda *args, **kwargs: diagnostics.append(
                 (args, kwargs)
             )
+            from twisted.web.http_headers import Headers
             response = Response()
+            # Twisted Headers.getRawHeaders() returns a list of raw byte values.
+            response.headers = Headers({
+                b"Content-Type": [b"text/html; charset=utf-8"]
+            })
             self.assertTrue(monitor._monitor_scrapy_twisted_stream(response, "GET"))
             consumer = ConsumerProtocol()
             response.deliverBody(consumer)
@@ -6860,11 +6865,16 @@ class ScrapyTwistedStreamObserverTests(unittest.TestCase):
             monitor._diagnostic = original_diagnostic
 
     def test_twisted_non_html_response_is_not_wrapped(self):
+        from twisted.web.http_headers import Headers
+
         class Response:
-            headers = {"Content-Type": b"application/json"}
             deliverBody = lambda self, protocol: None
 
+        response = Response()
+        response.headers = Headers({
+            b"Content-Type": [b"application/json"]
+        })
         self.assertFalse(
-            monitor._monitor_scrapy_twisted_stream(Response(), "GET")
+            monitor._monitor_scrapy_twisted_stream(response, "GET")
         )
 
