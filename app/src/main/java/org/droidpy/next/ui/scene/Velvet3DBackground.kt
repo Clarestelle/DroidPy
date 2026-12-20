@@ -856,14 +856,27 @@ private class Velvet3DRenderer(private val context: Context) : GLSurfaceView.Ren
                 float specStrength = (uSeasonMode == 3) ? 0.85 : 0.22;
                 float spec = pow(max(dot(N, H), 0.0), specPower) * specStrength;
 
-                vec3 ambient = albedo * 0.34;
-                vec3 lighting = albedo * (diff * 0.72 + backLight * 0.65) * uLightColor;
+                // Desaturate the time-of-day light tint for particles so the
+                // material keeps its own hue (white snow stays white at dusk,
+                // red maple stays red under silver moonlight).
+                vec3 lightTint = mix(uLightColor, vec3(1.0), 0.55);
+
+                vec3 ambient = albedo * 0.52;
+                vec3 lighting = albedo * (diff * 0.72 + backLight * 0.65) * lightTint;
                 // Keep Fresnel and specular highlights tinted by the material.
                 // This preserves the original ice-blue edge instead of painting it white.
-                vec3 rim = albedo * uLightColor * fresnel * (uSeasonMode == 3 ? 0.55 : 0.28);
+                vec3 rim = albedo * lightTint * fresnel * (uSeasonMode == 3 ? 0.55 : 0.28);
 
-                vec3 finalRgb = ambient + lighting + rim + albedo * uLightColor * spec;
-                float finalAlpha = mix(uBaseColor.a, uTipColor.a, vDetail.x);
+                vec3 finalRgb = ambient + lighting + rim + albedo * lightTint * spec;
+                // Color floor: lighting may brighten the material but never
+                // darken it below 75% of its own color, at any angle.
+                finalRgb = max(finalRgb, albedo * 0.75);
+                // Gentle gamma lift; values are authored as display colors,
+                // not linear light, so this restores the intended brightness.
+                finalRgb = pow(finalRgb, vec3(0.87));
+                // Less see-through, so the dark velvet behind stops muddying
+                // the color; translucency variation is preserved at half rate.
+                float finalAlpha = mix(mix(uBaseColor.a, uTipColor.a, vDetail.x), 1.0, 0.5);
 
                 fragColor = vec4(finalRgb, finalAlpha);
             }
