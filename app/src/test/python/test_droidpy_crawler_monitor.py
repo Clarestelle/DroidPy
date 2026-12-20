@@ -952,6 +952,15 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIsNone(benign)
         self.assertNotIn("f5", monitor._LOCAL.challenge_vendors)
 
+        unrelated_support_id = (
+            b"<section>Documentation example: Your support ID is 12345.</section>"
+            + b" ordinary content " * 30
+            + b"<main>The requested URL was rejected.</main>"
+        )
+        result = monitor._classify(response(status=200, body=unrelated_support_id))
+        self.assertIsNone(result)
+        self.assertNotIn("body:f5.asm-rejection", monitor._LOCAL.challenge_signals)
+
     def test_f5_shape_bot_defense_requires_both_tags_on_same_script_resource(self):
         positive = (
             b'<script src="https://cdn.example.test/custom/app.js?matcher"></script>'
@@ -1285,6 +1294,19 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                         "body:walmart.human-challenge",
                         monitor._LOCAL.challenge_signals,
                     )
+
+        split_evidence = (
+            b"<section>Documentation: Robot or human?</section>"
+            + b" ordinary article content " * 30
+            + b"<main>Activate and hold the button to confirm that you're human.</main>"
+        )
+        result = monitor._classify(response(
+            status=200,
+            url="https://www.walmart.com/product/1",
+            body=split_evidence,
+        ))
+        self.assertIsNone(result)
+        self.assertNotIn("body:walmart.human-challenge", monitor._LOCAL.challenge_signals)
 
     def test_early_classification_returns_clear_previous_challenge_evidence(self):
         cases = (

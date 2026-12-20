@@ -718,12 +718,15 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("widget:baidu.waf_tox")
     f5_rejection = any(
         not _has_explanatory_challenge_context(normalized, match.start())
+        and re.search(
+            r"\\b(?:your\\s+)?support\\s+id\\b",
+            normalized[match.end():match.end() + 256],
+        ) is not None
         for match in re.finditer(
             re.escape("the requested url was rejected"), normalized
         )
     )
-    if (f5_rejection
-            and ("support id" in normalized or "your support id is" in normalized)):
+    if f5_rejection:
         signals.append("body:f5.asm-rejection")
         signals.append("body:explicit")
     if ("js.hcaptcha.com/1/api.js" in normalized
@@ -786,18 +789,17 @@ def _assess_challenge(headers, body, host="", status=0):
     # Generic English verification copy remains weak regardless of status.
     # A 403/429 response does not turn quoted/help text into a challenge.
     walmart_host = host == "walmart.com" or host.endswith(".walmart.com")
-    walmart_hold_prompt = (
-        "robot or human" in normalized
-        and "activate and hold the button to confirm that you're human" in normalized
-    )
     walmart_marker = any(
         not _has_explanatory_challenge_context(normalized, match.start())
+        and "robot or human" in normalized[
+            max(0, match.start() - 128):match.end() + 128
+        ]
         for match in re.finditer(
             re.escape("activate and hold the button to confirm that you're human"),
             normalized,
         )
     )
-    if status == 200 and walmart_host and walmart_hold_prompt and walmart_marker:
+    if status == 200 and walmart_host and walmart_marker:
         signals.append("body:walmart.human-challenge")
         signals.append("body:explicit")
     if any(
