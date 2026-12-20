@@ -2918,6 +2918,54 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         finally:
             monitor._BROWSER_SESSIONS.pop(host, None)
 
+    def test_ordinary_product_article_and_login_pages_are_not_challenges(self):
+        cases = (
+            (
+                "product_detail_with_customer_review",
+                b"<html><h1>Wireless headphones</h1>"
+                b"<p>Customer review: the sign-in page once said Verify you are human.</p>"
+                b"<p>Product details and shipping information.</p></html>",
+                "generic_weak_signal",
+                "no_match",
+                None,
+            ),
+            (
+                "article_with_browser_troubleshooting_copy",
+                b"<article><h1>Why a browser may pause</h1>"
+                b"<p>Checking your browser can be a normal troubleshooting message.</p>"
+                b"<p>This article explains common causes and settings.</p></article>",
+                "generic_weak_signal",
+                "no_match",
+                None,
+            ),
+            (
+                "ordinary_account_login_form",
+                b"<form><h1>Please sign in</h1>"
+                b"<input type='password' name='password'>"
+                b"<button>Log in</button></form>",
+                "no_signal",
+                "login_form_marker",
+                "網站回傳登入表單或登入失效頁面",
+            ),
+        )
+        for name, body, expected_classification, expected_reason, expected_result in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertEqual(
+                    monitor._LOCAL.challenge_classification,
+                    expected_classification,
+                )
+                self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+                self.assertNotEqual(
+                    monitor._LOCAL.classification_reason,
+                    "challenge_marker",
+                )
+                self.assertEqual(
+                    monitor._LOCAL.classification_reason,
+                    expected_reason,
+                )
+                self.assertEqual(result, expected_result)
+
     def test_generic_captcha_word_in_normal_html_does_not_trigger_handoff(self):
         self.assertIsNone(monitor._classify(response(
             status=200,
