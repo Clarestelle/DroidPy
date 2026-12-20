@@ -955,6 +955,8 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             b'<script src="https://example.test/pr/v1.0.4/smcp.min.js"></script>',
             b'<script src="https://castatic.fengkongcloud.cn/assets/smcp.min.js"></script>',
             b'<p>Shumei CAPTCHA documentation mentions initSMCaptcha.</p>',
+            b'<p>https://castatic.fengkongcloud.cn/pr/v1/smcp.min.js</p>',
+            b'<div>castatic.fengkongcloud.cn/pr/v1/smcp.min.js</div>',
         )
         for body in cases:
             with self.subTest(body=body):
@@ -1005,6 +1007,10 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             (
                 "nox_token_in_unrelated_prose",
                 b"<p>Example token nox_challenge.js is not a WAF script.</p>",
+            ),
+            (
+                "nox_runtime_marker_in_plain_prose",
+                b"<p>window.__noximd is mentioned in this documentation.</p>",
             ),
         )
         for name, body in negative_cases:
@@ -1105,6 +1111,14 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             (
                 "facade_name_without_captcha_api",
                 b"<script>window.BiocFacade = {};</script>",
+            ),
+            (
+                "captcha_resource_host_in_plain_prose",
+                b"<p>sec-captcha-cloud.baidu.com/static/BiocFacade.js</p>",
+            ),
+            (
+                "captcha_api_name_in_plain_prose",
+                b"<p>BiocFacade.createCaptcha({});</p>",
             ),
         )
         for name, body in negative_cases:

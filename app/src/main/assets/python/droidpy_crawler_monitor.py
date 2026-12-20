@@ -711,16 +711,23 @@ def _assess_challenge(headers, body, host="", status=0):
     # Baidu AFD's security CAPTCHA is separate from Baidu WAF Nox/Tox.
     # Its documented browser API is BiocFacade.createCaptcha; the SDK may
     # be self-hosted, so also recognize the dedicated CAPTCHA resource hosts.
-    if ("biocfacade.createcaptcha" in normalized
-            or "sec-captcha-cloud.baidu.com" in normalized
-            or "sec-captcha-cloud-1.baidu.com" in normalized):
+    baidu_afd_script = re.search(
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:sec-captcha-cloud\.baidu\.com|sec-captcha-cloud-1\.baidu\.com)/[^'"]+\1""",
+        normalized,
+    ) is not None
+    baidu_afd_inline_api = re.search(
+        r"""<script\b[^>]*>[\s\S]{0,8192}?\bbiocfacade\.createcaptcha\s*\(""",
+        normalized,
+    ) is not None
+    if baidu_afd_script or baidu_afd_inline_api:
         signals.append("sdk:baidu.afd_captcha")
     # Shumei (数美) documents the browser CAPTCHA SDK on its official CDN.
     # Keep regional CDN variants attribution-only; SDK presence is not a block.
-    if (("castatic.fengkongcloud.cn/pr/" in normalized
-            or "castatic-xjp.fengkongcloud.cn/pr/" in normalized
-            or "castatic-fjny.fengkongcloud.cn/pr/" in normalized)
-            and ("smcp.min.js" in normalized or "initsmcaptcha" in normalized)):
+    shumei_sdk_script = re.search(
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:castatic\.fengkongcloud\.cn|castatic-xjp\.fengkongcloud\.cn|castatic-fjny\.fengkongcloud\.cn)/pr/[^'"]*(?:smcp\.min\.js|initSMCaptcha)[^'"]*\1""",
+        normalized,
+    ) is not None
+    if shumei_sdk_script:
         signals.append("sdk:shumei.captcha")
     # Baidu WAF documents this JavaScript challenge component for Web pages.
     # Keep it attribution-only: component presence does not prove a block.
@@ -731,7 +738,11 @@ def _assess_challenge(headers, body, host="", status=0):
             normalized,
         ) is not None
     )
-    if baidu_nox_script or "window.__noximd" in normalized:
+    baidu_nox_inline_api = re.search(
+        r"""<script\b[^>]*>[\s\S]{0,8192}?\bwindow\.__noximd\b""",
+        normalized,
+    ) is not None
+    if baidu_nox_script or baidu_nox_inline_api:
         signals.append("sdk:baidu.waf_nox")
     # Baidu WAF also documents the Tox async-response component. It may
     # support dynamic-signature and CAPTCHA flows, but its presence alone
