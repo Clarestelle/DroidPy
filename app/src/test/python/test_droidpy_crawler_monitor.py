@@ -5763,6 +5763,74 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+    def test_requests_raw_readinto_is_observed_without_changing_bytes(self):
+        import requests
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        body = b"readinto preserves the response bytes"
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        original_session_send = requests.sessions.Session.send
+        original_adapter_send = requests.adapters.HTTPAdapter.send
+        original_installed = monitor._INSTALLED
+        original_enabled = monitor._ENABLED
+        original_bridge, original_token = monitor._BRIDGE, monitor._TOKEN
+        try:
+            monitor._INSTALLED = False
+            monitor._ENABLED = True
+            monitor._BRIDGE = ""
+            monitor._TOKEN = ""
+            monitor._PAUSE_EVENT.set()
+            with mock.patch.object(monitor, "_browser_state", return_value=None), \\
+                 mock.patch.object(monitor, "_fetch_browser_cookie_header", return_value=""), \\
+                 mock.patch.object(monitor, "_diagnostic") as diagnostic:
+                self.assertTrue(monitor._install_requests())
+                with requests.Session() as session:
+                    response_obj = session.get(
+                        "http://127.0.0.1:%d/readinto" % server.server_port,
+                        stream=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(response_obj.status_code, 200)
+                    buffer = bytearray(7)
+                    received = bytearray()
+                    while True:
+                        count = response_obj.raw.readinto(buffer)
+                        if count == 0:
+                            break
+                        received.extend(buffer[:count])
+                    response_obj.close()
+
+                self.assertEqual(bytes(received), body)
+                completed = [
+                    call.kwargs for call in diagnostic.call_args_list
+                    if call.args and call.args[0] == "stream_read_completed"
+                ]
+                self.assertEqual(len(completed), 1)
+                self.assertEqual(completed[0]["bytes_received"], len(body))
+                self.assertGreaterEqual(completed[0]["chunk_count"], 1)
+        finally:
+            requests.sessions.Session.send = original_session_send
+            requests.adapters.HTTPAdapter.send = original_adapter_send
+            monitor._INSTALLED = original_installed
+            monitor._ENABLED = original_enabled
+            monitor._BRIDGE, monitor._TOKEN = original_bridge, original_token
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
     def test_challenge_detected_diagnostic_includes_assessed_confidence(self):
         import json
 
