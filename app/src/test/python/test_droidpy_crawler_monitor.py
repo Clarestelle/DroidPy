@@ -768,6 +768,34 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 )
                 self.assertLess(monitor._LOCAL.challenge_confidence, 80)
 
+    def test_rendered_widget_takes_priority_over_provider_mount_container(self):
+        body = (
+            b'<div id="tcaptcha"></div>'
+            b'<div class="cf-turnstile" data-sitekey="public-test-key"></div>'
+        )
+        result = monitor._classify(response(status=200, body=body))
+
+        self.assertIsNone(result)
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertIn("container:tencent.captcha", monitor._LOCAL.challenge_signals)
+        self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("cloudflare", "tencent"))
+        self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+
+    def test_provider_mount_container_alone_does_not_promote_unrelated_page(self):
+        body = (
+            b'<main><h1>Account overview</h1><p>Welcome back.</p></main>'
+            b'<div id="captcha-element"></div>'
+            b'<footer>Terms and privacy</footer>'
+        )
+        result = monitor._classify(response(status=200, body=body))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_signals, ("container:aliyun.captcha",))
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("aliyun",))
+        self.assertEqual(monitor._LOCAL.challenge_classification, "integration_container")
+
     def test_china_captcha_mount_target_names_in_prose_are_ignored(self):
         cases = (
             b"<p>Use the tcaptcha div as a mount target in your integration.</p>",
