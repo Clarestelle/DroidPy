@@ -830,7 +830,10 @@ def _assess_challenge(headers, body, host="", status=0):
         ("datadome captcha", "body:datadome.captcha"),
     )
     for marker, signal in vendor_body_markers:
-        if marker in normalized:
+        if any(
+            not _has_explanatory_challenge_context(normalized, match.start())
+            for match in re.finditer(re.escape(marker), normalized)
+        ):
             signals.append(signal)
 
     # Generic English verification copy remains weak regardless of status.
@@ -855,9 +858,12 @@ def _assess_challenge(headers, body, host="", status=0):
         for match in re.finditer(re.escape(marker), normalized)
     ):
         signals.append("body:explicit")
-    for marker in _CHALLENGE_WEAK_MARKERS:
-        if marker in normalized:
-            signals.append("body:generic")
+    if any(
+        not _has_explanatory_challenge_context(normalized, match.start())
+        for marker in _CHALLENGE_WEAK_MARKERS
+        for match in re.finditer(re.escape(marker), normalized)
+    ):
+        signals.append("body:generic")
 
     # Count every matched marker for confidence diagnostics, while exposing
     # each fixed signal label only once to keep vendor attribution compact.

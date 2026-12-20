@@ -627,6 +627,36 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
         self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
 
+    def test_explanatory_context_suppresses_vendor_and_generic_markers_per_occurrence(self):
+        explained_vendor = (
+            b"<section>Documentation integration guide. "
+            b"For example: cf-chl-test</section>"
+        )
+        result = monitor._classify(response(status=200, body=explained_vendor))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_signals, ())
+        self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+
+        explained_generic = (
+            b"<section>Documentation integration guide. "
+            b"For example: checking your browser</section>"
+        )
+        result = monitor._classify(response(status=200, body=explained_generic))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_signals, ())
+        self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+
+        mixed_page = (
+            explained_vendor
+            + b" ordinary article content " * 40
+            + b"<main>cf-chl-live challenge-platform</main>"
+        )
+        result = monitor._classify(response(status=200, body=mixed_page))
+        self.assertEqual(result, "網站出現人機驗證或安全挑戰")
+        self.assertEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
+        self.assertIn("body:cloudflare.challenge", monitor._LOCAL.challenge_signals)
+        self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_explanatory_context_does_not_hide_live_f5_rejection_elsewhere(self):
         body = (
             b"<article>Developer guide. For example: the requested URL was rejected.</article>"
