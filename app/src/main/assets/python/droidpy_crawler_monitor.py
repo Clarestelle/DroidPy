@@ -84,9 +84,10 @@ def _has_explanatory_challenge_context(body):
     )
     for challenge_marker in context_markers:
         for match in re.finditer(re.escape(challenge_marker), normalized):
-            start = max(0, match.start() - 512)
-            end = min(len(normalized), match.end() + 512)
-            nearby = normalized[start:end]
+            # Explanatory cues must precede the marker. A footer or
+            # unrelated note rendered after a live challenge cannot explain it.
+            start = max(0, match.start() - 256)
+            nearby = normalized[start:match.start()]
             has_educational_context = any(
                 marker in nearby for marker in _CHALLENGE_EXPLANATORY_CONTEXT
             )
