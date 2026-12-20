@@ -484,6 +484,22 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
                 self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
 
+    def test_turnstile_widget_markers_require_real_matching_elements(self):
+        cases = (
+            b'<script class="cf-turnstile"></script>',
+            b'<span class="cf-turnstile"></span>',
+            b'<meta class="cf-turnstile">',
+            b'<p>name="cf-turnstile-response"</p>',
+            b'<!-- <div class="cf-turnstile"></div> -->',
+            b'<!-- <input name="cf-turnstile-response"> -->',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                self.assertIsNone(monitor._classify(response(status=200, body=body)))
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+                self.assertNotIn("cloudflare", monitor._LOCAL.challenge_vendors)
+
     def test_turnstile_names_in_article_prose_are_not_widget_presence(self):
         result = monitor._classify(response(
             status=200,
@@ -1242,6 +1258,22 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             monitor._LOCAL.challenge_signals,
         )
         self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
+    def test_hcaptcha_widget_markers_require_real_matching_elements(self):
+        cases = (
+            b'<script class="h-captcha"></script>',
+            b'<span class="h-captcha"></span>',
+            b'<meta class="h-captcha">',
+            b'<p>name="h-captcha-response"</p>',
+            b'<!-- <div class="h-captcha"></div> -->',
+            b'<!-- <input name="h-captcha-response"> -->',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                self.assertIsNone(monitor._classify(response(status=200, body=body)))
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+                self.assertNotIn("hcaptcha", monitor._LOCAL.challenge_vendors)
 
     def test_hcaptcha_name_in_article_prose_is_not_widget_presence(self):
         result = monitor._classify(response(

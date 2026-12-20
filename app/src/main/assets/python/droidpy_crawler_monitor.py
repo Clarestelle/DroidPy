@@ -597,14 +597,15 @@ def _assess_challenge(headers, body, host="", status=0):
     ) is not None
     if turnstile_sdk:
         signals.append("sdk:cloudflare.turnstile")
+    turnstile_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
     turnstile_widget = (
         re.search(
-            r"""(?:class|id)\s*=\s*(['"])[^'"]*\bcf-turnstile\b[^'"]*\1""",
-            normalized,
+            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bcf-turnstile\b[^'"]*\1[^>]*>""",
+            turnstile_markup,
         ) is not None
         or re.search(
-            r"""(?:name|id)\s*=\s*(['"])cf-turnstile-response\1""",
-            normalized,
+            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(['"])cf-turnstile-response\1[^>]*>""",
+            turnstile_markup,
         ) is not None
     )
     if turnstile_widget:
@@ -763,11 +764,18 @@ def _assess_challenge(headers, body, host="", status=0):
     ) is not None
     if hcaptcha_sdk:
         signals.append("sdk:hcaptcha.api")
-    if ("h-captcha-response" in normalized
-            or re.search(
-                r"""(?:class|id)\s*=\s*(['"])[^'"]*\bh-captcha\b[^'"]*\1""",
-                normalized,
-            )):
+    hcaptcha_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
+    hcaptcha_widget = (
+        re.search(
+            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bh-captcha\b[^'"]*\1[^>]*>""",
+            hcaptcha_markup,
+        ) is not None
+        or re.search(
+            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(['"])h-captcha-response\1[^>]*>""",
+            hcaptcha_markup,
+        ) is not None
+    )
+    if hcaptcha_widget:
         signals.append("widget:hcaptcha.challenge")
     geetest_sdk_script = re.search(
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:static\.geetest\.com/(?:static/js/gt(?:\.0\.5\.0)?\.js|v4/gt4\.js)|gcaptcha4\.(?:geetest\.com|geevisit\.com|gsensebot\.com)/|static\.geevisit\.com/)[^'"]*\1""",
