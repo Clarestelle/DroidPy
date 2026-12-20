@@ -655,44 +655,44 @@ def _assess_challenge(headers, body, host="", status=0):
         )
         signals.append(widget_signal)
     # Mainland China CAPTCHA provider SDKs. These fingerprints identify
-    # the vendor only; a loaded SDK is not evidence that a challenge is active.
+    # vendor/API availability only; they do not prove a rendered widget or active challenge.
     if ("turing.captcha.qcloud.com/tjcaptcha.js" in normalized
             or "turing.captcha.qcloud.com/tcaptcha.js" in normalized
             or "tjncaptcha-global.js" in normalized
             or "tcaptcha-global.js" in normalized
             or "tencentcaptcha" in normalized):
-        signals.append("widget:tencent.captcha")
+        signals.append("sdk:tencent.captcha")
     if ("o.alicdn.com/captcha-frontend/aliyuncaptcha/aliyuncaptcha.js" in normalized
             or "aliyuncaptchaconfig" in normalized
             or "initaliyuncaptcha" in normalized
             or "g.alicdn.com/awsc/awsc/awsc.js" in normalized
             or 'awsc.use("nc"' in normalized):
-        signals.append("widget:aliyun.captcha")
+        signals.append("sdk:aliyun.captcha")
     if ("cdn.dingxiang-inc.com/ctu-group/captcha-ui/" in normalized
             or "dx-captcha-script" in normalized
             or "cap.dingxiang-inc.com" in normalized
             or "static.dingxiang-inc.com" in normalized
             or "constid.dingxiang-inc.com" in normalized):
-        signals.append("widget:dingxiang.captcha")
+        signals.append("sdk:dingxiang.captcha")
     if re.search(
             r"""<script\b[^>]*\bsrc\s*=\s*([\'"])(?:https?:)?//cstaticdun\.126\.net/load\.min\.js(?:[?#][^\'"]*)?\1""",
             normalized,
     ):
-        signals.append("widget:netease.yidun")
+        signals.append("sdk:netease.yidun")
     # Baidu AFD's security CAPTCHA is separate from Baidu WAF Nox/Tox.
     # Its documented browser API is BiocFacade.createCaptcha; the SDK may
     # be self-hosted, so also recognize the dedicated CAPTCHA resource hosts.
     if ("biocfacade.createcaptcha" in normalized
             or "sec-captcha-cloud.baidu.com" in normalized
             or "sec-captcha-cloud-1.baidu.com" in normalized):
-        signals.append("widget:baidu.afd_captcha")
+        signals.append("sdk:baidu.afd_captcha")
     # Shumei (数美) documents the browser CAPTCHA SDK on its official CDN.
     # Keep regional CDN variants attribution-only; SDK presence is not a block.
     if (("castatic.fengkongcloud.cn/pr/" in normalized
             or "castatic-xjp.fengkongcloud.cn/pr/" in normalized
             or "castatic-fjny.fengkongcloud.cn/pr/" in normalized)
             and ("smcp.min.js" in normalized or "initsmcaptcha" in normalized)):
-        signals.append("widget:shumei.captcha")
+        signals.append("sdk:shumei.captcha")
     # Baidu WAF documents this JavaScript challenge component for Web pages.
     # Keep it attribution-only: component presence does not prove a block.
     baidu_nox_script = (
@@ -703,7 +703,7 @@ def _assess_challenge(headers, body, host="", status=0):
         ) is not None
     )
     if baidu_nox_script or "window.__noximd" in normalized:
-        signals.append("widget:baidu.waf_nox")
+        signals.append("sdk:baidu.waf_nox")
     # Baidu WAF also documents the Tox async-response component. It may
     # support dynamic-signature and CAPTCHA flows, but its presence alone
     # remains attribution-only and never triggers a browser handoff.
@@ -715,7 +715,7 @@ def _assess_challenge(headers, body, host="", status=0):
         ) is not None
     )
     if baidu_tox_script:
-        signals.append("widget:baidu.waf_tox")
+        signals.append("sdk:baidu.waf_tox")
     f5_rejection = any(
         not _has_explanatory_challenge_context(normalized, match.start())
         and re.search(

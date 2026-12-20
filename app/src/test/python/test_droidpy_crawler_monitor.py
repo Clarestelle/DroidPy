@@ -644,7 +644,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     b'<script>new TencentCaptcha(appId, callback, {})</script>'
                 ),
                 "tencent",
-                "widget:tencent.captcha",
+                "sdk:tencent.captcha",
             ),
             (
                 "aliyun_captcha_v2_and_legacy_awsc",
@@ -655,7 +655,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     b'<script src="https://g.alicdn.com/AWSC/AWSC/awsc.js"></script>'
                 ),
                 "aliyun",
-                "widget:aliyun.captcha",
+                "sdk:aliyun.captcha",
             ),
             (
                 "dingxiang_web_sdk",
@@ -665,7 +665,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     b'<div id="captcha-container"></div>'
                 ),
                 "dingxiang",
-                "widget:dingxiang.captcha",
+                "sdk:dingxiang.captcha",
             ),
             (
                 "netease_yidun_web_sdk",
@@ -674,7 +674,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     b'<script>initNECaptcha({captchaId: "demo-id"});</script>'
                 ),
                 "netease",
-                "widget:netease.yidun",
+                "sdk:netease.yidun",
             ),
             (
                 "shumei_official_web_sdk_and_regional_cdns",
@@ -685,7 +685,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     b'<script>initSMCaptcha({organization: "demo"});</script>'
                 ),
                 "shumei",
-                "widget:shumei.captcha",
+                "sdk:shumei.captcha",
             ),
         )
         for name, body, vendor, signal in cases:
@@ -765,7 +765,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
                 self.assertNotIn("shumei", monitor._LOCAL.challenge_vendors)
                 self.assertNotIn(
-                    "widget:shumei.captcha",
+                    "sdk:shumei.captcha",
                     monitor._LOCAL.challenge_signals,
                 )
 
@@ -791,7 +791,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ("baidu",))
                 self.assertEqual(
                     monitor._LOCAL.challenge_signals,
-                    ("widget:baidu.waf_nox",),
+                    ("sdk:baidu.waf_nox",),
                 )
 
         negative_cases = (
@@ -839,7 +839,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ("baidu",))
                 self.assertEqual(
                     monitor._LOCAL.challenge_signals,
-                    ("widget:baidu.waf_tox",),
+                    ("sdk:baidu.waf_tox",),
                 )
 
         negative_cases = (
@@ -891,7 +891,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ("baidu",))
                 self.assertEqual(
                     monitor._LOCAL.challenge_signals,
-                    ("widget:baidu.afd_captcha",),
+                    ("sdk:baidu.afd_captcha",),
                 )
 
         negative_cases = (
