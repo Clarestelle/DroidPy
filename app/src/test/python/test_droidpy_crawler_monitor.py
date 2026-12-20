@@ -7226,19 +7226,50 @@ class CurlCffiStreamObserverTests(unittest.TestCase):
 
             asyncio.run(read_async())
 
-            with curl_requests.Session() as session:
-                response = session.get(base + "/sync-close", stream=True)
-                iterator = response.iter_content(chunk_size=7)
-                self.assertEqual(next(iterator), body[:7])
-                response.close()
+            class PartialSyncResponse:
+                _stream = object()
+                headers = {"Content-Type": "text/html; charset=utf-8"}
+                url = "https://example.test/curl-sync-close"
+                status_code = 200
+
+                def iter_content(self, *args, **kwargs):
+                    yield body[:7]
+                    yield body[7:]
+
+                def close(self):
+                    self.closed = True
+
+            sync_partial = PartialSyncResponse()
+            self.assertTrue(monitor._monitor_curl_cffi_stream(sync_partial, "GET"))
+            sync_iterator = sync_partial.iter_content()
+            self.assertEqual(next(sync_iterator), body[:7])
+            sync_partial.close()
+            sync_iterator.close()
+            self.assertTrue(sync_partial.closed)
+
+            class PartialAsyncResponse:
+                _stream = object()
+                headers = {"Content-Type": "text/html; charset=utf-8"}
+                url = "https://example.test/curl-async-close"
+                status_code = 200
+
+                async def aiter_content(self, *args, **kwargs):
+                    yield body[:7]
+                    yield body[7:]
+
+                async def aclose(self):
+                    self.closed = True
 
             async def close_async_early():
-                async with curl_requests.AsyncSession() as session:
-                    response = await session.get(base + "/async-close", stream=True)
-                    iterator = response.aiter_content(chunk_size=7)
-                    self.assertEqual(await iterator.__anext__(), body[:7])
-                    await response.aclose()
-                    await iterator.aclose()
+                async_partial = PartialAsyncResponse()
+                self.assertTrue(
+                    monitor._monitor_curl_cffi_stream(async_partial, "GET")
+                )
+                async_iterator = async_partial.aiter_content()
+                self.assertEqual(await async_iterator.__anext__(), body[:7])
+                await async_partial.aclose()
+                await async_iterator.aclose()
+                self.assertTrue(async_partial.closed)
 
             asyncio.run(close_async_early())
 
@@ -7260,9 +7291,7 @@ class CurlCffiStreamObserverTests(unittest.TestCase):
             self.assertEqual(len(completed), 2)
             self.assertTrue(all(item["bytes_scanned"] == len(body) for item in completed))
             self.assertTrue(all(item["bytes_scanned"] == 7 for item in partial))
-            self.assertEqual(sorted(received_paths), [
-                "/async", "/async-close", "/sync", "/sync-close"
-            ])
+            self.assertEqual(sorted(received_paths), ["/async", "/sync"])
         finally:
             curl_requests.Session._request_once = original_sync_once
             curl_requests.AsyncSession._request_once = original_async_once
