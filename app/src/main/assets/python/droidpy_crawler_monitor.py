@@ -676,6 +676,20 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if aliyun_sdk_script or aliyun_inline_api:
         signals.append("sdk:aliyun.captcha")
+    # Official integration guides reserve these DOM nodes as mount targets.
+    # Their presence does not prove that the provider rendered a widget.
+    tencent_container = re.search(
+        r"""<div\b[^>]*\bid\s*=\s*(['"])tcaptcha\1[^>]*>""",
+        normalized,
+    )
+    if tencent_container:
+        signals.append("container:tencent.captcha")
+    aliyun_container = re.search(
+        r"""<div\b[^>]*\bid\s*=\s*(['"])captcha-element\1[^>]*>""",
+        normalized,
+    )
+    if aliyun_container:
+        signals.append("container:aliyun.captcha")
     dingxiang_sdk_script = re.search(
         r"""<script\b(?=[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:cdn\.dingxiang-inc\.com/ctu-group/captcha-ui/|cap\.dingxiang-inc\.com/|static\.dingxiang-inc\.com/|constid\.dingxiang-inc\.com/)[^'"]*\1)[^>]*>""",
         normalized,
@@ -858,6 +872,8 @@ def _challenge_classification(confidence, signals):
     labels = tuple(str(signal) for signal in (signals or ()))
     if any(signal.startswith("widget:") for signal in labels):
         return "widget_present"
+    if any(signal.startswith("container:") for signal in labels):
+        return "integration_container"
     if any(
         signal.startswith(("header:", "body:", "sdk:"))
         and signal not in ("body:explicit", "body:generic")

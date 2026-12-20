@@ -699,6 +699,68 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_vendors, (vendor,))
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
 
+    def test_china_captcha_mount_targets_are_not_misreported_as_widgets(self):
+        cases = (
+            (
+                "tencent_reserved_mount_target",
+                b'<div id="tcaptcha"></div>',
+                "tencent",
+                "container:tencent.captcha",
+            ),
+            (
+                "aliyun_reserved_mount_target",
+                b'<div id="captcha-element"></div>',
+                "aliyun",
+                "container:aliyun.captcha",
+            ),
+            (
+                "tencent_sdk_and_mount_target",
+                (
+                    b'<script src="https://turing.captcha.qcloud.com/TJCaptcha.js"></script>'
+                    b'<div id="tcaptcha"></div>'
+                ),
+                "tencent",
+                "container:tencent.captcha",
+            ),
+            (
+                "aliyun_sdk_and_mount_target",
+                (
+                    b'<script src="https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js"></script>'
+                    b'<div id="captcha-element"></div>'
+                ),
+                "aliyun",
+                "container:aliyun.captcha",
+            ),
+        )
+        for name, body, vendor, signal in cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(
+                    monitor._LOCAL.challenge_classification,
+                    "integration_container",
+                )
+                self.assertEqual(monitor._LOCAL.challenge_vendors, (vendor,))
+                self.assertIn(signal, monitor._LOCAL.challenge_signals)
+                self.assertNotIn("widget_present", monitor._LOCAL.challenge_classification)
+
+    def test_china_captcha_mount_target_names_in_prose_are_ignored(self):
+        cases = (
+            b"<p>Use the tcaptcha div as a mount target in your integration.</p>",
+            b"<p>The captcha-element node is reserved for Aliyun CAPTCHA.</p>",
+            b"<code>&lt;div id='tcaptcha'&gt;</code>",
+            b"<code>&lt;div id='captcha-element'&gt;</code>",
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_mainland_china_captcha_sdks_reject_unrelated_hosts_and_prose(self):
         negative_cases = (
             (
