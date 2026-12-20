@@ -8637,7 +8637,8 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
         body = (
             b"<main><h1>Developer guide</h1><p>For example:</p>"
             b'<div class="g-recaptcha"></div></main>'
-            b'<section><div class="cf-turnstile" data-sitekey="live-key"></div></section>'
+            + b"x" * 300
+            + b'<section><div class="cf-turnstile" data-sitekey="live-key"></div></section>'
         )
         self.assertIsNone(monitor._classify(response(status=200, body=body)))
         self.assertEqual(monitor._LOCAL.challenge_confidence, 45)
