@@ -583,8 +583,10 @@ def _assess_challenge(headers, body, host="", status=0):
             or "static.dingxiang-inc.com" in normalized
             or "constid.dingxiang-inc.com" in normalized):
         signals.append("widget:dingxiang.captcha")
-    if ("cstaticdun.126.net/load.min.js" in normalized
-            or "initnecaptcha" in normalized):
+    if re.search(
+            r"""<script\b[^>]*\bsrc\s*=\s*([\'"])(?:https?:)?//cstaticdun\.126\.net/load\.min\.js(?:[?#][^\'"]*)?\1""",
+            normalized,
+    ):
         signals.append("widget:netease.yidun")
     # Baidu AFD's security CAPTCHA is separate from Baidu WAF Nox/Tox.
     # Its documented browser API is BiocFacade.createCaptcha; the SDK may
