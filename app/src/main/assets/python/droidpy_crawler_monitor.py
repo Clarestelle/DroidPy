@@ -638,14 +638,14 @@ def _assess_challenge(headers, body, host="", status=0):
     if recaptcha_sdk:
         signals.append("sdk:google.recaptcha")
     # Ignore commented-out examples: they are not rendered DOM elements.
-    recaptcha_markup = re.sub(r"<!--[\\s\\S]*?-->", "", normalized)
+    recaptcha_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
     recaptcha_widget = (
         re.search(
-            r"""<[a-z][^>]*\\s(?:class|id)\\s*=\\s*(['"])[^'"]*\\bg-recaptcha\\b[^'"]*\\1[^>]*>""",
+            r"""<[a-z][^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bg-recaptcha\b[^'"]*\1[^>]*>""",
             recaptcha_markup,
         ) is not None
         or re.search(
-            r"""<(?:input|textarea)\\b[^>]*\\s(?:name|id)\\s*=\\s*(['"])g-recaptcha-response\\1[^>]*>""",
+            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(['"])g-recaptcha-response\1[^>]*>""",
             recaptcha_markup,
         ) is not None
     )
