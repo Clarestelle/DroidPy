@@ -323,6 +323,10 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 b'<script src="https://cstaticdun.126.net.example.test/load.min.js"></script>',
             ),
             (
+                "netease_api_name_in_ordinary_prose",
+                b"<p>Documentation mentions initNECaptcha as an example API.</p>",
+            ),
+            (
                 "provider_names_in_ordinary_prose",
                 b"<p>Tencent Cloud, Alibaba Cloud, Dingxiang, and NetEase CAPTCHA services.</p>",
             ),
