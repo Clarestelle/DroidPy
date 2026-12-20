@@ -107,6 +107,9 @@ jobs:
           echo "$TERMUX_BOOTSTRAP_SHA256  $BOOTSTRAP_FILE" | sha256sum --check --strict -
           unzip -t "$BOOTSTRAP_FILE" >/dev/null
           unzip -Z1 "$BOOTSTRAP_FILE" | grep -Fxq "SYMLINKS.txt"
+          unzip -Z1 "$BOOTSTRAP_FILE" | grep -Fxq "share/LICENSES/GPL-3.0.txt"
+          unzip -Z1 "$BOOTSTRAP_FILE" | grep -Fxq "share/LICENSES/Apache-2.0.txt"
+          unzip -Z1 "$BOOTSTRAP_FILE" | grep -Fxq "share/doc/"
 
       - name: Remove optional bootstrap test-only binaries
         run: |
@@ -120,6 +123,16 @@ jobs:
             exit 1
           fi
           ls -lh "$BOOTSTRAP"
+
+      - name: Verify preserved bootstrap license payload
+        run: |
+          set -euo pipefail
+          BOOTSTRAP=app/src/main/assets/bootstrap-aarch64.zip
+          unzip -Z1 "$BOOTSTRAP" | grep -Fxq "share/LICENSES/GPL-3.0.txt"
+          unzip -Z1 "$BOOTSTRAP" | grep -Fxq "share/LICENSES/Apache-2.0.txt"
+          unzip -Z1 "$BOOTSTRAP" | grep -Fxq "share/doc/"
+          unzip -p "$BOOTSTRAP" "share/LICENSES/GPL-3.0.txt" | grep -Fq "GNU GENERAL PUBLIC LICENSE"
+          unzip -p "$BOOTSTRAP" "share/LICENSES/Apache-2.0.txt" | grep -Fq "Apache License"
 
       - name: Restore and verify DroidPy signing key
         env:

@@ -21,3 +21,12 @@ The digest is the SHA-256 published for this exact asset by the GitHub Releases 
 4. Run the full DroidPy Android workflow and inspect the exact resulting APK artifact and signature.
 
 The runtime extracts only the bundled APK asset. It does not download a moving bootstrap archive at application startup.
+
+
+## License payload and package provenance
+
+The pinned archive is an aggregate, not a single-license program. The exact release's package recipe source commit is `1e6ed3cb18671944a9fc546e1f0febb84a0a848f`. Its installed `var/lib/dpkg/status` records 83 packages. Each package keeps the license declared by its own upstream recipe; split packages inherit the source recipe's declaration.
+
+The archive already contains `share/LICENSES/GPL-3.0.txt` and `share/LICENSES/Apache-2.0.txt`, plus other common license texts. Package-specific copyright and license material is retained under `share/doc/**`. The presence of a GPL-3.0 text file does not mean the complete bootstrap archive is licensed under GPL-3.0.
+
+CI must fail if the pinned archive is missing either of those common license texts or the `share/doc/` directory. The optional test-binary cleanup must preserve all license and copyright paths.

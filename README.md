@@ -70,6 +70,13 @@ The native C++/Rust project tree is intentionally separate from the Python works
 - Keep temporary integration branches short-lived. Preserve the current mainline and a deliberate recovery baseline; remove stale work branches after confirming their changes are merged, superseded, or safely abandoned.
 - At delivery, verify the exact commit, workflow result, APK artifact, APK signature, and device test status separately.
 
+## Licensing
+
+- DroidPy 2.0 original project code: **GPL-3.0-only** (see [LICENSE](LICENSE)).
+- Third-party components keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- The Termux ARM64 bootstrap is an aggregate of 83 separately licensed packages, not one GPL-3.0-only work. Its upstream license files are retained inside the archive.
+- The vendored TerminalView and embedded Frostwork components retain their Apache-2.0 licenses.
+
 ## Legacy project
 
 The original `sumengjin/DroidPy` repository is reference material only. DroidPy 2.0 is the active native rewrite; do not copy its old WebView UI, build scripts, or workflows into this repository without deliberate review.
