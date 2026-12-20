@@ -15,6 +15,9 @@ on:
       - "gradlew"
       - "gradlew.bat"
       - "scripts/**"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.md"
+      - "docs/**"
       - ".github/workflows/android.yml"
       - ".github/workflows/package-compat.yml"
   workflow_dispatch:
@@ -195,6 +198,23 @@ jobs:
           printf '%s\n' "$BADGING" | grep -F "package: name='org.droidpy.next.beta' versionCode='$EXPECTED_BETA_VERSION_CODE' versionName='2.0.0-Beta'"
           cp "$APK" "release-apk/DroidPy-beta-arm64-2.0.0.apk"
           echo "Beta APK package, allocated versionCode=$EXPECTED_BETA_VERSION_CODE and signature verified."
+
+      - name: Prepare corresponding DroidPy source archive
+        run: |
+          set -euo pipefail
+          mkdir -p release-source
+          SOURCE_ARCHIVE="release-source/DroidPy-source-${GITHUB_SHA}.tar.gz"
+          git archive --format=tar.gz --prefix="DroidPy-${GITHUB_SHA}/" "${GITHUB_SHA}" > "$SOURCE_ARCHIVE"
+          test -s "$SOURCE_ARCHIVE"
+          sha256sum "$SOURCE_ARCHIVE"
+
+      - name: Upload corresponding DroidPy source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DroidPy-Source-r${{ github.run_number }}-a${{ github.run_attempt }}
+          path: release-source/*.tar.gz
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Upload verified Beta APK artifact
         uses: actions/upload-artifact@v4
