@@ -3547,7 +3547,14 @@ def _install_urllib3():
                         status=status,
                         url=target_url,
                         headers=getattr(response, "headers", {}) or {},
-                        content=getattr(response, "data", b"") or b"",
+                        # Accessing HTTPResponse.data consumes an un-preloaded
+                        # urllib3 stream. Keep the classification view body-free
+                        # until the caller has consumed the response.
+                        content=(
+                            (getattr(response, "data", b"") or b"")
+                            if bool(kwargs.get("preload_content", True))
+                            else b""
+                        ),
                         encoding="utf-8",
                         history=redirect_history,
                     )
