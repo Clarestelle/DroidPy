@@ -4777,6 +4777,7 @@ class Urllib3CrawlerAdapterTests(unittest.TestCase):
             self.assertEqual(len(summaries), 1)
             self.assertEqual(summaries[0]["adapter"], "urllib3")
             self.assertEqual(summaries[0]["reason"], "partial")
+        self.assertEqual(summaries[0]["bytes_scanned"], len(b"partial"))
             self.assertEqual(summaries[0]["bytes_scanned"], len(first_chunk))
             self.assertNotIn(
                 "stream_read_error",
@@ -5639,17 +5640,28 @@ class AiohttpStreamObserverTests(unittest.TestCase):
 
     def test_aiohttp_read_cancellation_reports_partial_scan(self):
         class FakeReader:
+            def __init__(self):
+                self.calls = 0
+                self.block_started = None
+
             async def read(self, n=-1):
+                self.calls += 1
+                if self.calls == 1:
+                    return b"partial"
+                self.block_started.set()
                 await asyncio.Event().wait()
 
         diagnostics = []
+        reader = FakeReader()
         observed = monitor._ObservedAiohttpContent(
-            FakeReader(), "example.invalid", "GET", 200
+            reader, "example.invalid", "GET", 200
         )
 
         async def cancel_read():
+            reader.block_started = asyncio.Event()
+            self.assertEqual(await observed.read(16), b"partial")
             task = asyncio.create_task(observed.read(16))
-            await asyncio.sleep(0)
+            await reader.block_started.wait()
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
