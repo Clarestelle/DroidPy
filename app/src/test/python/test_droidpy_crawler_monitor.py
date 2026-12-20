@@ -5687,6 +5687,69 @@ class AiohttpStreamObserverTests(unittest.TestCase):
             self.assertTrue(observed._scanner._finished)
 
 
+    def test_aiohttp_iterator_early_close_reports_partial_scan(self):
+        class FakeReader:
+            def __init__(self):
+                self.chunks = [b"first", b"second"]
+
+            async def iter_chunked(self, n):
+                while self.chunks:
+                    yield self.chunks.pop(0)
+
+            async def iter_any(self):
+                while self.chunks:
+                    yield self.chunks.pop(0)
+
+            async def iter_chunks(self):
+                while self.chunks:
+                    yield self.chunks.pop(0), True
+
+            def __aiter__(self):
+                async def generate():
+                    while self.chunks:
+                        yield self.chunks.pop(0)
+                return generate()
+
+        async def stop_after_first(iterator):
+            first = await anext(iterator)
+            await iterator.aclose()
+            return first
+
+        for method_name in ("__aiter__", "iter_chunked", "iter_any", "iter_chunks"):
+            diagnostics = []
+            reader = FakeReader()
+            observed = monitor._ObservedAiohttpContent(
+                reader, "example.invalid", "GET", 200
+            )
+            iterator = (
+                observed.__aiter__() if method_name == "__aiter__"
+                else getattr(observed, method_name)(5)
+                if method_name == "iter_chunked"
+                else getattr(observed, method_name)()
+            )
+            with mock.patch.object(
+                monitor, "_diagnostic",
+                side_effect=lambda *args, **kwargs: diagnostics.append((args, kwargs)),
+            ):
+                self.assertEqual(
+                    asyncio.run(stop_after_first(iterator)),
+                    (b"first", True) if method_name == "iter_chunks" else b"first",
+                )
+
+            self.assertTrue(observed._scanner._finished, method_name)
+            summaries = [
+                kwargs for args, kwargs in diagnostics
+                if args and args[0] == "stream_body_scan_summary"
+            ]
+            self.assertEqual(len(summaries), 1, method_name)
+            self.assertEqual(summaries[0]["adapter"], "aiohttp")
+            self.assertEqual(summaries[0]["reason"], "partial")
+            self.assertEqual(summaries[0]["bytes_scanned"], 5)
+            self.assertFalse(any(
+                args and args[0] == "stream_read_error"
+                for args, _kwargs in diagnostics
+            ))
+
     def test_real_client_response_payload_wrapper_preserves_read_cache(self):
         import aiohttp
         from aiohttp import web

@@ -2701,6 +2701,8 @@ class _ObservedAiohttpContent:
                 )
                 self._scanner._finish("read_error")
                 raise
+            finally:
+                self._scanner._finish("consumer_stopped")
 
         return generate()
 
@@ -2719,6 +2721,8 @@ class _ObservedAiohttpContent:
             )
             self._scanner._finish("read_error")
             raise
+        finally:
+            self._scanner._finish("consumer_stopped")
 
     async def iter_any(self):
         self._scanner._start()
@@ -2735,6 +2739,8 @@ class _ObservedAiohttpContent:
             )
             self._scanner._finish("read_error")
             raise
+        finally:
+            self._scanner._finish("consumer_stopped")
 
     async def iter_chunks(self):
         self._scanner._start()
@@ -2751,6 +2757,8 @@ class _ObservedAiohttpContent:
             )
             self._scanner._finish("read_error")
             raise
+        finally:
+            self._scanner._finish("consumer_stopped")
 
 
 def _install_aiohttp():
