@@ -4844,6 +4844,76 @@ class Urllib3CrawlerAdapterTests(unittest.TestCase):
             urllib3.HTTPConnectionPool.urlopen = original_pool_urlopen
             monitor._INSTALLED = original_installed
 
+    def test_response_close_finalizes_partial_read(self):
+        import urllib3
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        body = b"<html><body>partial-and-unread</body></html>"
+        diagnostics = []
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                self.wfile.flush()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        manager = urllib3.PoolManager()
+        original_diagnostic = monitor._diagnostic
+        original_bridge, original_token = monitor._BRIDGE, monitor._TOKEN
+        original_manager_urlopen = urllib3.PoolManager.urlopen
+        original_pool_urlopen = urllib3.HTTPConnectionPool.urlopen
+        original_installed = monitor._INSTALLED
+        try:
+            monitor._PAUSE_EVENT.set()
+            monitor._diagnostic = lambda *args, **kwargs: diagnostics.append(
+                (args, kwargs)
+            )
+            monitor._BRIDGE = ""
+            monitor._TOKEN = ""
+            self.assertTrue(monitor._install_urllib3())
+            response = manager.request(
+                "GET",
+                "http://127.0.0.1:%d/close" % server.server_port,
+                preload_content=False,
+            )
+            partial = response.read(7)
+            self.assertEqual(partial, body[:7])
+            response.close()
+
+            summaries = [
+                fields for args, fields in diagnostics
+                if args and args[0] == "stream_body_scan_summary"
+            ]
+            self.assertEqual(len(summaries), 1)
+            self.assertEqual(summaries[0]["adapter"], "urllib3")
+            self.assertEqual(summaries[0]["reason"], "partial")
+            self.assertEqual(summaries[0]["bytes_scanned"], len(partial))
+            self.assertNotIn(
+                "stream_read_error",
+                [args[0] for args, _ in diagnostics if args],
+            )
+        finally:
+            manager.clear()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+            monitor._diagnostic = original_diagnostic
+            monitor._BRIDGE, monitor._TOKEN = original_bridge, original_token
+            urllib3.PoolManager.urlopen = original_manager_urlopen
+            urllib3.HTTPConnectionPool.urlopen = original_pool_urlopen
+            monitor._INSTALLED = original_installed
+
     def test_non_html_stream_response_is_not_wrapped(self):
         import urllib3
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
