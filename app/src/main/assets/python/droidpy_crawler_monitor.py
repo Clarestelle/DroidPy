@@ -716,14 +716,14 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if baidu_tox_script:
         signals.append("widget:baidu.waf_tox")
-    f5_rejection = re.search(
-        re.escape("the requested url was rejected"), normalized
+    f5_rejection = any(
+        not _has_explanatory_challenge_context(normalized, match.start())
+        for match in re.finditer(
+            re.escape("the requested url was rejected"), normalized
+        )
     )
-    if (f5_rejection is not None
-            and ("support id" in normalized or "your support id is" in normalized)
-            and not _has_explanatory_challenge_context(
-                normalized, f5_rejection.start()
-            )):
+    if (f5_rejection
+            and ("support id" in normalized or "your support id is" in normalized)):
         signals.append("body:f5.asm-rejection")
         signals.append("body:explicit")
     if ("js.hcaptcha.com/1/api.js" in normalized
@@ -790,15 +790,14 @@ def _assess_challenge(headers, body, host="", status=0):
         "robot or human" in normalized
         and "activate and hold the button to confirm that you're human" in normalized
     )
-    walmart_marker = re.search(
-        re.escape("activate and hold the button to confirm that you're human"),
-        normalized,
+    walmart_marker = any(
+        not _has_explanatory_challenge_context(normalized, match.start())
+        for match in re.finditer(
+            re.escape("activate and hold the button to confirm that you're human"),
+            normalized,
+        )
     )
-    if (status == 200 and walmart_host and walmart_hold_prompt
-            and walmart_marker is not None
-            and not _has_explanatory_challenge_context(
-                normalized, walmart_marker.start()
-            )):
+    if status == 200 and walmart_host and walmart_hold_prompt and walmart_marker:
         signals.append("body:walmart.human-challenge")
         signals.append("body:explicit")
     if any(
