@@ -5793,9 +5793,11 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
             monitor._BRIDGE = ""
             monitor._TOKEN = ""
             monitor._PAUSE_EVENT.set()
-            with mock.patch.object(monitor, "_browser_state", return_value=None), \\
-                 mock.patch.object(monitor, "_fetch_browser_cookie_header", return_value=""), \\
-                 mock.patch.object(monitor, "_diagnostic") as diagnostic:
+            with (
+                mock.patch.object(monitor, "_browser_state", return_value=None),
+                mock.patch.object(monitor, "_fetch_browser_cookie_header", return_value=""),
+                mock.patch.object(monitor, "_diagnostic") as diagnostic,
+            ):
                 self.assertTrue(monitor._install_requests())
                 with requests.Session() as session:
                     response_obj = session.get(
