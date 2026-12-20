@@ -679,13 +679,13 @@ def _assess_challenge(headers, body, host="", status=0):
     # Official integration guides reserve these DOM nodes as mount targets.
     # Their presence does not prove that the provider rendered a widget.
     tencent_container = re.search(
-        r"""<div\b[^>]*\sid\s*=\s*(['"])tcaptcha\1[^>]*>""",
+        r"""<div\b[^>]*\sid\s*=\s*(?:(['"])tcaptcha\1|tcaptcha(?=[\s/>]))[^>]*>""",
         normalized,
     )
     if tencent_container:
         signals.append("container:tencent.captcha")
     aliyun_container = re.search(
-        r"""<div\b[^>]*\sid\s*=\s*(['"])captcha-element\1[^>]*>""",
+        r"""<div\b[^>]*\sid\s*=\s*(?:(['"])captcha-element\1|captcha-element(?=[\s/>]))[^>]*>""",
         normalized,
     )
     if aliyun_container:

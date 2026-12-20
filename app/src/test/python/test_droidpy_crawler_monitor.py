@@ -709,8 +709,22 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 35,
             ),
             (
+                "tencent_unquoted_mount_target",
+                b'<div class="captcha" id=tcaptcha></div>',
+                "tencent",
+                "container:tencent.captcha",
+                35,
+            ),
+            (
                 "aliyun_reserved_mount_target",
                 b'<div id="captcha-element"></div>',
+                "aliyun",
+                "container:aliyun.captcha",
+                35,
+            ),
+            (
+                "aliyun_unquoted_mount_target",
+                b'<div data-role="captcha" id = captcha-element ></div>',
                 "aliyun",
                 "container:aliyun.captcha",
                 35,
@@ -766,6 +780,10 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             b'<div aria-id="captcha-element"></div>',
             b'<span id="tcaptcha"></span>',
             b'<span id="captcha-element"></span>',
+            b'<div id="tcaptcha-extra"></div>',
+            b'<div id="prefix-tcaptcha"></div>',
+            b'<div id="captcha-element-extra"></div>',
+            b'<div id="prefix-captcha-element"></div>',
         )
         for body in cases:
             with self.subTest(body=body):
