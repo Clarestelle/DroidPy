@@ -255,6 +255,54 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_vendors, (vendor,))
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
 
+    def test_mainland_china_captcha_sdks_reject_unrelated_hosts_and_prose(self):
+        negative_cases = (
+            (
+                "tencent_sdk_on_unrelated_host",
+                b'<script src="https://unrelated.example/TJCaptcha.js"></script>',
+            ),
+            (
+                "tencent_lookalike_host",
+                b'<script src="https://turing.captcha.qcloud.com.example.test/TJCaptcha.js"></script>',
+            ),
+            (
+                "aliyun_sdk_on_unrelated_host",
+                b'<script src="https://unrelated.example/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js"></script>',
+            ),
+            (
+                "aliyun_lookalike_host",
+                b'<script src="https://o.alicdn.com.example.test/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js"></script>',
+            ),
+            (
+                "dingxiang_sdk_on_unrelated_host",
+                b'<script src="https://unrelated.example/ctu-group/captcha-ui/v5/index.js"></script>',
+            ),
+            (
+                "dingxiang_wrong_resource_path",
+                b'<script src="https://cdn.dingxiang-inc.com/assets/captcha-ui.js"></script>',
+            ),
+            (
+                "netease_sdk_on_unrelated_host",
+                b'<script src="https://unrelated.example/load.min.js"></script>',
+            ),
+            (
+                "netease_lookalike_host",
+                b'<script src="https://cstaticdun.126.net.example.test/load.min.js"></script>',
+            ),
+            (
+                "provider_names_in_ordinary_prose",
+                b"<p>Tencent Cloud, Alibaba Cloud, Dingxiang, and NetEase CAPTCHA services.</p>",
+            ),
+        )
+        for name, body in negative_cases:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signal_count, 0)
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
     def test_shumei_sdk_markers_on_unrelated_hosts_are_ignored(self):
         cases = (
             b'<script src="https://example.test/pr/v1.0.4/smcp.min.js"></script>',
