@@ -8454,3 +8454,25 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
             monitor._LOCAL.challenge_vendors,
             ("cloudflare", "tencent"),
         )
+
+    def test_multiple_weak_provider_signals_never_reach_handoff_threshold(self):
+        body = (
+            b'<div id="tcaptcha"></div>'
+            b'<div id="captcha-element"></div>'
+            b'<div class="cf-turnstile" data-sitekey="public-test-key"></div>'
+            b'<div class="g-recaptcha" data-sitekey="public-test-key"></div>'
+        )
+        result = monitor._classify(response(status=200, body=body))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 65)
+        self.assertEqual(
+            monitor._LOCAL.challenge_classification,
+            "widget_present",
+        )
+        self.assertEqual(
+            monitor._LOCAL.challenge_vendors,
+            ("aliyun", "cloudflare", "google", "tencent"),
+        )
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
