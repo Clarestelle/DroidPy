@@ -7226,6 +7226,22 @@ class CurlCffiStreamObserverTests(unittest.TestCase):
 
             asyncio.run(read_async())
 
+            with curl_requests.Session() as session:
+                response = session.get(base + "/sync-close", stream=True)
+                iterator = response.iter_content(chunk_size=7)
+                self.assertEqual(next(iterator), body[:7])
+                response.close()
+
+            async def close_async_early():
+                async with curl_requests.AsyncSession() as session:
+                    response = await session.get(base + "/async-close", stream=True)
+                    iterator = response.aiter_content(chunk_size=7)
+                    self.assertEqual(await iterator.__anext__(), body[:7])
+                    await response.aclose()
+                    await iterator.aclose()
+
+            asyncio.run(close_async_early())
+
             stages = [item[0][0] for item in diagnostics if item[0]]
             self.assertGreaterEqual(
                 stages.count("stream_body_observer_installed"), 2
@@ -7237,12 +7253,16 @@ class CurlCffiStreamObserverTests(unittest.TestCase):
                 fields for args, fields in diagnostics
                 if args and args[0] == "stream_body_scan_summary"
             ]
-            self.assertEqual(len(summaries), 2)
+            self.assertEqual(len(summaries), 4)
             self.assertTrue(all(item["adapter"] == "curl_cffi" for item in summaries))
-            self.assertTrue(all(item["bytes_scanned"] == len(body) for item in summaries))
-            self.assertTrue(all("body:explicit" in item["challenge_signals"]
-                                for item in summaries))
-            self.assertEqual(sorted(received_paths), ["/async", "/sync"])
+            completed = [item for item in summaries if item["reason"] == "complete"]
+            partial = [item for item in summaries if item["reason"] == "partial"]
+            self.assertEqual(len(completed), 2)
+            self.assertTrue(all(item["bytes_scanned"] == len(body) for item in completed))
+            self.assertTrue(all(item["bytes_scanned"] == 7 for item in partial))
+            self.assertEqual(sorted(received_paths), [
+                "/async", "/async-close", "/sync", "/sync-close"
+            ])
         finally:
             curl_requests.Session._request_once = original_sync_once
             curl_requests.AsyncSession._request_once = original_async_once

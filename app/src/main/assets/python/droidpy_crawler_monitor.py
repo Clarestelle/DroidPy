@@ -3799,6 +3799,32 @@ def _monitor_curl_cffi_stream(response, method):
             pass
 
     if installed:
+        original_close = getattr(response, "close", None)
+        if callable(original_close):
+            def observed_close(_response, *args, **kwargs):
+                try:
+                    return original_close(*args, **kwargs)
+                finally:
+                    scanner._finish("consumer_stopped")
+
+            try:
+                response.close = MethodType(observed_close, response)
+            except Exception:
+                pass
+
+        original_aclose = getattr(response, "aclose", None)
+        if callable(original_aclose):
+            async def observed_aclose(_response, *args, **kwargs):
+                try:
+                    return await original_aclose(*args, **kwargs)
+                finally:
+                    scanner._finish("consumer_stopped")
+
+            try:
+                response.aclose = MethodType(observed_aclose, response)
+            except Exception:
+                pass
+
         response._droidpy_stream_observed = True
         _diagnostic(
             "stream_body_observer_installed", host=scanner._host,
