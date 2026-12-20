@@ -1247,7 +1247,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         except SyntaxError as error:
             self.fail(
                 f"Embedded PTY runner has invalid Python at line {error.lineno}: "
-                f"{error.msg}\\n{error.text or ''}"
+                f"{error.msg}\n{error.text or ''}"
             )
 
     def test_stop_endpoint_marks_running_process_as_cancelled_before_kill(self):
@@ -5391,7 +5391,7 @@ class AiohttpStreamObserverTests(unittest.TestCase):
     def test_observer_is_lazy_and_preserves_read_methods(self):
         class FakeReader:
             def __init__(self):
-                self.data = bytearray(b"first\\nsecond\\n")
+                self.data = bytearray(b"first\nsecond\n")
                 self.read_calls = 0
 
             def at_eof(self):
@@ -5415,14 +5415,12 @@ class AiohttpStreamObserverTests(unittest.TestCase):
                 return result
 
             async def readline(self):
-                self.read_calls += 1
-                index = self.data.find(b"\\n")
+                index = self.data.find(b"\n")
                 if index < 0:
                     return await self.read(-1)
                 return await self.read(index + 1)
 
-            async def readuntil(self, separator=b"\\n"):
-                self.read_calls += 1
+            async def readuntil(self, separator=b"\n"):
                 index = self.data.find(separator)
                 if index < 0:
                     raise asyncio.IncompleteReadError(bytes(self.data), None)
@@ -5438,13 +5436,13 @@ class AiohttpStreamObserverTests(unittest.TestCase):
         async def consume():
             first = await observed.read(5)
             second = await observed.readline()
-            third = await observed.readuntil(b"\\n")
+            third = await observed.readuntil(b"\n")
             return first, second, third
 
         result = asyncio.run(consume())
-        self.assertEqual(result, (b"first", b"\\n", b"second\\n"))
+        self.assertEqual(result, (b"first", b"\n", b"second\n"))
         self.assertEqual(reader.read_calls, 3)
-        self.assertEqual(observed._scanner._received, 12)
+        self.assertEqual(observed._scanner._received, 13)
         self.assertTrue(observed._scanner._finished)
 
     def test_observer_preserves_aiohttp_iterator_shapes(self):
