@@ -2558,6 +2558,37 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         finally:
             readinto_response.close()
 
+        read1_response = http.client.HTTPResponse(FakeSocket(wire_response))
+        read1_response.begin()
+        try:
+            self.assertTrue(callable(read1_response.read1))
+            monitor._peek_urllib_body(read1_response, limit=4)
+            received = bytearray()
+            while True:
+                chunk = read1_response.read1(3)
+                if not chunk:
+                    break
+                received.extend(chunk)
+            self.assertEqual(bytes(received), body)
+        finally:
+            read1_response.close()
+
+        readinto1_response = http.client.HTTPResponse(FakeSocket(wire_response))
+        readinto1_response.begin()
+        try:
+            self.assertTrue(callable(readinto1_response.readinto1))
+            monitor._peek_urllib_body(readinto1_response, limit=4)
+            received = bytearray()
+            buffer = bytearray(3)
+            while True:
+                count = readinto1_response.readinto1(buffer)
+                if not count:
+                    break
+                received.extend(buffer[:count])
+            self.assertEqual(bytes(received), body)
+        finally:
+            readinto1_response.close()
+
     def test_urllib_browser_request_clone_does_not_use_host_cookie_snapshot_without_bridge(self):
         import urllib.request
 
