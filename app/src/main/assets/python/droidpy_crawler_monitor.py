@@ -3046,7 +3046,18 @@ def _monitor_scrapy_twisted_stream(response, method):
             try:
                 return self._protocol.connectionLost(reason)
             finally:
-                scanner._finish("exhausted")
+                completed = reason is None
+                if not completed:
+                    try:
+                        from twisted.internet.error import ConnectionDone
+                        checker = getattr(reason, "check", None)
+                        completed = bool(
+                            checker(ConnectionDone) if callable(checker)
+                            else isinstance(getattr(reason, "value", None), ConnectionDone)
+                        )
+                    except Exception:
+                        completed = False
+                scanner._finish("exhausted" if completed else "consumer_stopped")
 
     def observed_deliver_body(_response, protocol):
         scanner._start()

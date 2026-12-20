@@ -7119,6 +7119,65 @@ class ScrapyTwistedStreamObserverTests(unittest.TestCase):
         finally:
             monitor._diagnostic = original_diagnostic
 
+    def test_twisted_connection_loss_reason_distinguishes_complete_and_partial(self):
+        from twisted.internet.error import ConnectionDone
+        from twisted.web.http_headers import Headers
+
+        class Failure:
+            def __init__(self, completed):
+                self.completed = completed
+
+            def check(self, *error_types):
+                return ConnectionDone if self.completed and ConnectionDone in error_types else None
+
+        for reason, expected in (
+            (None, "complete"),
+            (Failure(True), "complete"),
+            (Failure(False), "partial"),
+        ):
+            diagnostics = []
+
+            class Response:
+                code = 200
+                url = "https://example.test/twisted-close"
+                headers = Headers({b"Content-Type": [b"text/html"]})
+
+                def deliverBody(self, protocol):
+                    protocol.makeConnection(object())
+                    protocol.dataReceived(b"partial body")
+                    protocol.connectionLost(reason)
+
+            class ConsumerProtocol:
+                def makeConnection(self, transport):
+                    self.transport = transport
+
+                def dataReceived(self, data):
+                    self.received = getattr(self, "received", b"") + data
+
+                def connectionLost(self, received_reason):
+                    self.reason = received_reason
+
+            original_diagnostic = monitor._diagnostic
+            try:
+                monitor._diagnostic = lambda *args, **kwargs: diagnostics.append(
+                    (args, kwargs)
+                )
+                response = Response()
+                self.assertTrue(
+                    monitor._monitor_scrapy_twisted_stream(response, "GET")
+                )
+                consumer = ConsumerProtocol()
+                response.deliverBody(consumer)
+                self.assertIs(consumer.reason, reason)
+                summary = next(
+                    fields for args, fields in diagnostics
+                    if args and args[0] == "stream_body_scan_summary"
+                )
+                self.assertEqual(summary["reason"], expected)
+                self.assertEqual(summary["bytes_scanned"], len(b"partial body"))
+            finally:
+                monitor._diagnostic = original_diagnostic
+
     def test_twisted_non_html_response_is_not_wrapped(self):
         from twisted.web.http_headers import Headers
 
