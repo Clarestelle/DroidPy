@@ -69,34 +69,26 @@ _CHALLENGE_EXAMPLE_CONTEXT = (
 )
 
 
-def _has_explanatory_challenge_context(body):
-    """Suppress quoted challenge text only when its local context is explanatory.
+def _has_explanatory_challenge_context(body, marker_start):
+    """Check explanatory cues immediately before one specific challenge marker.
 
-    Page-wide documentation/example words are insufficient: an unrelated footer
-    must not downgrade a live challenge marker elsewhere in the response.
+    Suppression is occurrence-scoped: a nearby quoted example cannot suppress
+    another live marker elsewhere in the same response body.
     """
     normalized = str(body or "").lower()
-    context_markers = (
-        *_CHALLENGE_STRONG_MARKERS,
-        "incapsula incident id",
-        "request unsuccessful",
-        "the requested url was rejected",
+    try:
+        marker_start = int(marker_start)
+    except (TypeError, ValueError):
+        return False
+    start = max(0, marker_start - 256)
+    nearby = normalized[start:marker_start]
+    has_educational_context = any(
+        marker in nearby for marker in _CHALLENGE_EXPLANATORY_CONTEXT
     )
-    for challenge_marker in context_markers:
-        for match in re.finditer(re.escape(challenge_marker), normalized):
-            # Explanatory cues must precede the marker. A footer or
-            # unrelated note rendered after a live challenge cannot explain it.
-            start = max(0, match.start() - 256)
-            nearby = normalized[start:match.start()]
-            has_educational_context = any(
-                marker in nearby for marker in _CHALLENGE_EXPLANATORY_CONTEXT
-            )
-            has_example_context = any(
-                marker in nearby for marker in _CHALLENGE_EXAMPLE_CONTEXT
-            )
-            if has_educational_context and has_example_context:
-                return True
-    return False
+    has_example_context = any(
+        marker in nearby for marker in _CHALLENGE_EXAMPLE_CONTEXT
+    )
+    return has_educational_context and has_example_context
 
 
 _LOGIN_MARKERS = (
@@ -589,12 +581,15 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("header:imperva.incapsula")
 
     normalized = str(body or "").lower()
-    explanatory_context = _has_explanatory_challenge_context(normalized)
     if _has_f5_shape_script_pair(body):
         signals.append("widget:f5.shape_bot_defense")
-    if (not explanatory_context
-            and ("incapsula incident id" in normalized
-                 or "request unsuccessful" in normalized and "incapsula" in normalized)):
+    incapsula_block = any(
+        not _has_explanatory_challenge_context(normalized, match.start())
+        for marker in ("incapsula incident id", "request unsuccessful")
+        for match in re.finditer(re.escape(marker), normalized)
+        if marker != "request unsuccessful" or "incapsula" in normalized
+    )
+    if incapsula_block:
         signals.append("body:imperva.incapsula-block")
     turnstile_sdk = re.search(
         r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//challenges\.cloudflare\.com/turnstile/v0/api\.js(?:[?#][^'"]*)?\1""",
@@ -721,9 +716,14 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if baidu_tox_script:
         signals.append("widget:baidu.waf_tox")
-    if (not explanatory_context
-            and "the requested url was rejected" in normalized
-            and ("support id" in normalized or "your support id is" in normalized)):
+    f5_rejection = re.search(
+        re.escape("the requested url was rejected"), normalized
+    )
+    if (f5_rejection is not None
+            and ("support id" in normalized or "your support id is" in normalized)
+            and not _has_explanatory_challenge_context(
+                normalized, f5_rejection.start()
+            )):
         signals.append("body:f5.asm-rejection")
         signals.append("body:explicit")
     if ("js.hcaptcha.com/1/api.js" in normalized
@@ -790,13 +790,23 @@ def _assess_challenge(headers, body, host="", status=0):
         "robot or human" in normalized
         and "activate and hold the button to confirm that you're human" in normalized
     )
-    if status == 200 and walmart_host and walmart_hold_prompt:
+    walmart_marker = re.search(
+        re.escape("activate and hold the button to confirm that you're human"),
+        normalized,
+    )
+    if (status == 200 and walmart_host and walmart_hold_prompt
+            and walmart_marker is not None
+            and not _has_explanatory_challenge_context(
+                normalized, walmart_marker.start()
+            )):
         signals.append("body:walmart.human-challenge")
         signals.append("body:explicit")
-    if not explanatory_context:
-        for marker in _CHALLENGE_STRONG_MARKERS:
-            if marker in normalized:
-                signals.append("body:explicit")
+    if any(
+        not _has_explanatory_challenge_context(normalized, match.start())
+        for marker in _CHALLENGE_STRONG_MARKERS
+        for match in re.finditer(re.escape(marker), normalized)
+    ):
+        signals.append("body:explicit")
     for marker in _CHALLENGE_WEAK_MARKERS:
         if marker in normalized:
             signals.append("body:generic")

@@ -546,6 +546,37 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     result is not None,
                 )
 
+    def test_explanatory_context_suppresses_only_the_nearby_marker(self):
+        explained_only = (
+            "<section>Documentation integration guide. "
+            "For example: Verify you are human.</section>"
+        ).encode("utf-8")
+        result = monitor._classify(response(status=200, body=explained_only))
+        self.assertIsNone(result)
+        self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
+        mixed_page = (
+            "<section>Documentation integration guide. "
+            "For example: Verify you are human.</section>"
+            + (" ordinary article content" * 40)
+            + "<main>Verify you are human - challenge-platform</main>"
+        ).encode("utf-8")
+        result = monitor._classify(response(status=200, body=mixed_page))
+        self.assertEqual(result, "網站出現人機驗證或安全挑戰")
+        self.assertEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+        self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+
+    def test_explanatory_context_does_not_hide_live_f5_rejection_elsewhere(self):
+        body = (
+            b"<article>Developer guide. For example: the requested URL was rejected.</article>"
+            + b" ordinary content " * 40
+            + b"<main>The requested URL was rejected. Your support ID is 12345.</main>"
+        )
+        result = monitor._classify(response(status=200, body=body))
+        self.assertEqual(result, "網站出現人機驗證或安全挑戰")
+        self.assertIn("body:f5.asm-rejection", monitor._LOCAL.challenge_signals)
+
     def test_challenge_and_weak_evidence_remain_distinct_across_http_statuses(self):
         explicit_body = (
             b"<html><main>Verify you are human - "
