@@ -706,12 +706,14 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 b'<div id="tcaptcha"></div>',
                 "tencent",
                 "container:tencent.captcha",
+                35,
             ),
             (
                 "aliyun_reserved_mount_target",
                 b'<div id="captcha-element"></div>',
                 "aliyun",
                 "container:aliyun.captcha",
+                35,
             ),
             (
                 "tencent_sdk_and_mount_target",
@@ -721,6 +723,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 ),
                 "tencent",
                 "container:tencent.captcha",
+                45,
             ),
             (
                 "aliyun_sdk_and_mount_target",
@@ -730,20 +733,26 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 ),
                 "aliyun",
                 "container:aliyun.captcha",
+                45,
             ),
         )
-        for name, body, vendor, signal in cases:
+        for name, body, vendor, signal, expected_confidence in cases:
             with self.subTest(name=name):
                 result = monitor._classify(response(status=200, body=body))
                 self.assertIsNone(result)
-                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(
+                    monitor._LOCAL.challenge_confidence, expected_confidence
+                )
                 self.assertEqual(
                     monitor._LOCAL.challenge_classification,
                     "integration_container",
                 )
                 self.assertEqual(monitor._LOCAL.challenge_vendors, (vendor,))
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
-                self.assertNotIn("widget_present", monitor._LOCAL.challenge_classification)
+                self.assertNotEqual(
+                    monitor._LOCAL.challenge_classification, "widget_present"
+                )
+                self.assertLess(monitor._LOCAL.challenge_confidence, 80)
 
     def test_china_captcha_mount_target_names_in_prose_are_ignored(self):
         cases = (
