@@ -1249,9 +1249,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             status=200,
             body=(
                 b'<script src="https://js.hcaptcha.com/1/api.js"></script>'
-                b'<div class="h-captcha" data-sitekey="public-test-key"></div>',
-                b'<div class=h-captcha></div>',
-                b'<input name=h-captcha-response>'
+                b'<div class="h-captcha" data-sitekey="public-test-key"></div>'
                 b'<script src="https://static.geetest.com/static/js/gt.js"></script>'
                 b'<input name="geetest_challenge">'
             ),
@@ -1292,6 +1290,8 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             status=200,
             body=(
                 b'<div class="h-captcha" data-sitekey="public-test-key"></div>'
+                b'<div class=h-captcha></div>'
+                b'<input name=h-captcha-response>'
             ),
         ))
 
