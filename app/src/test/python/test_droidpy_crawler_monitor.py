@@ -4648,6 +4648,127 @@ print("DROIDPY_HANDOFFS:" + str(handoff_count))
 
 
 class Urllib3CrawlerAdapterTests(unittest.TestCase):
+    def test_stream_response_is_observed_incrementally_without_changing_bytes(self):
+        import urllib3
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        marker = "请完成验证".encode("utf-8")
+        body = (
+            b"<html><body>" + b"A" * (
+                monitor._CHALLENGE_BODY_SCAN_LIMIT + 96 * 1024
+            ) + marker + b"</body></html>"
+        )
+        diagnostics = []
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                for offset in range(0, len(body), 32 * 1024):
+                    self.wfile.write(body[offset:offset + 32 * 1024])
+                    self.wfile.flush()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        manager = urllib3.PoolManager()
+        original_diagnostic = monitor._diagnostic
+        original_bridge, original_token = monitor._BRIDGE, monitor._TOKEN
+        original_manager_urlopen = urllib3.PoolManager.urlopen
+        original_pool_urlopen = urllib3.HTTPConnectionPool.urlopen
+        original_installed = monitor._INSTALLED
+        try:
+            monitor._PAUSE_EVENT.set()
+            monitor._diagnostic = lambda *args, **kwargs: diagnostics.append(
+                (args, kwargs)
+            )
+            monitor._BRIDGE = ""
+            monitor._TOKEN = ""
+            self.assertTrue(monitor._install_urllib3())
+            response = manager.request(
+                "GET",
+                "http://127.0.0.1:%d/stream" % server.server_port,
+                preload_content=False,
+            )
+            self.assertTrue(getattr(response, "_droidpy_stream_observed", False))
+            received = b"".join(response.stream(amt=32 * 1024))
+            self.assertEqual(received, body)
+
+            stages = [args[0] for args, _ in diagnostics if args]
+            self.assertIn("stream_body_observer_installed", stages)
+            self.assertIn("stream_challenge_body_detected", stages)
+            summary = next(
+                fields for args, fields in diagnostics
+                if args and args[0] == "stream_body_scan_summary"
+            )
+            self.assertEqual(summary["adapter"], "urllib3")
+            self.assertEqual(summary["bytes_scanned"], len(body))
+            self.assertIn("body:explicit", summary["challenge_signals"])
+        finally:
+            manager.clear()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+            monitor._diagnostic = original_diagnostic
+            monitor._BRIDGE, monitor._TOKEN = original_bridge, original_token
+            urllib3.PoolManager.urlopen = original_manager_urlopen
+            urllib3.HTTPConnectionPool.urlopen = original_pool_urlopen
+            monitor._INSTALLED = original_installed
+
+    def test_non_html_stream_response_is_not_wrapped(self):
+        import urllib3
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b'{"ok":true}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        manager = urllib3.PoolManager()
+        original_manager_urlopen = urllib3.PoolManager.urlopen
+        original_pool_urlopen = urllib3.HTTPConnectionPool.urlopen
+        original_installed = monitor._INSTALLED
+        original_bridge, original_token = monitor._BRIDGE, monitor._TOKEN
+        try:
+            monitor._BRIDGE = ""
+            monitor._TOKEN = ""
+            self.assertTrue(monitor._install_urllib3())
+            response = manager.request(
+                "GET",
+                "http://127.0.0.1:%d/json" % server.server_port,
+                preload_content=False,
+            )
+            self.assertFalse(getattr(response, "_droidpy_stream_observed", False))
+            self.assertEqual(b"".join(response.stream(amt=1024)), b'{"ok":true}')
+        finally:
+            manager.clear()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+            urllib3.PoolManager.urlopen = original_manager_urlopen
+            urllib3.HTTPConnectionPool.urlopen = original_pool_urlopen
+            monitor._INSTALLED = original_installed
+            monitor._BRIDGE, monitor._TOKEN = original_bridge, original_token
+
+
+
     def test_pool_manager_redirect_rescopes_browser_cookie_for_each_path(self):
         import urllib3
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

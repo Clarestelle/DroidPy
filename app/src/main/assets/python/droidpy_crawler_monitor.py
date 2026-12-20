@@ -3314,6 +3314,77 @@ def _install_scrapy_twisted():
     return True
 
 
+def _monitor_urllib3_stream(response, method):
+    """Observe decoded urllib3 response bytes as the caller reads them."""
+    if getattr(response, "_droidpy_stream_observed", False):
+        return False
+    headers = getattr(response, "headers", {})
+    content_type = _header_value(headers, "content-type")
+    if not (content_type.startswith("text/html")
+            or content_type.startswith("application/xhtml+xml")):
+        return False
+
+    from types import MethodType
+
+    original_read = getattr(response, "read", None)
+    if not callable(original_read):
+        return False
+    scanner = _ObservedHTTPXStreamBase(
+        response, "urllib3", _host(str(getattr(response, "url", "") or "")),
+        str(method or "GET").upper(),
+        int(getattr(response, "status", 0) or 0),
+    )
+
+    def observed_read(_response, *args, **kwargs):
+        scanner._start()
+        try:
+            data = original_read(*args, **kwargs)
+            if data:
+                scanner._observe(data)
+            else:
+                scanner._finish("exhausted")
+            return data
+        except BaseException as exc:
+            _diagnostic(
+                "stream_read_error", host=scanner._host,
+                method=scanner._method, status=scanner._status,
+                adapter="urllib3", reason=exc.__class__.__name__,
+            )
+            scanner._finish("read_error")
+            raise
+
+    try:
+        response.read = MethodType(observed_read, response)
+        response._droidpy_stream_observed = True
+    except Exception as exc:
+        _diagnostic(
+            "stream_body_observer_unavailable", host=scanner._host,
+            method=scanner._method, status=scanner._status,
+            adapter="urllib3", reason=exc.__class__.__name__,
+        )
+        return False
+
+    original_close = getattr(response, "close", None)
+    if callable(original_close):
+        def observed_close(_response, *args, **kwargs):
+            try:
+                return original_close(*args, **kwargs)
+            finally:
+                scanner._finish("consumer_stopped")
+
+        try:
+            response.close = MethodType(observed_close, response)
+        except Exception:
+            pass
+
+    _diagnostic(
+        "stream_body_observer_installed", host=scanner._host,
+        method=scanner._method, status=scanner._status,
+        adapter="urllib3",
+    )
+    return True
+
+
 def _install_urllib3():
     """Scope Android WebView cookies to each urllib3 URL/redirect hop.
 
@@ -3448,6 +3519,8 @@ def _install_urllib3():
                     outgoing = scoped_headers(owner, url, kwargs.get("headers"), context)
                     kwargs["headers"] = outgoing
                 response = original(owner, method, url, *args, **kwargs)
+                if not bool(kwargs.get("preload_content", True)):
+                    _monitor_urllib3_stream(response, method)
 
                 body = kwargs.get("body")
                 if body is None and args:
