@@ -719,7 +719,7 @@ def _assess_challenge(headers, body, host="", status=0):
     f5_rejection = any(
         not _has_explanatory_challenge_context(normalized, match.start())
         and re.search(
-            r"\\b(?:your\\s+)?support\\s+id\\b",
+            r"\b(?:your\s+)?support\s+id\b",
             normalized[match.end():match.end() + 256],
         ) is not None
         for match in re.finditer(
