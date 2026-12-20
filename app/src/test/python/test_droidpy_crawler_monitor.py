@@ -900,6 +900,48 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("widget:hcaptcha.challenge", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:geetest.challenge", monitor._LOCAL.challenge_signals)
 
+    def test_hcaptcha_sdk_without_widget_is_vendor_attribution_only(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b'<script src="https://js.hcaptcha.com/1/api.js"></script>'
+                b'<main><h1>Account overview</h1><p>Welcome back.</p></main>'
+            ),
+        ))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(
+            monitor._LOCAL.challenge_classification,
+            "vendor_attribution",
+        )
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("hcaptcha",))
+        self.assertIn("sdk:hcaptcha.api", monitor._LOCAL.challenge_signals)
+        self.assertNotIn(
+            "widget:hcaptcha.challenge",
+            monitor._LOCAL.challenge_signals,
+        )
+
+    def test_hcaptcha_dom_marker_is_widget_presence_not_actual_challenge(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b'<div class="h-captcha" data-sitekey="public-test-key"></div>'
+            ),
+        ))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(
+            monitor._LOCAL.challenge_classification,
+            "widget_present",
+        )
+        self.assertIn(
+            "widget:hcaptcha.challenge",
+            monitor._LOCAL.challenge_signals,
+        )
+        self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_hcaptcha_name_in_article_prose_is_not_widget_presence(self):
         result = monitor._classify(response(
             status=200,

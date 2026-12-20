@@ -677,8 +677,9 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("body:f5.asm-rejection")
         signals.append("body:explicit")
     if ("js.hcaptcha.com/1/api.js" in normalized
-            or "hcaptcha.com/1/api.js" in normalized
-            or "h-captcha-response" in normalized
+            or "hcaptcha.com/1/api.js" in normalized):
+        signals.append("sdk:hcaptcha.api")
+    if ("h-captcha-response" in normalized
             or re.search(
                 r"""(?:class|id)\s*=\s*(['"])[^'"]*\bh-captcha\b[^'"]*\1""",
                 normalized,
@@ -770,7 +771,7 @@ def _challenge_classification(confidence, signals):
     if any(signal.startswith("widget:") for signal in labels):
         return "widget_present"
     if any(
-        signal.startswith(("header:", "body:"))
+        signal.startswith(("header:", "body:", "sdk:"))
         and signal not in ("body:explicit", "body:generic")
         for signal in labels
     ):
