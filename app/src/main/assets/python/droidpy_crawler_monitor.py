@@ -3371,6 +3371,9 @@ def _monitor_urllib3_stream(response, method):
                 for chunk in original_stream(*args, **kwargs):
                     yield chunk
                 scanner._finish("exhausted")
+            except GeneratorExit:
+                scanner._finish("consumer_stopped")
+                raise
             except BaseException as exc:
                 _diagnostic(
                     "stream_read_error", host=scanner._host,
