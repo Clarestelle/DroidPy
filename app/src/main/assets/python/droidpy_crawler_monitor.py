@@ -710,6 +710,29 @@ def _assess_challenge(headers, body, host="", status=0):
     return confidence, signals, signal_count
 
 
+def _challenge_classification(confidence, signals):
+    """Name the strongest evidence class without changing handoff policy.
+
+    A high-confidence challenge marker wins. Otherwise, an embedded widget is
+    distinct from vendor-only attribution, and generic copy remains weakest.
+    HTTP status is deliberately not an input: 403/429 alone prove no challenge.
+    """
+    if int(confidence or 0) >= 80:
+        return "actual_challenge"
+    labels = tuple(str(signal) for signal in (signals or ()))
+    if any(signal.startswith("widget:") for signal in labels):
+        return "widget_present"
+    if any(
+        signal.startswith(("header:", "body:"))
+        and signal not in ("body:explicit", "body:generic")
+        for signal in labels
+    ):
+        return "vendor_attribution"
+    if "body:generic" in labels:
+        return "generic_weak_signal"
+    return "no_signal"
+
+
 def _sample_challenge_body(body):
     """Return a bounded head+tail sample without scanning a large middle section.
 
@@ -772,6 +795,7 @@ def _classify(response, inspect_body=True, request_url=None):
     # proxy auth, origin auth, or login redirect) can leave stale evidence.
     _LOCAL.classification_reason = "no_match"
     _LOCAL.challenge_confidence = 0
+    _LOCAL.challenge_classification = "no_signal"
     _LOCAL.challenge_signal_count = 0
     _LOCAL.challenge_signals = ()
     _LOCAL.challenge_vendors = ()
@@ -829,6 +853,9 @@ def _classify(response, inspect_body=True, request_url=None):
         )
     )
     _LOCAL.challenge_confidence = challenge_confidence
+    _LOCAL.challenge_classification = _challenge_classification(
+        challenge_confidence, challenge_signals
+    )
     _LOCAL.challenge_signal_count = challenge_signal_count
     _LOCAL.challenge_signals = challenge_signals
     _LOCAL.challenge_vendors = tuple(sorted({

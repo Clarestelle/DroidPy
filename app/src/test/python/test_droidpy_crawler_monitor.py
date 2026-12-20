@@ -376,6 +376,50 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
 
+    def test_challenge_evidence_classes_separate_challenge_widget_vendor_and_weak_copy(self):
+        cases = (
+            ("no_signal", 0, (), "no_signal"),
+            ("generic_copy", 45, ("body:generic",), "generic_weak_signal"),
+            ("vendor_only", 35, ("header:kasada.x-kpsdk",), "vendor_attribution"),
+            ("widget_only", 35, ("widget:cloudflare.turnstile",), "widget_present"),
+            (
+                "widget_and_vendor",
+                45,
+                ("widget:cloudflare.turnstile", "header:kasada.x-kpsdk"),
+                "widget_present",
+            ),
+            (
+                "explicit_challenge",
+                90,
+                ("body:explicit", "widget:cloudflare.turnstile"),
+                "actual_challenge",
+            ),
+        )
+        for name, confidence, signals, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    monitor._challenge_classification(confidence, signals),
+                    expected,
+                )
+
+    def test_http_status_alone_never_creates_challenge_evidence_class(self):
+        for status in (200, 403, 429):
+            with self.subTest(status=status):
+                result = monitor._classify(response(status=status))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+
+    def test_widget_plus_forbidden_status_stays_widget_presence_not_challenge(self):
+        result = monitor._classify(response(
+            status=403,
+            body=b'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>',
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertIn("cloudflare", monitor._LOCAL.challenge_vendors)
+
     def test_mainland_china_captcha_provider_sdks_are_attribution_only(self):
         cases = (
             (
