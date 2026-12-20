@@ -8823,3 +8823,53 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
                 self.assertEqual(monitor._LOCAL.challenge_signals, ("sdk:hcaptcha.api",))
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ("hcaptcha",))
+
+
+    def test_first_capture_batch_has_all_four_evidence_classes_and_zero_false_positives(self):
+        fixture_path = (
+            Path(__file__).parent
+            / "fixtures"
+            / "challenge_capture_batch_1.json"
+        )
+        captures = json.loads(fixture_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            {capture["capture_class"] for capture in captures},
+            {"block", "attribution_only", "widget_present", "negative"},
+        )
+        self.assertEqual(len(captures), 5)
+
+        negative_count = 0
+        for capture in captures:
+            with self.subTest(capture=capture["id"]):
+                response_obj = response(
+                    status=capture["status"],
+                    headers=capture.get("headers", {}),
+                    body=capture["body"].encode("utf-8"),
+                )
+                result = monitor._classify(response_obj)
+                self.assertEqual(
+                    monitor._LOCAL.challenge_classification,
+                    capture["expected_classification"],
+                )
+                self.assertEqual(
+                    monitor._LOCAL.challenge_confidence,
+                    capture["expected_confidence"],
+                )
+                self.assertEqual(
+                    result is not None,
+                    capture["expected_handoff"],
+                )
+                for signal in capture.get("required_signals", []):
+                    self.assertIn(signal, monitor._LOCAL.challenge_signals)
+                for signal in capture.get("forbidden_signals", []):
+                    self.assertNotIn(signal, monitor._LOCAL.challenge_signals)
+                if capture["capture_class"] == "negative":
+                    negative_count += 1
+                    self.assertEqual(
+                        monitor._LOCAL.challenge_classification,
+                        "no_signal",
+                    )
+                    self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                    self.assertIsNone(result)
+
+        self.assertEqual(negative_count, 2)

@@ -1,0 +1,73 @@
+[
+  {
+    "id": "block-explicit-human-verification",
+    "capture_class": "block",
+    "status": 403,
+    "body": "<html><main>Verify you are human - challenge-platform</main></html>",
+    "expected_classification": "actual_challenge",
+    "expected_confidence": 90,
+    "expected_handoff": true,
+    "required_signals": [
+      "body:explicit"
+    ]
+  },
+  {
+    "id": "kasada-response-header-only",
+    "capture_class": "attribution_only",
+    "status": 200,
+    "headers": {
+      "X-KPSDK-CT": "opaque"
+    },
+    "body": "<html><main>Ordinary account content</main></html>",
+    "expected_classification": "vendor_attribution",
+    "expected_confidence": 35,
+    "expected_handoff": false,
+    "required_signals": [
+      "header:kasada.x-kpsdk"
+    ],
+    "forbidden_signals": [
+      "body:explicit"
+    ]
+  },
+  {
+    "id": "turnstile-real-dom-widget",
+    "capture_class": "widget_present",
+    "status": 200,
+    "body": "<html><div class=\"cf-turnstile\" data-sitekey=\"public-test-key\"></div></html>",
+    "expected_classification": "widget_present",
+    "expected_confidence": 35,
+    "expected_handoff": false,
+    "required_signals": [
+      "widget:cloudflare.turnstile"
+    ],
+    "forbidden_signals": [
+      "body:explicit"
+    ]
+  },
+  {
+    "id": "negative-ordinary-403",
+    "capture_class": "negative",
+    "status": 403,
+    "body": "<html><title>Access denied</title><main>Request cannot be completed.</main></html>",
+    "expected_classification": "no_signal",
+    "expected_confidence": 0,
+    "expected_handoff": false,
+    "forbidden_signals": [
+      "body:explicit",
+      "body:generic"
+    ]
+  },
+  {
+    "id": "negative-documentation-example",
+    "capture_class": "negative",
+    "status": 200,
+    "body": "<section>Documentation integration guide. For example: Verify you are human and use the cf-turnstile widget.</section>",
+    "expected_classification": "no_signal",
+    "expected_confidence": 0,
+    "expected_handoff": false,
+    "forbidden_signals": [
+      "body:explicit",
+      "widget:cloudflare.turnstile"
+    ]
+  }
+]
