@@ -1619,8 +1619,9 @@ def _monitor_requests_stream(response, method):
             _diagnostic(
                 "stream_challenge_body_detected",
                 host=host, method=method, status=status, adapter="requests",
-                confidence=confidence, signals=tuple(signals),
-                scan_window=scan_windows,
+                challenge_confidence=confidence,
+                challenge_signal_count=len(signals),
+                challenge_signals=",".join(signals),
             )
 
     def observe_body(data):

@@ -5481,8 +5481,9 @@ class RequestsStreamingDiagnosticsTests(unittest.TestCase):
             call.kwargs for call in diagnostic.call_args_list
             if call.args and call.args[0] == "stream_challenge_body_detected"
         )
-        self.assertGreaterEqual(detected["confidence"], 80)
-        self.assertIn("body:explicit", detected["signals"])
+        self.assertGreaterEqual(detected["challenge_confidence"], 80)
+        self.assertGreaterEqual(detected["challenge_signal_count"], 1)
+        self.assertIn("body:explicit", detected["challenge_signals"])
 
     def test_streaming_http_403_is_diagnosed_without_consuming_response_body(self):
         import requests
@@ -5799,6 +5800,49 @@ class CrawlerStreamMetricsTests(unittest.TestCase):
         self.assertEqual(captured["payload"]["challenge_confidence"], 90)
         self.assertEqual(captured["payload"]["challenge_signal_count"], 2)
         self.assertEqual(captured["payload"]["stage"], "challenge_detected")
+
+    def test_stream_challenge_diagnostic_fields_survive_payload_sanitization(self):
+        import json
+
+        captured = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=-1):
+                return b'{"ok":true}'
+
+        def capture_request(request, timeout=2):
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        original = (monitor._ENABLED, monitor._BRIDGE, monitor._TOKEN)
+        try:
+            monitor._ENABLED = True
+            monitor._BRIDGE = "http://127.0.0.1:8767"
+            monitor._TOKEN = "test-bridge-token"
+            with mock.patch("urllib.request.urlopen", side_effect=capture_request):
+                monitor._diagnostic(
+                    "stream_challenge_body_detected",
+                    host="example.test",
+                    challenge_confidence=90,
+                    challenge_signal_count=1,
+                    challenge_signals="body:explicit",
+                )
+        finally:
+            monitor._ENABLED, monitor._BRIDGE, monitor._TOKEN = original
+
+        payload = captured["payload"]
+        self.assertEqual(payload["challenge_confidence"], 90)
+        self.assertEqual(payload["challenge_signal_count"], 1)
+        self.assertEqual(payload["challenge_signals"], "body:explicit")
+        self.assertNotIn("body", payload)
+        self.assertNotIn("url", payload)
+
 
     def test_diagnostic_preserves_stream_counters_above_32_bit(self):
         import json
