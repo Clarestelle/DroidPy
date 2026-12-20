@@ -2654,8 +2654,13 @@ class _ObservedAiohttpContent:
         return result
 
     async def _read(self, name, *args):
+        import asyncio
+
         try:
             result = await getattr(self._source, name)(*args)
+        except asyncio.CancelledError:
+            self._scanner._finish("consumer_stopped")
+            raise
         except Exception as exc:
             partial = getattr(exc, "partial", None)
             if isinstance(partial, (bytes, bytearray, memoryview)):

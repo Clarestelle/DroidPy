@@ -5637,6 +5637,42 @@ class AiohttpStreamObserverTests(unittest.TestCase):
         self.assertEqual(observed._scanner._received, 13)
         self.assertTrue(observed._scanner._finished)
 
+    def test_aiohttp_read_cancellation_reports_partial_scan(self):
+        class FakeReader:
+            async def read(self, n=-1):
+                await asyncio.Event().wait()
+
+        diagnostics = []
+        observed = monitor._ObservedAiohttpContent(
+            FakeReader(), "example.invalid", "GET", 200
+        )
+
+        async def cancel_read():
+            task = asyncio.create_task(observed.read(16))
+            await asyncio.sleep(0)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        with mock.patch.object(
+            monitor, "_diagnostic",
+            side_effect=lambda *args, **kwargs: diagnostics.append((args, kwargs)),
+        ):
+            asyncio.run(cancel_read())
+
+        self.assertTrue(observed._scanner._finished)
+        summaries = [
+            kwargs for args, kwargs in diagnostics
+            if args and args[0] == "stream_body_scan_summary"
+        ]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(summaries[0]["adapter"], "aiohttp")
+        self.assertEqual(summaries[0]["reason"], "partial")
+        self.assertFalse(any(
+            args and args[0] == "stream_read_error"
+            for args, _kwargs in diagnostics
+        ))
+
     def test_observer_preserves_aiohttp_iterator_shapes(self):
         class FakeReader:
             def __init__(self):
