@@ -614,15 +614,48 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if turnstile_widget:
         signals.append("widget:cloudflare.turnstile")
-    if ("google.com/recaptcha/enterprise.js" in normalized
-            or "recaptcha.net/recaptcha/enterprise.js" in normalized
-            or "grecaptcha.enterprise" in normalized):
-        signals.append("widget:google.recaptcha_enterprise")
-    if ("g-recaptcha" in normalized
-            or "google.com/recaptcha/api.js" in normalized
-            or "recaptcha.net/recaptcha/api.js" in normalized
-            or "g-recaptcha-response" in normalized):
-        signals.append("widget:google.recaptcha")
+    recaptcha_enterprise_sdk = (
+        re.search(
+            r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:www\.)?google\.com/recaptcha/enterprise\.js(?:[?#][^'"]*)?\1""",
+            normalized,
+        ) is not None
+        or re.search(
+            r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:www\.)?recaptcha\.net/recaptcha/enterprise\.js(?:[?#][^'"]*)?\1""",
+            normalized,
+        ) is not None
+        or "grecaptcha.enterprise" in normalized
+    )
+    if recaptcha_enterprise_sdk:
+        signals.append("sdk:google.recaptcha_enterprise")
+    recaptcha_sdk = (
+        re.search(
+            r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:www\.)?google\.com/recaptcha/api\.js(?:[?#][^'"]*)?\1""",
+            normalized,
+        ) is not None
+        or re.search(
+            r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//(?:www\.)?recaptcha\.net/recaptcha/api\.js(?:[?#][^'"]*)?\1""",
+            normalized,
+        ) is not None
+    )
+    if recaptcha_sdk:
+        signals.append("sdk:google.recaptcha")
+    recaptcha_widget = (
+        re.search(
+            r"""(?:class|id)\s*=\s*(['"])[^'"]*\bg-recaptcha\b[^'"]*\1""",
+            normalized,
+        ) is not None
+        or re.search(
+            r"""(?:name|id)\s*=\s*(['"])g-recaptcha-response\1""",
+            normalized,
+        ) is not None
+    )
+    if recaptcha_widget:
+        widget_signal = (
+            "widget:google.recaptcha_enterprise"
+            if recaptcha_enterprise_sdk
+            else "widget:google.recaptcha"
+        )
+        signals.append(widget_signal)
     # Mainland China CAPTCHA provider SDKs. These fingerprints identify
     # the vendor only; a loaded SDK is not evidence that a challenge is active.
     if ("turing.captcha.qcloud.com/tjcaptcha.js" in normalized

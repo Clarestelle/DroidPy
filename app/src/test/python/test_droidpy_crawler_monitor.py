@@ -339,7 +339,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertIsNone(result)
                 self.assertLess(monitor._LOCAL.challenge_confidence, 80)
                 self.assertIn(
-                    "widget:google.recaptcha_enterprise",
+                    "sdk:google.recaptcha_enterprise",
                     monitor._LOCAL.challenge_signals,
                 )
                 self.assertIn("google", monitor._LOCAL.challenge_vendors)
@@ -358,6 +358,54 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     "widget:google.recaptcha_enterprise",
                     monitor._LOCAL.challenge_signals,
                 )
+
+    def test_google_recaptcha_dom_markers_are_widget_presence_only(self):
+        cases = (
+            b'<div class="g-recaptcha" data-sitekey="public-test-key"></div>',
+            b'<input type="hidden" name="g-recaptcha-response">',
+            b'<div id="g-recaptcha"></div>',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("google",))
+                self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+
+    def test_google_recaptcha_enterprise_widget_requires_dom_marker(self):
+        body = (
+            b'<script src="https://www.google.com/recaptcha/enterprise.js"></script>'
+            b'<div class="g-recaptcha" data-sitekey="public-test-key"></div>'
+        )
+        result = monitor._classify(response(status=200, body=body))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("google",))
+        self.assertIn(
+            "sdk:google.recaptcha_enterprise",
+            monitor._LOCAL.challenge_signals,
+        )
+        self.assertIn(
+            "widget:google.recaptcha_enterprise",
+            monitor._LOCAL.challenge_signals,
+        )
+        self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+
+    def test_google_recaptcha_sdk_or_api_names_in_prose_are_not_widgets(self):
+        cases = (
+            b'<p>Google reCAPTCHA uses google.com/recaptcha/api.js.</p>',
+            b'<p>The grecaptcha.enterprise.execute API can be called by an app.</p>',
+            b'<p>Use the g-recaptcha-response field in your integration.</p>',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
 
     def test_turnstile_sdk_and_recaptcha_widget_do_not_trigger_handoff(self):
         result = monitor._classify(response(
