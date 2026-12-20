@@ -600,11 +600,11 @@ def _assess_challenge(headers, body, host="", status=0):
     turnstile_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
     turnstile_widget = (
         re.search(
-            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bcf-turnstile\b[^'"]*\1[^>]*>""",
+            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(?:(['"])[^'"]*\bcf-turnstile\b[^'"]*\1|cf-turnstile(?=[\s/>]))[^>]*>""",
             turnstile_markup,
         ) is not None
         or re.search(
-            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(['"])cf-turnstile-response\1[^>]*>""",
+            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(?:(['"])cf-turnstile-response\1|cf-turnstile-response(?=[\s/>]))[^>]*>""",
             turnstile_markup,
         ) is not None
     )
@@ -642,11 +642,11 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("sdk:google.recaptcha")
     recaptcha_widget = (
         re.search(
-            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bg-recaptcha\b[^'"]*\1[^>]*>""",
+            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(?:(['"])[^'"]*\bg-recaptcha\b[^'"]*\1|g-recaptcha(?=[\s/>]))[^>]*>""",
             recaptcha_markup,
         ) is not None
         or re.search(
-            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(['"])g-recaptcha-response\1[^>]*>""",
+            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(?:(['"])g-recaptcha-response\1|g-recaptcha-response(?=[\s/>]))[^>]*>""",
             recaptcha_markup,
         ) is not None
     )
@@ -778,11 +778,11 @@ def _assess_challenge(headers, body, host="", status=0):
     hcaptcha_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
     hcaptcha_widget = (
         re.search(
-            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bh-captcha\b[^'"]*\1[^>]*>""",
+            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(?:(['"])[^'"]*\bh-captcha\b[^'"]*\1|h-captcha(?=[\s/>]))[^>]*>""",
             hcaptcha_markup,
         ) is not None
         or re.search(
-            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(['"])h-captcha-response\1[^>]*>""",
+            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(?:(['"])h-captcha-response\1|h-captcha-response(?=[\s/>]))[^>]*>""",
             hcaptcha_markup,
         ) is not None
     )
@@ -804,11 +804,11 @@ def _assess_challenge(headers, body, host="", status=0):
     geetest_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
     geetest_widget = (
         re.search(
-            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(['"])(?:geetest_challenge|geetest_validate|geetest_seccode)\1[^>]*>""",
+            r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(?:(['"])(?:geetest_challenge|geetest_validate|geetest_seccode)\1|(?:geetest_challenge|geetest_validate|geetest_seccode)(?=[\s/>]))[^>]*>""",
             geetest_markup,
         ) is not None
         or re.search(
-            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bgeetest_holder\b[^'"]*\1[^>]*>""",
+            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(?:(['"])[^'"]*\bgeetest_holder\b[^'"]*\1|geetest_holder(?=[\s/>]))[^>]*>""",
             geetest_markup,
         ) is not None
     )

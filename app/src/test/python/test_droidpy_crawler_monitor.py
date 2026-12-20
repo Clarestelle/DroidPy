@@ -472,6 +472,8 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
     def test_turnstile_dom_markers_are_widget_presence_only(self):
         cases = (
             b'<div class="cf-turnstile" data-sitekey="public-test-key"></div>',
+            b'<div class=cf-turnstile></div>',
+            b'<input name=cf-turnstile-response>',
             b'<input type="hidden" name="cf-turnstile-response">',
             b'<div id="cf-turnstile"></div>',
         )
@@ -1247,7 +1249,9 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             status=200,
             body=(
                 b'<script src="https://js.hcaptcha.com/1/api.js"></script>'
-                b'<div class="h-captcha" data-sitekey="public-test-key"></div>'
+                b'<div class="h-captcha" data-sitekey="public-test-key"></div>',
+                b'<div class=h-captcha></div>',
+                b'<input name=h-captcha-response>'
                 b'<script src="https://static.geetest.com/static/js/gt.js"></script>'
                 b'<input name="geetest_challenge">'
             ),
@@ -1394,6 +1398,8 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             b'<input type="hidden" name="geetest_challenge">',
             b'<input type="hidden" id="geetest_validate">',
             b'<input name="geetest_seccode">',
+            b'<input name=geetest_challenge>',
+            b'<div class=geetest_holder></div>',
         )
         for body in cases:
             with self.subTest(body=body):
@@ -8652,6 +8658,8 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
         positive_cases = (
             b'<div class="g-recaptcha" data-sitekey="public-key"></div>',
             b'<textarea name="g-recaptcha-response"></textarea>',
+            b'<div class=g-recaptcha></div>',
+            b'<textarea name=g-recaptcha-response></textarea>',
         )
         for body in positive_cases:
             with self.subTest(body=body):
