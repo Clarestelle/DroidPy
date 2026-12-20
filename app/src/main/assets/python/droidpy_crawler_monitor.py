@@ -724,6 +724,47 @@ def _sample_challenge_body(body):
     return head + b"\\n<!-- droidpy body sample boundary -->\\n" + tail
 
 
+def _assess_challenge_body(headers, raw_body, host="", status=0, encoding="utf-8"):
+    """Scan every body window with bounded working memory.
+
+    Large response bodies are already buffered by non-streaming adapters. Scan
+    them incrementally instead of sampling only the head and tail, so a marker
+    in the middle cannot become a blind spot. Overlap keeps tokens and phrases
+    split across adjacent windows intact. Confidence is the strongest single
+    window's score; weak signals scattered across unrelated sections are not
+    combined into a false handoff.
+    """
+    raw = bytes(raw_body or b"")
+    if len(raw) <= _CHALLENGE_BODY_SCAN_LIMIT:
+        text = raw.decode(encoding or "utf-8", errors="ignore").lower()
+        return _assess_challenge(headers, text, host=host, status=status)
+
+    confidence, header_signals, header_count = _assess_challenge(
+        headers, "", host=host, status=status
+    )
+    signals = list(header_signals)
+    signal_count = header_count
+    window_size = 64 * 1024
+    overlap = 8 * 1024
+    step = window_size - overlap
+    for offset in range(0, len(raw), step):
+        window = raw[offset:offset + window_size]
+        if not window:
+            break
+        text = window.decode(encoding or "utf-8", errors="ignore").lower()
+        window_confidence, window_signals, window_count = _assess_challenge(
+            {}, text, host=host, status=status
+        )
+        confidence = max(confidence, window_confidence)
+        signal_count = max(signal_count, window_count)
+        for signal in window_signals:
+            if signal not in signals:
+                signals.append(signal)
+        if offset + window_size >= len(raw):
+            break
+    return confidence, tuple(signals), max(signal_count, len(signals))
+
+
 def _classify(response, inspect_body=True, request_url=None):
     # Classification metadata is request-scoped even though it is stored in
     # thread-local state. Clear it before any early return (invalid host,
@@ -770,17 +811,21 @@ def _classify(response, inspect_body=True, request_url=None):
         return "請求被重新導向登入頁"
     headers = getattr(response, "headers", {}) or {}
     body = ""
+    raw_body = b""
+    body_encoding = getattr(response, "encoding", None) or "utf-8"
     if inspect_body:
         try:
-            body = _sample_challenge_body(
-                getattr(response, "content", b"") or b""
-            ).decode(
-                getattr(response, "encoding", None) or "utf-8", errors="ignore"
+            raw_body = bytes(getattr(response, "content", b"") or b"")
+            body = _sample_challenge_body(raw_body).decode(
+                body_encoding, errors="ignore"
             ).lower()
         except Exception:
+            raw_body = b""
             body = ""
-    challenge_confidence, challenge_signals, challenge_signal_count = _assess_challenge(
-        headers, body, host=host, status=status
+    challenge_confidence, challenge_signals, challenge_signal_count = (
+        _assess_challenge_body(
+            headers, raw_body, host=host, status=status, encoding=body_encoding
+        )
     )
     _LOCAL.challenge_confidence = challenge_confidence
     _LOCAL.challenge_signal_count = challenge_signal_count
