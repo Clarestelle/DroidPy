@@ -73,7 +73,8 @@ _DIAGNOSTIC_FIELDS = ("host", "method", "reason", "status", "elapsed_ms",
                       "yt_dlp_version", "curl_cffi_version", "target_probe",
                       "bytes_received", "chunk_count", "content_length", "retry_after_seconds",
                       "challenge_confidence", "challenge_signal_count",
-                      "challenge_signals", "challenge_vendors")
+                      "challenge_signals", "challenge_vendors",
+                      "bytes_scanned", "windows_scanned")
 
 
 def _fetch_egress_proxy_url():
@@ -1659,7 +1660,9 @@ def _monitor_requests_stream(response, method):
             host=host, method=method, status=status, adapter="requests",
             reason="complete" if reason == "exhausted" else "partial",
             bytes_scanned=received, windows_scanned=scan_windows,
-            confidence=scan_best_confidence, signals=scan_best_signals,
+            challenge_confidence=scan_best_confidence,
+            challenge_signal_count=len(scan_best_signals),
+            challenge_signals=",".join(scan_best_signals),
         )
 
     def observe_progress():

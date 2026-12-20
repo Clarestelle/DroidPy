@@ -5477,6 +5477,15 @@ class RequestsStreamingDiagnosticsTests(unittest.TestCase):
         stages = [call.args[0] for call in diagnostic.call_args_list if call.args]
         self.assertIn("stream_challenge_body_detected", stages)
         self.assertIn("stream_body_scan_summary", stages)
+        summary = next(
+            call.kwargs for call in diagnostic.call_args_list
+            if call.args and call.args[0] == "stream_body_scan_summary"
+        )
+        self.assertGreaterEqual(summary["challenge_confidence"], 80)
+        self.assertGreaterEqual(summary["challenge_signal_count"], 1)
+        self.assertIn("body:explicit", summary["challenge_signals"])
+        self.assertEqual(summary["bytes_scanned"], len(body))
+        self.assertGreaterEqual(summary["windows_scanned"], 1)
         detected = next(
             call.kwargs for call in diagnostic.call_args_list
             if call.args and call.args[0] == "stream_challenge_body_detected"
