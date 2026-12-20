@@ -5798,6 +5798,81 @@ class AiohttpStreamObserverTests(unittest.TestCase):
                 for args, _kwargs in diagnostics
             ))
 
+    def test_response_release_and_close_finalize_partial_scans(self):
+        import aiohttp
+        from aiohttp import web
+
+        runner = web.AppRunner(web.Application())
+        payload = b"<html><body>" + b"A" * 128 + b"</body></html>"
+
+        async def handler(request):
+            response = web.StreamResponse(
+                status=200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+            )
+            await response.prepare(request)
+            await response.write(payload)
+            await response.write_eof()
+            return response
+
+        runner.app.router.add_get("/release", handler)
+        runner.app.router.add_get("/close", handler)
+        original_request = aiohttp.ClientSession._request
+        original_send = aiohttp.ClientRequest.send
+        diagnostics = []
+
+        async def run_case():
+            await runner.setup()
+            try:
+                site = web.TCPSite(runner, "127.0.0.1", 0)
+                await site.start()
+                port = site._server.sockets[0].getsockname()[1]
+                with (
+                    mock.patch.object(monitor, "_browser_state", return_value=None),
+                    mock.patch.object(monitor, "_fetch_egress_proxy_url", return_value=None),
+                    mock.patch.object(
+                        monitor, "_diagnostic",
+                        side_effect=lambda *args, **kwargs: diagnostics.append((args, kwargs)),
+                    ),
+                ):
+                    monitor._PAUSE_EVENT.set()
+                    self.assertTrue(monitor._install_aiohttp())
+                    async with aiohttp.ClientSession(trust_env=False) as session:
+                        for path in ("release", "close"):
+                            response = await session.get(
+                                "http://127.0.0.1:%d/%s" % (port, path)
+                            )
+                            observed = response.content
+                            self.assertIsInstance(
+                                observed, monitor._ObservedAiohttpContent
+                            )
+                            self.assertEqual(await observed.read(7), payload[:7])
+                            if path == "release":
+                                response.release()
+                            else:
+                                response.close()
+                            self.assertTrue(observed._scanner._finished)
+                summaries = [
+                    fields for args, fields in diagnostics
+                    if args and args[0] == "stream_body_scan_summary"
+                ]
+                self.assertEqual(len(summaries), 2)
+                self.assertTrue(all(item["reason"] == "partial" for item in summaries))
+                self.assertTrue(all(item["bytes_scanned"] == 7 for item in summaries))
+            finally:
+                await runner.cleanup()
+
+        try:
+            asyncio.run(run_case())
+        finally:
+            if getattr(aiohttp.ClientSession._request, "_droidpy_crawler_wrapped", False):
+                aiohttp.ClientSession._request = original_request
+            if getattr(aiohttp.ClientRequest.send, "_droidpy_cookie_scoped", False):
+                aiohttp.ClientRequest.send = original_send
+            monitor._PAUSE_EVENT.set()
+            monitor._LOCAL.inside = False
+
+
     def test_real_client_response_payload_wrapper_preserves_read_cache(self):
         import aiohttp
         from aiohttp import web

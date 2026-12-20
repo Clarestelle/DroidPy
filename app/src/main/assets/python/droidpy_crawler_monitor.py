@@ -2766,6 +2766,34 @@ class _ObservedAiohttpContent:
             self._scanner._finish("consumer_stopped")
 
 
+def _observe_aiohttp_response_lifecycle(response, observed_content):
+    """Finalize a partial scan when the owning ClientResponse is released."""
+    if getattr(response, "_droidpy_stream_lifecycle_wrapped", False):
+        return False
+    try:
+        original_release = response.release
+        original_close = response.close
+    except Exception:
+        return False
+
+    def observed_release():
+        observed_content._scanner._finish("consumer_stopped")
+        return original_release()
+
+    def observed_close():
+        observed_content._scanner._finish("consumer_stopped")
+        return original_close()
+
+    try:
+        # Wrap only this response; avoid process-wide aiohttp monkey-patching.
+        response.release = observed_release
+        response.close = observed_close
+        response._droidpy_stream_lifecycle_wrapped = True
+    except Exception:
+        return False
+    return True
+
+
 def _install_aiohttp():
     """Integrate aiohttp cookies and safe, header-detectable browser handoffs."""
     try:
@@ -2870,8 +2898,12 @@ def _install_aiohttp():
                             content is not None
                             and not isinstance(content, _ObservedAiohttpContent)
                         ):
-                            response.content = _ObservedAiohttpContent(
+                            observed_content = _ObservedAiohttpContent(
                                 content, _host(target_url), request_method, status
+                            )
+                            response.content = observed_content
+                            _observe_aiohttp_response_lifecycle(
+                                response, observed_content
                             )
                             _diagnostic(
                                 "stream_body_observer_installed",
