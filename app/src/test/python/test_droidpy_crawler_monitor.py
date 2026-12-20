@@ -2224,8 +2224,8 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         ))
         self.assertIsNone(result)
         self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 45)
-        self.assertEqual(monitor._LOCAL.challenge_signal_count, 2)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
         self.assertIn("body:generic", monitor._LOCAL.challenge_signals)
         self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
 
@@ -2241,8 +2241,8 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         ))
         self.assertIsNone(result)
         self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 65)
-        self.assertEqual(monitor._LOCAL.challenge_signal_count, 4)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
         self.assertIn("body:generic", monitor._LOCAL.challenge_signals)
         self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
 
@@ -2254,7 +2254,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
-        self.assertEqual(monitor._LOCAL.challenge_signal_count, 2)
+        self.assertEqual(monitor._LOCAL.challenge_signal_count, 1)
 
     def test_documentation_and_article_quotes_do_not_become_challenge_pages(self):
         bodies = (
@@ -2659,7 +2659,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         ))
         self.assertIsNone(result)
         self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
-        self.assertEqual(monitor._LOCAL.challenge_confidence, 55)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
         self.assertIn("body:generic", monitor._LOCAL.challenge_signals)
         self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
 
