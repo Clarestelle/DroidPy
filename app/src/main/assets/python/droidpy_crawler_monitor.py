@@ -641,7 +641,7 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("sdk:google.recaptcha")
     recaptcha_widget = (
         re.search(
-            r"""<[a-z][^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bg-recaptcha\b[^'"]*\1[^>]*>""",
+            r"""<div\b[^>]*\s(?:class|id)\s*=\s*(['"])[^'"]*\bg-recaptcha\b[^'"]*\1[^>]*>""",
             recaptcha_markup,
         ) is not None
         or re.search(

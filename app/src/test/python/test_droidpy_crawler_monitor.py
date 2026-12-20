@@ -8544,6 +8544,9 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
             ("attribute_text_in_paragraph", b'<p>Example markup: class="g-recaptcha" data-sitekey="public-key"</p>'),
             ("attribute_text_in_comment", b'<!-- <div class="g-recaptcha" data-sitekey="public-key"></div> -->'),
             ("response_field_text_only", b'<p>name="g-recaptcha-response"</p>'),
+            ("script_element_with_widget_class", b'<script class="g-recaptcha" data-sitekey="public-key"></script>'),
+            ("span_element_with_widget_class", b'<span class="g-recaptcha" data-sitekey="public-key"></span>'),
+            ("meta_element_with_widget_class", b'<meta class="g-recaptcha" data-sitekey="public-key">'),
         )
         for name, body in negative_cases:
             with self.subTest(name=name):
