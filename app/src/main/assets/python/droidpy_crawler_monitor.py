@@ -679,7 +679,10 @@ def _assess_challenge(headers, body, host="", status=0):
     if ("js.hcaptcha.com/1/api.js" in normalized
             or "hcaptcha.com/1/api.js" in normalized
             or "h-captcha-response" in normalized
-            or "h-captcha" in normalized):
+            or re.search(
+                r"""(?:class|id)\s*=\s*(['"])[^'"]*\bh-captcha\b[^'"]*\1""",
+                normalized,
+            )):
         signals.append("widget:hcaptcha.challenge")
     if ("static.geetest.com/static/js/gt.js" in normalized
             or "static.geetest.com/static/js/gt.0.5.0.js" in normalized

@@ -900,6 +900,25 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIn("widget:hcaptcha.challenge", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:geetest.challenge", monitor._LOCAL.challenge_signals)
 
+    def test_hcaptcha_name_in_article_prose_is_not_widget_presence(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<html><article><h1>Choosing a verification provider</h1>"
+                b"<p>This article compares h-captcha with other verification "
+                b"services and explains when a site may use it.</p></article></html>"
+            ),
+        ))
+
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+        self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+        self.assertNotIn("hcaptcha", monitor._LOCAL.challenge_vendors)
+        self.assertNotIn(
+            "widget:hcaptcha.challenge",
+            monitor._LOCAL.challenge_signals,
+        )
+
     def test_geetest_v3_v4_and_backup_sdk_fingerprints_are_attribution_only(self):
         cases = (
             b'<script src="https://static.geetest.com/static/js/gt.0.5.0.js"></script>'
