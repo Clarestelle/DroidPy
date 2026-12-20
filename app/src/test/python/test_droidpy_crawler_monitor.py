@@ -2653,6 +2653,72 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         finally:
             response_obj.close()
 
+    def test_urllib_chunked_readinto1_scans_late_stream_marker_without_changing_bytes(self):
+        class FakeSocket:
+            def __init__(self, payload):
+                self.stream = io.BytesIO(payload)
+
+            def makefile(self, mode):
+                return self.stream
+
+        marker = "请完成验证".encode("utf-8")
+        body = (
+            b"A" * (monitor._CHALLENGE_BODY_SCAN_LIMIT + 48 * 1024)
+            + marker
+            + b"B" * (96 * 1024)
+        )
+        chunks = [
+            body[offset:offset + 32 * 1024]
+            for offset in range(0, len(body), 32 * 1024)
+        ]
+        wire_body = b"".join(
+            ("%X\\r\\n" % len(chunk)).encode("ascii")
+            + chunk + b"\\r\\n"
+            for chunk in chunks
+        ) + b"0\\r\\n\\r\\n"
+        wire_response = (
+            b"HTTP/1.1 403 Forbidden\\r\\n"
+            b"Transfer-Encoding: chunked\\r\\n"
+            b"Content-Type: text/html; charset=utf-8\\r\\n"
+            b"\\r\\n" + wire_body
+        )
+        response_obj = http.client.HTTPResponse(FakeSocket(wire_response))
+        response_obj.begin()
+        response_obj.url = "https://example.test/chunked-readinto1"
+        try:
+            with mock.patch.object(monitor, "_diagnostic") as diagnostic:
+                self.assertIsNone(monitor._urllib_response_decision(response_obj))
+                self.assertTrue(callable(response_obj.readinto1))
+                received = bytearray()
+                buffer = bytearray(4096)
+                while True:
+                    count = response_obj.readinto1(buffer)
+                    if not count:
+                        break
+                    received.extend(buffer[:count])
+
+            self.assertEqual(bytes(received), body)
+            detected = [
+                call.kwargs for call in diagnostic.call_args_list
+                if call.args and call.args[0] == "stream_challenge_body_detected"
+            ]
+            self.assertTrue(detected)
+            self.assertTrue(any(
+                item["adapter"] == "urllib"
+                and item["challenge_confidence"] >= 80
+                and "body:explicit" in item["challenge_signals"]
+                for item in detected
+            ))
+            summaries = [
+                call.kwargs for call in diagnostic.call_args_list
+                if call.args and call.args[0] == "stream_body_scan_summary"
+            ]
+            self.assertEqual(len(summaries), 1)
+            self.assertEqual(summaries[0]["bytes_scanned"], len(body))
+            self.assertGreaterEqual(summaries[0]["windows_scanned"], 2)
+        finally:
+            response_obj.close()
+
     def test_urllib_browser_request_clone_does_not_use_host_cookie_snapshot_without_bridge(self):
         import urllib.request
 
