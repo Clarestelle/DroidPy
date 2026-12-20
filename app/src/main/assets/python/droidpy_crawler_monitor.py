@@ -3364,6 +3364,27 @@ def _monitor_urllib3_stream(response, method):
         )
         return False
 
+    original_stream = getattr(response, "stream", None)
+    if callable(original_stream):
+        def observed_stream(_response, *args, **kwargs):
+            try:
+                for chunk in original_stream(*args, **kwargs):
+                    yield chunk
+                scanner._finish("exhausted")
+            except BaseException as exc:
+                _diagnostic(
+                    "stream_read_error", host=scanner._host,
+                    method=scanner._method, status=scanner._status,
+                    adapter="urllib3", reason=exc.__class__.__name__,
+                )
+                scanner._finish("read_error")
+                raise
+
+        try:
+            response.stream = MethodType(observed_stream, response)
+        except Exception:
+            pass
+
     original_close = getattr(response, "close", None)
     if callable(original_close):
         def observed_close(_response, *args, **kwargs):
