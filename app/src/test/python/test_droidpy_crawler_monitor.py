@@ -2608,15 +2608,15 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             for offset in range(0, len(body), 32 * 1024)
         ]
         wire_body = b"".join(
-            ("%X\\r\\n" % len(chunk)).encode("ascii")
-            + chunk + b"\\r\\n"
+            ("%X\r\n" % len(chunk)).encode("ascii")
+            + chunk + b"\r\n"
             for chunk in chunks
-        ) + b"0\\r\\n\\r\\n"
+        ) + b"0\r\n\r\n"
         wire_response = (
-            b"HTTP/1.1 403 Forbidden\\r\\n"
-            b"Transfer-Encoding: chunked\\r\\n"
-            b"Content-Type: text/html; charset=utf-8\\r\\n"
-            b"\\r\\n" + wire_body
+            b"HTTP/1.1 403 Forbidden\r\n"
+            b"Transfer-Encoding: chunked\r\n"
+            b"Content-Type: text/html; charset=utf-8\r\n"
+            b"\r\n" + wire_body
         )
         response_obj = http.client.HTTPResponse(FakeSocket(wire_response))
         response_obj.begin()
