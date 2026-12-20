@@ -596,9 +596,23 @@ def _assess_challenge(headers, body, host="", status=0):
             and ("incapsula incident id" in normalized
                  or "request unsuccessful" in normalized and "incapsula" in normalized)):
         signals.append("body:imperva.incapsula-block")
-    if ("cf-turnstile" in normalized
-            or "challenges.cloudflare.com/turnstile/" in normalized
-            or "cf-turnstile-response" in normalized):
+    turnstile_sdk = re.search(
+        r"""<script\b[^>]*\bsrc\s*=\s*(['"])(?:https?:)?//challenges\.cloudflare\.com/turnstile/v0/api\.js(?:[?#][^'"]*)?\1""",
+        normalized,
+    ) is not None
+    if turnstile_sdk:
+        signals.append("sdk:cloudflare.turnstile")
+    turnstile_widget = (
+        re.search(
+            r"""(?:class|id)\s*=\s*(['"])[^'"]*\bcf-turnstile\b[^'"]*\1""",
+            normalized,
+        ) is not None
+        or re.search(
+            r"""(?:name|id)\s*=\s*(['"])cf-turnstile-response\1""",
+            normalized,
+        ) is not None
+    )
+    if turnstile_widget:
         signals.append("widget:cloudflare.turnstile")
     if ("google.com/recaptcha/enterprise.js" in normalized
             or "recaptcha.net/recaptcha/enterprise.js" in normalized

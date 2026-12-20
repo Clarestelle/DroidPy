@@ -359,7 +359,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                     monitor._LOCAL.challenge_signals,
                 )
 
-    def test_turnstile_and_recaptcha_widgets_do_not_trigger_handoff_alone(self):
+    def test_turnstile_sdk_and_recaptcha_widget_do_not_trigger_handoff(self):
         result = monitor._classify(response(
             status=200,
             body=(
@@ -373,8 +373,38 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
             set(monitor._LOCAL.challenge_vendors),
             {"cloudflare", "google"},
         )
-        self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
+        self.assertIn("sdk:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
+        self.assertNotIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
         self.assertIn("widget:google.recaptcha", monitor._LOCAL.challenge_signals)
+
+    def test_turnstile_dom_markers_are_widget_presence_only(self):
+        cases = (
+            b'<div class="cf-turnstile" data-sitekey="public-test-key"></div>',
+            b'<input type="hidden" name="cf-turnstile-response">',
+            b'<div id="cf-turnstile"></div>',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ("cloudflare",))
+                self.assertIn("widget:cloudflare.turnstile", monitor._LOCAL.challenge_signals)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+
+    def test_turnstile_names_in_article_prose_are_not_widget_presence(self):
+        result = monitor._classify(response(
+            status=200,
+            body=(
+                b"<article><h1>Integration guide</h1>"
+                b"<p>The cf-turnstile class and cf-turnstile-response field "
+                b"are used in the example integration.</p></article>"
+            ),
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+        self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
 
     def test_challenge_evidence_classes_separate_challenge_widget_vendor_and_weak_copy(self):
         cases = (
