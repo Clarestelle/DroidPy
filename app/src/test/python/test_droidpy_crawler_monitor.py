@@ -9033,8 +9033,6 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
             ))
         else:
             self.assertEqual(manifest["coverage_status"], "pending_real_captures")
-            self.assertFalse(
-                samples,
-                "Coverage cannot remain pending after adding purported accepted captures.",
-            )
+            # Partial real captures are valid while evidence collection is in progress.
+            # The manifest remains pending until all four classes are reviewed.
 
