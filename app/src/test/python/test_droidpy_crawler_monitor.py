@@ -2968,6 +2968,37 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
                 self.assertIsNone(result)
                 self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
 
+    def test_cloudflare_challenge_script_rejects_foreign_origin_lookalikes(self):
+        body = (
+            b"<script src='https://attacker.invalid/cdn-cgi/challenge-platform/"
+            b"scripts/jsd/main.js'></script>"
+        )
+        result = monitor._classify(response(
+            status=200,
+            url="https://example.test/",
+            body=body,
+        ))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+        self.assertNotIn("body:cloudflare.challenge", monitor._LOCAL.challenge_signals)
+
+    def test_cloudflare_challenge_script_accepts_page_origin_and_official_host(self):
+        cases = (
+            "https://example.test/cdn-cgi/challenge-platform/scripts/jsd/main.js",
+            "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1",
+        )
+        for script_url in cases:
+            with self.subTest(script_url=script_url):
+                body = ("<script src='" + script_url + "'></script>").encode("utf-8")
+                result = monitor._classify(response(
+                    status=200,
+                    url="https://example.test/",
+                    body=body,
+                ))
+                self.assertIn("人機驗證", result)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
+
     def test_browser_storage_is_available_only_for_the_captured_origin(self):
         host = "example.test"
         state = {

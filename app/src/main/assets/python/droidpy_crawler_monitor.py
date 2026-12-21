@@ -117,8 +117,8 @@ def _strip_non_rendered_markup(body):
         flags=re.I,
     )
 
-def _has_cloudflare_challenge_platform_script(body):
-    """Recognize Cloudflare's challenge script URL without scanning script text."""
+def _has_cloudflare_challenge_platform_script(body, host=""):
+    """Recognize a Cloudflare challenge script on the page origin or Cloudflare host."""
     markup = re.sub(r"<!--[\s\S]*?-->", "", str(body or "").lower())
     markup = re.sub(
         r"<(style|template)\b[^>]*>[\s\S]*?(?:</\1\s*>|$)",
@@ -132,12 +132,30 @@ def _has_cloudflare_challenge_platform_script(body):
         markup,
         flags=re.I,
     )
+    page_host = str(host or "").strip().lower()
     for tag in re.findall(r"<script\b[^>]*>", markup, flags=re.I):
         source = re.search(r"""\bsrc\s*=\s*(['"])(.*?)\1""", tag, flags=re.I)
-        if source and "/cdn-cgi/challenge-platform/" in source.group(2):
-            return True
+        if not source:
+            continue
+        raw_url = source.group(2).strip()
+        try:
+            parsed = urlsplit(raw_url)
+            path = parsed.path or ""
+            source_host = (parsed.hostname or "").lower()
+        except (TypeError, ValueError):
+            continue
+        if not path.startswith("/cdn-cgi/challenge-platform/"):
+            continue
+        if parsed.netloc:
+            if not source_host or source_host not in (
+                page_host,
+                "challenges.cloudflare.com",
+            ):
+                continue
+        elif raw_url.startswith("//") or not raw_url.startswith("/"):
+            continue
+        return True
     return False
-
 
 _LOGIN_MARKERS = (
     'type="password"', "type='password'", "name=\"password\"",
@@ -633,7 +651,7 @@ def _assess_challenge(headers, body, host="", status=0):
     # page evidence. Keep the original markup for provider SDK/script pairing,
     # but score textual challenge markers only against rendered document text.
     rendered_text = _strip_non_rendered_markup(normalized)
-    if _has_cloudflare_challenge_platform_script(normalized):
+    if _has_cloudflare_challenge_platform_script(normalized, host=host):
         signals.append("body:cloudflare.challenge")
         signals.append("body:explicit")
     if _has_f5_shape_script_pair(body):
