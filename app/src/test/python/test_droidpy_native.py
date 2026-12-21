@@ -298,9 +298,10 @@ class AptPackageManifestTests(unittest.TestCase):
             package_file = prefix / "bin/first-tool"
             package_file.parent.mkdir(parents=True)
             package_file.write_text("first")
-            (info / "first-package.list").write_text("bin/first-tool\\n")
+            (info / "first-package.list").write_text("bin/first-tool\n")
             # A malformed APT package manifest makes file ownership uncertain.
-            (info / "second-package.list").write_text("../malformed-entry\\n")
+            (info / "second-package.list").write_text("../malformed-entry\n")
+            self.assertEqual((info / "first-package.list").read_text(), "bin/first-tool\n")
 
             output = io.StringIO()
             with redirect_stderr(output):
