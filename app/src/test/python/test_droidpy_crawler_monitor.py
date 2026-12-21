@@ -8267,7 +8267,7 @@ class RealResponseSampleManifestTests(unittest.TestCase):
 
     MANIFEST_PATH = Path(__file__).with_name("crawler_real_response_samples.json")
     ALLOWED_CLASSES = {"block", "attribution_only", "widget_present", "negative"}
-    ALLOWED_SOURCES = {"own_capture", "vendor_demo", "own_site"}
+    ALLOWED_SOURCES = {"own_capture", "vendor_demo", "own_site", "public_site"}
     EXPECTED_CLASSIFICATION_BY_CAPTURE_CLASS = {
         "block": "actual_challenge",
         "attribution_only": "vendor_attribution",
@@ -9026,7 +9026,7 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
         )
         self.assertEqual(
             allowed_sources,
-            {"own_capture", "vendor_demo", "own_site"},
+            {"own_capture", "vendor_demo", "own_site", "public_site"},
         )
         self.assertEqual(len(required_fields), len(contract["required_fields"]))
         self.assertTrue({
