@@ -93,22 +93,22 @@
       "captured_at": "2026-12-21T12:20:05.577809+00:00"
     },
     {
-      "id": "cloudflare-home-negative-01",
+      "id": "cloudflare-workers-docs-negative-01",
       "source_type": "vendor_demo",
-      "source_url": "https://www.cloudflare.com/",
+      "source_url": "https://developers.cloudflare.com/workers/",
       "capture_class": "negative",
       "expected_classification": "no_signal",
       "expected_vendor": "none",
       "expected_handoff": false,
       "status": 200,
       "headers": {
-        "cache-control": "max-age=10",
+        "cache-control": "public, max-age=0, must-revalidate",
         "server": "cloudflare",
-        "content-type": "text/html; charset=utf-8"
+        "content-type": "text/html"
       },
-      "body_excerpt": ";:[0,&quot;/products/ssl/&quot;],&quot;icon&quot;:[0,&quot;shieldPlus&quot;],&quot;category&quot;:[0,&quot;security&quot;],&quot;order&quot;:[0,2]}],[0,{&quot;title&quot;:[0,&quot;Turnstile&quot;],&quot;description&quot;:[0,&quot;A CAPTCHA Replacement Solution&quot;],&quot;href&quot;:[0,&quot;/products/turnstile/&quot;],&quot;icon&quot;:[0,&quot;productTurnstile&quot;],&quot;category&quot;:[0,&quot;security&quot;],&quot;order&quot;:[0,3",
-      "body_sha256": "536b121c7181f4ae56d94fc09e740d994c792248147766d8c0fff334e29314cd",
-      "captured_at": "2026-12-21T12:20:05.686720+00:00"
+      "body_excerpt": "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"agent:instructions\" content=\"Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.\"><meta name=\"agent:endpoint\" content=\"https://developers.cloudflare.com/.we",
+      "body_sha256": "1701281e23e63df92941baee06ac1b87f9efc0aa7081ee19a3d26b9ba4b334ae",
+      "captured_at": "2026-12-21T13:20:50.168664+00:00"
     },
     {
       "id": "google-recaptcha-api2-demo-01",
@@ -183,39 +183,41 @@
       "captured_at": "2026-12-21T12:20:05.914463+00:00"
     },
     {
-      "id": "example-negative-01",
+      "id": "google-search-docs-negative-01",
       "source_type": "vendor_demo",
-      "source_url": "https://example.com/",
+      "source_url": "https://developers.google.com/search/",
       "capture_class": "negative",
       "expected_classification": "no_signal",
       "expected_vendor": "none",
       "expected_handoff": false,
       "status": 200,
       "headers": {
-        "server": "cloudflare",
+        "content-length": "135651",
+        "cache-control": "no-cache, must-revalidate",
+        "server": "Google Frontend",
         "content-type": "text/html; charset=utf-8"
       },
-      "body_excerpt": "<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href=data:,><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Example Domain</title><style>html{color-scheme:light dark;background:light-dark(#eee,#222)}body{font:16px/1.6 system-ui,sans-serif;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>This domain is for use in documentation examp",
-      "body_sha256": "25ddf2c883e0d1958ea971d279a7e4f0fd446724ee3db7db19dadabd4a62e484",
-      "captured_at": "2026-12-21T12:20:05.948660+00:00"
+      "body_excerpt": "\n\n\n\n\n\n\n\n\n<!doctype html>\n<html \n      lang=\"en\"\n      dir=\"ltr\">\n  <head>\n    <meta name=\"google-signin-client-id\" content=\"721724668570-nbkv1cfusk7kk4eni4pjvepaus73b13t.apps.googleusercontent.com\"><meta name=\"google-signin-scope\"\n          content=\"profile email https://www.googleapis.com/auth/developerprofiles https://www.googleapis.com/auth/developerprofiles.award https://www.googleapis.com/auth/devprofiles.full_c",
+      "body_sha256": "033a4a297e73b7c33936bea5c86f49633117914781e6ccd164715162b870414e",
+      "captured_at": "2026-12-21T13:20:50.495960+00:00"
     },
     {
-      "id": "iana-negative-01",
+      "id": "python-docs-negative-01",
       "source_type": "vendor_demo",
-      "source_url": "https://www.iana.org/domains/reserved",
+      "source_url": "https://docs.python.org/3/",
       "capture_class": "negative",
       "expected_classification": "no_signal",
       "expected_vendor": "none",
       "expected_handoff": false,
       "status": 200,
       "headers": {
-        "cache-control": "public, max-age=21603",
-        "server": "cloudflare",
-        "content-type": "text/html; charset=UTF-8"
+        "content-length": "19641",
+        "server": "nginx",
+        "content-type": "text/html"
       },
-      "body_excerpt": "<!doctype html><html><head><title>IANA-managed Reserved Domains</title><meta charset=\"utf-8\"><meta content=\"text/html; charset=utf-8\" http-equiv=\"Content-type\"><meta content=\"width=device-width,initial-scale=1\" name=\"viewport\"><link href=\"/static/css/iana_website.68dd615b61e5.css\" rel=\"stylesheet\"><link rel=\"shortcut icon\" href=\"/static/img/bookmark_icon.e14a2530b3e9.ico\" type=\"image/ico\"><script src=\"/static/js/jque",
-      "body_sha256": "02bff385f8b7b9cce836a384761247007b3687a451caaaf3fac822c518306e29",
-      "captured_at": "2026-12-21T12:20:06.050097+00:00"
+      "body_excerpt": "<!DOCTYPE html>\n\n<html lang=\"en\" data-content_root=\"./\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" /><title>Python 3.15.3 documentation</title><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    \n    <link rel=\"stylesheet\" type=\"text/css\" href=\"_static/pygments.css?v=b86133f3\" />\n    <link id=\"pygments_dark_css\" media=\"(prefe",
+      "body_sha256": "97d98ea4980178789df9a38e379e3d788e7b5829a380a6b153e891a3f9205643",
+      "captured_at": "2026-12-21T13:20:50.877860+00:00"
     }
   ],
   "sample_contract": {
