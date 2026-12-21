@@ -272,7 +272,7 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
 
     # Build and validate the complete deletion plan before the first unlink.
     deletion_plan: list[tuple[Path, os.stat_result, str]] = []
-    for relative in sorted(owned - shared):
+    for relative in sorted(owned):
         target = prefix.joinpath(*PurePosixPath(relative).parts)
         try:
             if not target.parent.resolve().is_relative_to(prefix):
