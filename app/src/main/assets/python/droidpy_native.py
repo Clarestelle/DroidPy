@@ -230,7 +230,7 @@ def record_apt_manifest(deb_path: str | os.PathLike[str], payload_path: str | os
 
 def _normalize_apt_manifest_entry(entry: str) -> str:
     """Validate and canonicalize one package-relative manifest path."""
-    if not entry or "\\x00" in entry or "\\\\" in entry or entry.startswith("/"):
+    if not entry or "\x00" in entry or "\\" in entry or entry.startswith("/"):
         raise ValueError("空白、NUL、反斜線或絕對路徑不允許")
     parts = entry.split("/")
     if any(part in ("", ".", "..") for part in parts):
