@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "De-identified real response samples captured only during normal use, from vendor demos, or from sites owned by the project maintainer. Do not commit complete third-party HTML.",
+  "description": "De-identified real HTTP response samples captured during ordinary use, from public sites, official vendor demos, or sites owned by the project maintainer. Do not commit complete third-party HTML.",
   "required_kinds": [
     "block",
     "attribution_only",
@@ -218,13 +218,69 @@
       "body_excerpt": "<!DOCTYPE html>\n\n<html lang=\"en\" data-content_root=\"./\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" /><title>Python 3.15.3 documentation</title><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    \n    <link rel=\"stylesheet\" type=\"text/css\" href=\"_static/pygments.css?v=b86133f3\" />\n    <link id=\"pygments_dark_css\" media=\"(prefe",
       "body_sha256": "97d98ea4980178789df9a38e379e3d788e7b5829a380a6b153e891a3f9205643",
       "captured_at": "2026-12-21T13:20:50.877860+00:00"
+    },
+    {
+      "id": "github-public-negative-01",
+      "source_type": "public_site",
+      "source_url": "https://github.com/",
+      "capture_class": "negative",
+      "expected_classification": "no_signal",
+      "expected_vendor": "none",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-type": "text/html; charset=utf-8",
+        "server": "github.com"
+      },
+      "body_excerpt": "<!DOCTYPE html>\n<html\n  lang=\"en\"\n  \n  data-color-mode=\"light\" data-light-theme=\"light\" data-dark-theme=\"dark\"\n  data-a11y-animated-images=\"system\" data-a11y-link-underlines=\"true\"\n  data-css-features=\"site_disable_smooth_scrolling\"\n  >\n\n\n\n\n  <head>\n    <meta charset=\"utf-8\">\n  <link rel=\"dns-prefetch\" href=\"https://github.githubassets.com\">\n  <link rel=\"dns-prefetch\" href=\"https://avatars.githubusercontent.c",
+      "body_sha256": "c4dd062881cbd6d7da921c1288987984713ffd1976ed9400cb39c24b45667141",
+      "captured_at": "2026-12-21T14:14:37.872366+00:00"
+    },
+    {
+      "id": "mozilla-public-negative-01",
+      "source_type": "public_site",
+      "source_url": "https://www.mozilla.org/",
+      "capture_class": "negative",
+      "expected_classification": "no_signal",
+      "expected_vendor": "none",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=600",
+        "content-length": "48533",
+        "content-type": "text/html; charset=utf-8",
+        "server": "granian"
+      },
+      "body_excerpt": "<!doctype html>\n\n<html class=\"windows no-js\" lang=\"en\" dir=\"ltr\" data-country-code=\"US\" data-needs-consent=\"False\" data-latest-firefox=\"162.0.2\" data-esr-versions=\"153.9.0\" data-gtm-container-id=\"GTM-MW3R8V\" data-gtm-server-url=\"https://gtm.mozilla.org\" data-gtm-server-path=\"/script/\" data-stub-attribution-rate=\"1.0\" data-sentry-dsn=\"https://[EMAIL]/6260331\" >",
+      "body_sha256": "ed6d59e0889ccd4045db4e4f7f6b256380e86470205a546a8838cdab647e2c3c",
+      "captured_at": "2026-12-21T14:14:37.962931+00:00"
+    },
+    {
+      "id": "npr-public-negative-01",
+      "source_type": "public_site",
+      "source_url": "https://www.npr.org/",
+      "capture_class": "negative",
+      "expected_classification": "no_signal",
+      "expected_vendor": "none",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "cache-control": "no-cache",
+        "content-type": "text/html; charset=UTF-8",
+        "server": "nginx"
+      },
+      "body_excerpt": "\"geolocationHost\":\"https://www.npr.org\",\"legacyWebHost\":\"https://legacy.npr.org\",\"stripeServiceHost\":\"https://stripe.npr.org\",\"plusDonationPageHost\":\"https://plus.npr.org/\",\"recaptchaV3[REDACTED]\",\"places[REDACTED]\"",
+      "body_sha256": "677515d97782bd466c8d469bad1c676610b7ca5bd1c093ff3a84ea5e73c4484b",
+      "captured_at": "2026-12-21T14:14:38.308548+00:00"
     }
   ],
   "sample_contract": {
     "source_type_allowed": [
       "own_capture",
       "vendor_demo",
-      "own_site"
+      "own_site",
+      "public_site"
     ],
     "capture_class_allowed": [
       "block",
@@ -256,7 +312,8 @@
     "source_rules": {
       "own_capture": "captured during ordinary use; never deliberately trigger or bypass a challenge",
       "vendor_demo": "official vendor demo or documentation endpoint; record the public source URL without query strings",
-      "own_site": "site controlled by the project maintainer; record the public source URL without query strings"
+      "own_site": "site controlled by the project maintainer; record the public source URL without query strings",
+      "public_site": "Public third-party website captured through an ordinary allowlisted HTTPS GET; record the public URL without query strings. Do not trigger challenges or bypass access controls."
     },
     "privacy_rules": [
       "Never store cookie values, authorization headers, tokens, sitekeys, incident IDs, support IDs, IP addresses, URL query strings, account identifiers, or personal data.",
