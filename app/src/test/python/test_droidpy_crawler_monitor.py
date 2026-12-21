@@ -1644,26 +1644,33 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
 
     def test_explicit_vendor_body_markers_include_vendor_attribution(self):
         cases = (
-            ("cf-chl- challenge", "cloudflare", "body:cloudflare.challenge"),
-            ("cf-mitigated challenge", "cloudflare", "body:cloudflare.challenge"),
-            ("cf-browser-verification", "cloudflare", "body:cloudflare.challenge"),
-            ("cf_chl_ challenge", "cloudflare", "body:cloudflare.challenge"),
-            ("Akamai Bot Manager", "akamai", "body:akamai.bot-manager"),
-            ("px-captcha", "perimeterx", "body:perimeterx.challenge"),
-            ("PerimeterX challenge", "perimeterx", "body:perimeterx.challenge"),
-            ("DataDome captcha", "datadome", "body:datadome.captcha"),
+            ("cf-chl- challenge", "cloudflare", "body:cloudflare.challenge", True),
+            ("cf-mitigated challenge", "cloudflare", "body:cloudflare.challenge", True),
+            ("cf-browser-verification", "cloudflare", "body:cloudflare.challenge", True),
+            ("cf_chl_ challenge", "cloudflare", "body:cloudflare.challenge", True),
+            # Product/docs fingerprints are attribution only, never a block by themselves.
+            ("Akamai Bot Manager", "akamai", "body:akamai.bot-manager", False),
+            ("px-captcha", "perimeterx", "body:perimeterx.challenge", False),
+            ("PerimeterX challenge", "perimeterx", "body:perimeterx.challenge", False),
+            ("DataDome captcha", "datadome", "body:datadome.captcha", True),
         )
-        for body, vendor, signal in cases:
+        for body, vendor, signal, is_challenge in cases:
             with self.subTest(vendor=vendor):
                 result = monitor._classify(response(
                     status=403,
                     body=("<html>" + body + "</html>").encode("utf-8"),
                 ))
-                self.assertIn("人機驗證", result)
-                self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
                 self.assertIn(vendor, monitor._LOCAL.challenge_vendors)
                 self.assertIn(signal, monitor._LOCAL.challenge_signals)
-                self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+                if is_challenge:
+                    self.assertIn("人機驗證", result)
+                    self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+                    self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+                else:
+                    self.assertIsNone(result)
+                    self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+                    self.assertEqual(monitor._LOCAL.challenge_classification, "vendor_attribution")
+                    self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
 
     def test_simplified_chinese_challenge_phrases_are_classified_conservatively(self):
         strong_phrases = (

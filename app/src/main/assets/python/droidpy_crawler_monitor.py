@@ -881,7 +881,7 @@ def _assess_challenge(headers, body, host="", status=0):
     # mount element. SDK presence alone is attribution; require both the SDK
     # and a real rendered-page mount node before reporting widget presence.
     prosopo_sdk = re.search(
-        r"""<script\\b[^>]*\\bsrc\\s*=\\s*(['\"])(?:https?:)?//js\\.prosopo\\.io/js/procaptcha\\.bundle(?:\\.iife)?\\.js(?:[?#][^'\"]*)?\\1""",
+        r"""<script\b[^>]*\bsrc\s*=\s*(['\"])(?:https?:)?//js\.prosopo\.io/js/procaptcha\.bundle(?:\.iife)?\.js(?:[?#][^'\"]*)?\1""",
         normalized,
     ) is not None
     if prosopo_sdk:
@@ -890,7 +890,7 @@ def _assess_challenge(headers, body, host="", status=0):
     prosopo_widget = _has_unsuppressed_markup_match(
         prosopo_markup,
         (
-            r"""<(?:div|button)\\b[^>]*\\bclass\\s*=\\s*(?:(['\"])[^'\"]*\\bprocaptcha\\b[^'\"]*\\1|procaptcha(?=[\\s/>]))[^>]*>""",
+            r"""<(?:div|button)\b[^>]*\bclass\s*=\s*(?:(['\"])[^'\"]*\bprocaptcha\b[^'\"]*\1|procaptcha(?=[\s/>]))[^>]*>""",
         ),
     )
     if prosopo_sdk and prosopo_widget:
