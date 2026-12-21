@@ -264,17 +264,8 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
         return 2
 
     try:
+        # Packages are independently owned; no cross-package shared-file retention.
         owned = _read_apt_manifest_entries(manifest)
-        shared: set[str] = set()
-        for other in info_dir.glob("*.list"):
-            if other == manifest:
-                continue
-            if not other.is_file():
-                continue
-            try:
-                shared.update(_read_apt_manifest_entries(other))
-            except (OSError, UnicodeError, ValueError) as error:
-                raise ValueError(f"無法安全檢查共用檔案清單 {other.name}：{error}") from error
     except (OSError, UnicodeError, ValueError) as error:
         print(f"APT 檔案清單預檢失敗；沒有刪除任何檔案：{error}", file=sys.stderr)
         return 2
