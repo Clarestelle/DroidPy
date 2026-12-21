@@ -608,13 +608,17 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("header:imperva.incapsula")
 
     normalized = str(body or "").lower()
+    # Text inside comments, scripts, styles and inert templates is not visible
+    # page evidence. Keep the original markup for provider SDK/script pairing,
+    # but score textual challenge markers only against rendered document text.
+    rendered_text = _strip_non_rendered_markup(normalized)
     if _has_f5_shape_script_pair(body):
         signals.append("widget:f5.shape_bot_defense")
     incapsula_block = any(
-        not _has_explanatory_challenge_context(normalized, match.start())
+        not _has_explanatory_challenge_context(rendered_text, match.start())
         for marker in ("incapsula incident id", "request unsuccessful")
-        for match in re.finditer(re.escape(marker), normalized)
-        if marker != "request unsuccessful" or "incapsula" in normalized
+        for match in re.finditer(re.escape(marker), rendered_text)
+        if marker != "request unsuccessful" or "incapsula" in rendered_text
     )
     if incapsula_block:
         signals.append("body:imperva.incapsula-block")
@@ -780,13 +784,13 @@ def _assess_challenge(headers, body, host="", status=0):
     if baidu_tox_script:
         signals.append("sdk:baidu.waf_tox")
     f5_rejection = any(
-        not _has_explanatory_challenge_context(normalized, match.start())
+        not _has_explanatory_challenge_context(rendered_text, match.start())
         and re.search(
             r"\b(?:your\s+)?support\s+id\b",
-            normalized[match.end():match.end() + 256],
+            rendered_text[match.end():match.end() + 256],
         ) is not None
         for match in re.finditer(
-            re.escape("the requested url was rejected"), normalized
+            re.escape("the requested url was rejected"), rendered_text
         )
     )
     if f5_rejection:
@@ -848,8 +852,8 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     for marker, signal in vendor_body_markers:
         if any(
-            not _has_explanatory_challenge_context(normalized, match.start())
-            for match in re.finditer(re.escape(marker), normalized)
+            not _has_explanatory_challenge_context(rendered_text, match.start())
+            for match in re.finditer(re.escape(marker), rendered_text)
         ):
             signals.append(signal)
 
@@ -857,13 +861,13 @@ def _assess_challenge(headers, body, host="", status=0):
     # A 403/429 response does not turn quoted/help text into a challenge.
     walmart_host = host == "walmart.com" or host.endswith(".walmart.com")
     walmart_marker = any(
-        not _has_explanatory_challenge_context(normalized, match.start())
-        and "robot or human" in normalized[
+        not _has_explanatory_challenge_context(rendered_text, match.start())
+        and "robot or human" in rendered_text[
             max(0, match.start() - 128):match.end() + 128
         ]
         for match in re.finditer(
             re.escape("activate and hold the button to confirm that you're human"),
-            normalized,
+            rendered_text,
         )
     )
     if status == 200 and walmart_host and walmart_marker:
@@ -872,7 +876,7 @@ def _assess_challenge(headers, body, host="", status=0):
     if any(
         not _has_explanatory_challenge_context(normalized, match.start())
         for marker in _CHALLENGE_STRONG_MARKERS
-        for match in re.finditer(re.escape(marker), normalized)
+        for match in re.finditer(re.escape(marker), rendered_text)
     ):
         signals.append("body:explicit")
     # Generic wording is one evidence class per response body. Multiple
@@ -881,7 +885,7 @@ def _assess_challenge(headers, body, host="", status=0):
     has_generic_marker = any(
         not _has_explanatory_challenge_context(normalized, match.start())
         for marker in _CHALLENGE_WEAK_MARKERS
-        for match in re.finditer(re.escape(marker), normalized)
+        for match in re.finditer(re.escape(marker), rendered_text)
     )
     if has_generic_marker:
         signals.append("body:generic")

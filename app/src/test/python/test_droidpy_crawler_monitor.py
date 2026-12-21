@@ -8882,6 +8882,35 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.challenge_vendors, ("hcaptcha",))
 
 
+    def test_challenge_text_inside_non_rendered_markup_does_not_trigger_handoff(self):
+        hidden_markers = (
+            ("strong_marker_in_script", b"<script>const sample = '請完成驗證';</script>"),
+            ("strong_marker_in_style", b"<style>.sample::after { content: '請完成驗證'; }</style>"),
+            ("strong_marker_in_template", b"<template><p>請完成驗證</p></template>"),
+            ("strong_marker_in_comment", b"<!-- 請完成驗證 -->"),
+            ("weak_marker_in_script", b"<script>const sample = 'checking your browser';</script>"),
+            ("vendor_marker_in_script", b"<script>const sample = 'px-captcha';</script>"),
+            ("incapsula_marker_in_template", b"<template>Incapsula Incident ID</template>"),
+            ("f5_rejection_in_comment", b"<!-- The requested URL was rejected. Your support ID is 123 -->"),
+        )
+        for name, body in hidden_markers:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=403, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+                self.assertNotIn("body:explicit", monitor._LOCAL.challenge_signals)
+
+    def test_visible_challenge_text_still_triggers_when_hidden_examples_are_present(self):
+        body = (
+            b"<script>const sample = 'Please complete verification';</script>"
+            b"<main><h1>請完成驗證</h1></main>"
+        )
+        result = monitor._classify(response(status=403, body=body))
+        self.assertEqual(result, "網站出現人機驗證或安全挑戰")
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
+        self.assertIn("body:explicit", monitor._LOCAL.challenge_signals)
+
     def test_first_capture_batch_has_all_four_evidence_classes_and_zero_false_positives(self):
         fixture_path = (
             Path(__file__).parent
