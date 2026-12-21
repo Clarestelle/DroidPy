@@ -2031,6 +2031,7 @@ def clipboard_set(text):
                 val failureDetails = probeOutput.takeIf { it.isFile }
                     ?.readText(Charsets.UTF_8)
                     ?.lineSequence()
+                    ?.toList()
                     ?.takeLast(8)
                     ?.joinToString(" | ")
                     ?.take(1200)
