@@ -8237,6 +8237,13 @@ class RealResponseSampleManifestTests(unittest.TestCase):
     MANIFEST_PATH = Path(__file__).with_name("crawler_real_response_samples.json")
     ALLOWED_CLASSES = {"block", "attribution_only", "widget_present", "negative"}
     ALLOWED_SOURCES = {"own_capture", "vendor_demo", "own_site"}
+    EXPECTED_CLASSIFICATION_BY_CAPTURE_CLASS = {
+        "block": "actual_challenge",
+        "attribution_only": "vendor_attribution",
+        "widget_present": "widget_present",
+        "negative": "no_signal",
+    }
+    ALLOWED_CLASSIFICATIONS = set(EXPECTED_CLASSIFICATION_BY_CAPTURE_CLASS.values())
 
     @classmethod
     def setUpClass(cls):
@@ -8276,8 +8283,14 @@ class RealResponseSampleManifestTests(unittest.TestCase):
                 self.assertIsInstance(sample["body_excerpt"], str)
                 self.assertTrue(sample["body_excerpt"].strip())
                 self.assertRegex(sample["body_sha256"], r"^[0-9a-f]{64}$")
-                self.assertIsInstance(sample["expected_classification"], str)
-                self.assertTrue(sample["expected_classification"].strip())
+                self.assertIn(
+                    sample["expected_classification"],
+                    self.ALLOWED_CLASSIFICATIONS,
+                )
+                self.assertEqual(
+                    sample["expected_classification"],
+                    self.EXPECTED_CLASSIFICATION_BY_CAPTURE_CLASS[sample["capture_class"]],
+                )
                 self.assertIsInstance(sample["expected_handoff"], bool)
                 self.assertNotIn("url", sample)
                 self.assertNotIn("body", sample)
@@ -8298,7 +8311,13 @@ class RealResponseSampleManifestTests(unittest.TestCase):
                     status=sample["status"],
                 )
                 actual_positive = confidence >= 80
+                actual_classification = monitor._challenge_classification(
+                    confidence, signals
+                )
                 expected_positive = sample["capture_class"] == "block"
+                self.assertEqual(
+                    actual_classification, sample["expected_classification"]
+                )
                 self.assertEqual(actual_positive, sample["expected_handoff"])
                 if expected_positive and actual_positive:
                     matrix["tp"] += 1
