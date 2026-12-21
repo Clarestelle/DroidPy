@@ -126,6 +126,12 @@ def _has_cloudflare_challenge_platform_script(body):
         markup,
         flags=re.I,
     )
+    markup = re.sub(
+        r"(<script\b[^>]*>)[\s\S]*?(?:</script\s*>|$)",
+        r"\1",
+        markup,
+        flags=re.I,
+    )
     for tag in re.findall(r"<script\b[^>]*>", markup, flags=re.I):
         source = re.search(r"""\bsrc\s*=\s*(['"])(.*?)\1""", tag, flags=re.I)
         if source and "/cdn-cgi/challenge-platform/" in source.group(2):
