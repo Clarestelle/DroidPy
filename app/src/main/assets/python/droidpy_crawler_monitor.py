@@ -117,6 +117,21 @@ def _strip_non_rendered_markup(body):
         flags=re.I,
     )
 
+def _has_live_challenge_platform_container(body):
+    """Recognize the live Cloudflare challenge DOM node, not code samples."""
+    markup = _strip_non_rendered_markup(body)
+    markup = re.sub(
+        r"<(pre|code)\\b[^>]*>[\\s\\S]*?</\\1\\s*>",
+        "",
+        markup,
+        flags=re.I,
+    )
+    return re.search(
+        r"""<div\\b[^>]*\\s(?:id|class)\\s*=\\s*(?:(['"])[^'"]*\\bchallenge-platform\\b[^'"]*\\1|challenge-platform(?=[\\s/>]))[^>]*>""",
+        markup,
+        flags=re.I,
+    ) is not None
+
 def _has_cloudflare_challenge_platform_script(body, host=""):
     """Recognize a Cloudflare challenge script on the page origin or Cloudflare host."""
     markup = re.sub(r"<!--[\s\S]*?-->", "", str(body or "").lower())
@@ -942,8 +957,8 @@ def _assess_challenge(headers, body, host="", status=0):
     if status == 200 and walmart_host and walmart_marker:
         signals.append("body:walmart.human-challenge")
         signals.append("body:explicit")
-    if any(
-        not _has_explanatory_challenge_context(normalized, match.start())
+    if _has_live_challenge_platform_container(normalized) or any(
+        not _has_explanatory_challenge_context(rendered_text, match.start())
         for marker in _CHALLENGE_STRONG_MARKERS
         for match in re.finditer(re.escape(marker), rendered_text)
     ):
@@ -952,7 +967,7 @@ def _assess_challenge(headers, body, host="", status=0):
     # synonymous phrases must not stack confidence and turn ordinary help or
     # troubleshooting copy into a stronger challenge signal.
     has_generic_marker = any(
-        not _has_explanatory_challenge_context(normalized, match.start())
+        not _has_explanatory_challenge_context(rendered_text, match.start())
         for marker in _CHALLENGE_WEAK_MARKERS
         for match in re.finditer(re.escape(marker), rendered_text)
     )
