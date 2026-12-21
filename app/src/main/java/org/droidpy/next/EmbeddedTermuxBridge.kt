@@ -2372,27 +2372,21 @@ def clipboard_set(text):
 
     private fun collectInstalledPipNames(): List<String> = collectInstalledPipInventory().names
 
-    private fun calcDirSize(target: File): Long {
-        if (!target.exists()) return 0L
-        if (target.isFile) return target.length()
-        if (java.nio.file.Files.isSymbolicLink(target.toPath())) return 0L
-        var total = 0L
-        target.listFiles()?.forEach { child ->
-            total += calcDirSize(child)
-        }
-        return total
-    }
+    private fun calcDirSize(target: File): Long = StorageSizeCalculator.directorySize(target)
 
     private fun collectAppStorageUsage(): JSONObject {
         val homeDir = workspaceDir.parentFile!!
         val usrBytes = calcDirSize(usrDir)
-        var tmpBytes = calcDirSize(File(appContext.filesDir, "usr_tmp")) +
-            calcDirSize(File(usrDir, "tmp_pkg_stage"))
+        // Only completed pip-owned work directories have an automatic cleanup operation.
+        var tmpBytes = 0L
         File(homeDir, "tmp").listFiles()?.forEach { f ->
             if (f.name.startsWith("pip-") || f.name.startsWith("pip_build_") || f.name == "pip-cache") {
                 tmpBytes += calcDirSize(f)
             }
         }
+        // Bootstrap and package staging are protected transaction material, not reclaimable space.
+        val protectedTemporaryBytes = calcDirSize(File(appContext.filesDir, "usr_tmp")) +
+            calcDirSize(File(usrDir, "tmp_pkg_stage"))
         val cacheNames = listOf(
             "pip", "uv", "poetry", "pip-tools", "wheels", "pip-wheel-cache",
             "matplotlib", "numba", "pytest", "mypy", "ruff",
@@ -2400,6 +2394,11 @@ def clipboard_set(text):
         )
         val homeCache = File(homeDir, ".cache")
         val pythonCacheBytes = cacheNames.sumOf { calcDirSize(File(homeCache, it)) }
+        val pipCacheCleanableBytes = listOf("pip", "uv", "poetry", "pip-tools", "wheels", "pip-wheel-cache")
+            .sumOf { calcDirSize(File(homeCache, it)) }
+        val buildCacheCleanableBytes = listOf("ccache", "meson", "ninja", "cmake", "clangd")
+            .sumOf { calcDirSize(File(homeCache, it)) }
+        // APT archives may contain failed-install retry material; do not advertise them as safely reclaimable.
         val aptArchiveBytes = calcDirSize(File(usrDir, "var/cache/apt/archives"))
         val pipPrefixCacheBytes = calcDirSize(File(usrDir, "var/cache/pip"))
         val aptListsDir = File(usrDir, "var/lib/apt/lists")
@@ -2416,11 +2415,13 @@ def clipboard_set(text):
         val updateApks = updatesDir.listFiles()?.filter { it.isFile && it.extension.equals("apk", true) }
             ?.sortedByDescending { it.lastModified() } ?: emptyList()
         val apkUpdatesBytes = updateApks.drop(1).sumOf { it.length() }
-        val reclaimableBytes = tmpBytes + usrTempBytes + pythonCacheBytes + aptArchiveBytes + pipPrefixCacheBytes + aptListsBytes + appCacheBytes + apkUpdatesBytes
+        val reclaimableBytes = tmpBytes + pipCacheCleanableBytes + buildCacheCleanableBytes +
+            pipPrefixCacheBytes + aptListsBytes + appCacheBytes + apkUpdatesBytes
         return JSONObject()
             .put("ok", true)
             .put("usrBytes", usrBytes)
             .put("tmpBytes", tmpBytes)
+            .put("protectedTemporaryBytes", protectedTemporaryBytes)
             .put("pythonCacheBytes", pythonCacheBytes)
             .put("aptCacheBytes", aptArchiveBytes)
             .put("pipPrefixCacheBytes", pipPrefixCacheBytes)
