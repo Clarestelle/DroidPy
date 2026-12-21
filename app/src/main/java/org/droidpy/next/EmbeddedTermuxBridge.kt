@@ -1942,6 +1942,8 @@ def clipboard_set(text):
             }
             ?: return null
 
+        // Kotlin Boolean.toString() is lowercase, but Python requires True/False.
+        val includeTagsLiteral = if (includeTags) "True" else "False"
         val probeScript = """
             import json
             import platform
@@ -1964,7 +1966,7 @@ def clipboard_set(text):
 
             tags = []
             tags_status = "not_requested"
-            if $includeTags:
+            if $includeTagsLiteral:
                 try:
                     try:
                         from packaging.tags import sys_tags
@@ -2026,7 +2028,17 @@ def clipboard_set(text):
                 appendNativeLog("Health", "Python runtime probe timed out includeTags=$includeTags")
                 null
             } else if (runningProcess.exitValue() != 0 || !probeOutput.isFile) {
-                appendNativeLog("Health", "Python runtime probe process failed exitCode=${runningProcess.exitValue()}")
+                val failureDetails = probeOutput.takeIf { it.isFile }
+                    ?.readText(Charsets.UTF_8)
+                    ?.lineSequence()
+                    ?.takeLast(8)
+                    ?.joinToString(" | ")
+                    ?.take(1200)
+                    .orEmpty()
+                appendNativeLog(
+                    "Health",
+                    "Python runtime probe process failed exitCode=${runningProcess.exitValue()} details=${failureDetails.ifBlank { "no stderr output" }}"
+                )
                 null
             } else {
                 val marker = "DROIDPY_RUNTIME_PROBE:"
