@@ -276,7 +276,7 @@ class AptPackageManifestTests(unittest.TestCase):
             outside_file.write_text("outside")
             self.addCleanup(outside_file.unlink, missing_ok=True)
             (info / "bad-package.list").write_text(
-                "bin/keep-until-preflight-passes\\n../" + outside_file.name + "\\n"
+                "bin/keep-until-preflight-passes\n../" + outside_file.name + "\n"
             )
 
             output = io.StringIO()
@@ -301,9 +301,9 @@ class AptPackageManifestTests(unittest.TestCase):
             shared_file.write_text("shared")
             owned_file.write_text("owned")
             (info / "first-package.list").write_text(
-                "bin/shared-tool\\nbin/owned-tool\\n"
+                "bin/shared-tool\nbin/owned-tool\n"
             )
-            (info / "second-package.list").write_text("bin/shared-tool\\n")
+            (info / "second-package.list").write_text("bin/shared-tool\n")
 
             self.assertEqual(droidpy_native.remove_apt_manifest("first-package", prefix), 0)
             self.assertTrue(shared_file.exists())
