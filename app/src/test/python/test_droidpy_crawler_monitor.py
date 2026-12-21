@@ -2956,6 +2956,18 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(monitor._LOCAL.classification_reason, "challenge_marker")
         self.assertEqual(monitor._LOCAL.challenge_confidence, 90)
 
+    def test_cloudflare_challenge_platform_script_examples_in_inert_markup_are_ignored(self):
+        hidden_bodies = (
+            b"<!-- <script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'></script> -->",
+            b"<template><script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'></script></template>",
+            b"<script>const example = \"<script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'>\";</script>",
+        )
+        for body in hidden_bodies:
+            with self.subTest(body=body):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.classification_reason, "no_match")
+
     def test_browser_storage_is_available_only_for_the_captured_origin(self):
         host = "example.test"
         state = {

@@ -117,6 +117,21 @@ def _strip_non_rendered_markup(body):
         flags=re.I,
     )
 
+def _has_cloudflare_challenge_platform_script(body):
+    """Recognize Cloudflare's challenge script URL without scanning script text."""
+    markup = re.sub(r"<!--[\s\S]*?-->", "", str(body or "").lower())
+    markup = re.sub(
+        r"<(style|template)\b[^>]*>[\s\S]*?(?:</\1\s*>|$)",
+        "",
+        markup,
+        flags=re.I,
+    )
+    for tag in re.findall(r"<script\b[^>]*>", markup, flags=re.I):
+        source = re.search(r"""\bsrc\s*=\s*(['"])(.*?)\1""", tag, flags=re.I)
+        if source and "/cdn-cgi/challenge-platform/" in source.group(2):
+            return True
+    return False
+
 
 _LOGIN_MARKERS = (
     'type="password"', "type='password'", "name=\"password\"",
@@ -612,6 +627,9 @@ def _assess_challenge(headers, body, host="", status=0):
     # page evidence. Keep the original markup for provider SDK/script pairing,
     # but score textual challenge markers only against rendered document text.
     rendered_text = _strip_non_rendered_markup(normalized)
+    if _has_cloudflare_challenge_platform_script(normalized):
+        signals.append("body:cloudflare.challenge")
+        signals.append("body:explicit")
     if _has_f5_shape_script_pair(body):
         signals.append("widget:f5.shape_bot_defense")
     incapsula_block = any(
