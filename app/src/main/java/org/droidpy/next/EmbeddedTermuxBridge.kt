@@ -2554,7 +2554,7 @@ def clipboard_set(text):
     private fun collectInstalledPkgNames(): List<String> = collectInstalledPkgInventory().names
 
     private val corePipSet = setOf("pip", "setuptools", "wheel", "ensurepip", "distlib", "packaging")
-    private val defaultUserPkgCandidates = setOf("python", "python-pip", "python-lxml", "libxml2", "libxslt", "clang", "ffmpeg", "git", "nodejs", "openssh")
+    private val defaultUserPkgCandidates = setOf("python", "python-pip", "python-lxml", "libxml2", "libxslt", "clang", "git", "nodejs", "openssh")
 
     private fun writeAtomicTextFile(target: File, text: String): Boolean {
         val parent = target.parentFile ?: return false
@@ -3128,7 +3128,6 @@ def clipboard_set(text):
                         .put("arch", RuntimeIdentity.currentProcessArch() ?: JSONObject.NULL)
                         .put("runtimeIdentity", RuntimeIdentity.capture(pythonProbe).toJson())
                         .put("hasClang", File(usrDir, "bin/clang").exists())
-                        .put("hasFfmpeg", File(usrDir, "bin/ffmpeg").exists())
                         .put("workspaceDir", workspaceDir.absolutePath)
 
                     if (!quickHealth) {

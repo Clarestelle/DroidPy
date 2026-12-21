@@ -9,14 +9,15 @@
 - PyPI is the default and preferred source for Python distributions. Termux/TUR is a compatibility fallback only for packages with an approved Android-native prebuilt mapping, and only after a PyPI failure clearly indicates a platform/wheel/build incompatibility.
 - Network, DNS, TLS, timeout, authentication, and general dependency-resolution failures must not trigger a Termux fallback.
 - Known native-extension packages use binary-wheel-only PyPI attempts to avoid silently compiling C/Rust/C++ projects on-device. If no compatible wheel exists, use the mapped Termux/TUR prebuilt when one is available; otherwise report the compatibility limitation.
-- Explicit system tools (for example ffmpeg, clang, git, jq, sqlite, and tmux) remain Termux packages; they are not Python distributions.
+- Explicit system tools such as clang, git, jq, sqlite, and tmux remain Termux packages; they are not Python distributions.
+- FFmpeg/FFprobe are separate DroidPy-managed shared native tools, not Termux packages or Python distributions. The managed resolver and device-level verification are not implemented yet; do not report them as available until that integration is complete.
 
 ## Source priority and fallback policy
 
 - Python package installation defaults to PyPI (`pip`). The package catalog and package-manager default both follow this rule.
 - Termux/TUR is not a parallel default source. It is an allowlisted fallback for Android compatibility gaps only.
 - A fallback is attempted only for recognizable wheel/platform/native-build failures, never for ordinary network or index outages.
-- System-level command-line tools continue to use Termux because they are not PyPI Python packages.
+- Remaining Termux-backed system command-line tools continue to use Termux because they are not PyPI Python packages. FFmpeg/FFprobe are excluded from this legacy path and await DroidPy native-tool management.
 
 ## Current automated coverage
 
@@ -30,11 +31,10 @@ This is **Linux/Python API coverage**, not proof that every native wheel is ABI-
 
 ## Not yet included in the Linux smoke set
 
-The following entries are intentionally handled through Termux-native packages or system binaries rather than PyPI wheel tests. Their upstream build recipes exist, but the published ARM64 package and actual runtime behavior still need to be checked on an Android device.
+The following entries are intentionally handled through Termux-native packages or system binaries rather than PyPI wheel tests. Their upstream build recipes exist, but the published ARM64 package and actual runtime behavior still need to be checked on an Android device. FFmpeg/FFprobe are deliberately excluded from this list: their old Termux mapping is retired, and DroidPy-managed shared-tool integration remains pending.
 
 | Catalog entry | Prebuilt source recipe | Remaining validation |
 |---|---|---|
-| `ffmpeg` | [Termux ffmpeg](https://github.com/termux/termux-packages/tree/master/packages/ffmpeg) | Install from Termux and exercise codecs / subprocess |
 | `clang` | [Termux libllvm clang subpackage](https://github.com/termux/termux-packages/tree/master/packages/libllvm) | Verify compiler, linker, and Python native-build toolchain |
 | `cmake` | [Termux cmake](https://github.com/termux/termux-packages/tree/master/packages/cmake) | Verify configure/generate and native build integration |
 | `git` | [Termux git](https://github.com/termux/termux-packages/tree/master/packages/git) | Verify executable, TLS, and repository operations |

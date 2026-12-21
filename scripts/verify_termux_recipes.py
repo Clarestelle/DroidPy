@@ -4,7 +4,6 @@ TERMUX_ROOT = Path("termux")
 TUR_ROOT = Path("tur")
 
 TERMUX_RECIPES = {
-    "ffmpeg": "packages/ffmpeg/build.sh",
     "clang": "packages/libllvm/clang.subpackage.sh",
     "cmake": "packages/cmake/build.sh",
     "git": "packages/git/build.sh",

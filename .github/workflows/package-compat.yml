@@ -26,7 +26,6 @@ jobs:
           ref: master
           path: termux
           sparse-checkout: |
-            packages/ffmpeg
             packages/libllvm
             packages/cmake
             packages/git

@@ -55,7 +55,6 @@ fun NativePythonEnvironmentScreen(
     var version by remember { mutableStateOf("—") }
     var arch by remember { mutableStateOf("—") }
     var clang by remember { mutableStateOf(false) }
-    var ffmpeg by remember { mutableStateOf(false) }
     var workspace by remember { mutableStateOf("—") }
     var output by remember { mutableStateOf("") }
 
@@ -67,7 +66,6 @@ fun NativePythonEnvironmentScreen(
             version = data.optString("pythonVersion", "—")
             arch = data.optString("arch", "—")
             clang = data.optBoolean("hasClang")
-            ffmpeg = data.optBoolean("hasFfmpeg")
             workspace = data.optString("workspaceDir", "—")
             output = data.toString(2)
         } catch (e: Exception) {
@@ -104,7 +102,6 @@ fun NativePythonEnvironmentScreen(
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     EnvironmentInfoLine("Clang", if (clang) (if (zh) "可用" else "Available") else (if (zh) "未安裝" else "Not installed"), status = clang)
-                    EnvironmentInfoLine("FFmpeg", if (ffmpeg) (if (zh) "可用" else "Available") else (if (zh) "未安裝" else "Not installed"), status = ffmpeg)
                     Text((if (zh) "工作目錄：" else "Workspace: ") + workspace, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(enabled = !loading, onClick = { scope.launch { refresh() } }) {
                         Text(if (zh) "重新檢查環境" else "Refresh environment")
