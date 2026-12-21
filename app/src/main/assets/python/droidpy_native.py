@@ -252,7 +252,7 @@ def _read_apt_manifest_entries(manifest: Path) -> set[str]:
 
 
 def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None = None) -> int:
-    """Remove package-only files after every ownership manifest passes preflight."""
+    """Remove only this package's files after its complete manifest passes preflight."""
     if not _valid_package_name(package):
         print("套件名稱格式不合法；拒絕移除。", file=sys.stderr)
         return 2
@@ -260,7 +260,7 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
     info_dir = prefix / "var" / "lib" / "dpkg" / "info"
     manifest = info_dir / (package + ".list")
     if not manifest.is_file():
-        print(f"{package} 沒有 DroidPy 檔案清單（舊版安裝）；為避免誤刪共用檔案，暫不移除。", file=sys.stderr)
+        print(f"{package} 沒有 DroidPy 檔案清單（舊版安裝）；無法確認套件檔案範圍，暫不移除。", file=sys.stderr)
         return 2
 
     try:
@@ -301,7 +301,7 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
     except OSError as error:
         print(f"檔案已清理，但無法移除套件清單：{error}", file=sys.stderr)
         return 1
-    print(f"已移除 {package}：{removed_files} 個檔案／連結，約 {removed_bytes} bytes；共用檔案已保留。")
+    print(f"已移除 {package}：{removed_files} 個檔案／連結，約 {removed_bytes} bytes。")
     return 0
 
 
