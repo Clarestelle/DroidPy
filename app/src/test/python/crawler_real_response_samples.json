@@ -38,5 +38,55 @@
     "weak_signal_max": 65
   },
   "coverage_status": "pending_real_captures",
-  "samples": []
+  "samples": [],
+  "sample_contract": {
+    "source_type_allowed": [
+      "own_capture",
+      "vendor_demo",
+      "own_site"
+    ],
+    "capture_class_allowed": [
+      "block",
+      "attribution_only",
+      "widget_present",
+      "negative"
+    ],
+    "required_fields": [
+      "id",
+      "source_type",
+      "capture_class",
+      "expected_classification",
+      "expected_handoff",
+      "status",
+      "headers",
+      "body_excerpt",
+      "body_sha256",
+      "captured_at"
+    ],
+    "field_rules": {
+      "id": "unique non-empty stable identifier",
+      "captured_at": "ISO-8601 timestamp; omit timezone-local personal details",
+      "status": "integer HTTP status code",
+      "headers": "sanitized response header names and values only",
+      "body_excerpt": "minimal UTF-8 excerpt around the relevant signal; never full third-party HTML",
+      "body_sha256": "64-character lowercase SHA-256 hex digest of the complete response body",
+      "expected_handoff": "true only for an observed blocking challenge; false for all other classes"
+    },
+    "source_rules": {
+      "own_capture": "captured during ordinary use; never deliberately trigger or bypass a challenge",
+      "vendor_demo": "official vendor demo or documentation endpoint; record the public source URL without query strings",
+      "own_site": "site controlled by the project maintainer; record the public source URL without query strings"
+    },
+    "privacy_rules": [
+      "Never store cookie values, authorization headers, tokens, sitekeys, incident IDs, support IDs, IP addresses, URL query strings, account identifiers, or personal data.",
+      "Do not store complete third-party HTML, browser DOM snapshots, or JavaScript-rendered page state.",
+      "A synthetic fixture is not a real response capture and must not be added to this manifest as evidence."
+    ],
+    "acceptance_rules": [
+      "At least one independently reviewed sample for each capture_class is required before coverage_status can change.",
+      "block samples must be naturally encountered own_capture evidence; vendor demos and synthetic fixtures cannot satisfy this class.",
+      "negative and attribution_only samples must never produce a blocking handoff.",
+      "All four capture classes must be present and reviewed before coverage_status may be marked complete."
+    ]
+  }
 }
