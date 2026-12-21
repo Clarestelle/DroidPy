@@ -42,8 +42,8 @@ _CHALLENGE_STRONG_MARKERS = (
     # Distinctive challenge-page fingerprints. Generic wording is scored
     # separately so ordinary site copy cannot trigger a browser handoff alone.
     "cf-chl-", "cf-mitigated", "cf-browser-verification", "cf_chl_",
-    "challenge-platform", "px-captcha",
-    "datadome captcha", "perimeterx challenge", "akamai bot manager",
+    "challenge-platform",
+    "datadome captcha",
     "請完成驗證", "請完成人機驗證", "請確認您是真人",
     "請先驗證您不是機器人",
     "请完成验证", "请完成人机验证", "请确认您是真人",
@@ -877,6 +877,24 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if geetest_widget:
         signals.append("widget:geetest.challenge")
+    # Prosopo Procaptcha uses a dedicated first-party bundle and a .procaptcha
+    # mount element. SDK presence alone is attribution; require both the SDK
+    # and a real rendered-page mount node before reporting widget presence.
+    prosopo_sdk = re.search(
+        r"""<script\\b[^>]*\\bsrc\\s*=\\s*(['\"])(?:https?:)?//js\\.prosopo\\.io/js/procaptcha\\.bundle(?:\\.iife)?\\.js(?:[?#][^'\"]*)?\\1""",
+        normalized,
+    ) is not None
+    if prosopo_sdk:
+        signals.append("sdk:prosopo.procaptcha")
+    prosopo_markup = _strip_non_rendered_markup(normalized)
+    prosopo_widget = _has_unsuppressed_markup_match(
+        prosopo_markup,
+        (
+            r"""<(?:div|button)\\b[^>]*\\bclass\\s*=\\s*(?:(['\"])[^'\"]*\\bprocaptcha\\b[^'\"]*\\1|procaptcha(?=[\\s/>]))[^>]*>""",
+        ),
+    )
+    if prosopo_sdk and prosopo_widget:
+        signals.append("widget:prosopo.procaptcha")
     if _KASADA_BODY_MARKER.search(normalized):
         signals.append("body:kasada.kpsdk")
 

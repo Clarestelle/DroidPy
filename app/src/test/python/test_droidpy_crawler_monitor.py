@@ -223,6 +223,59 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertEqual(len(summaries), 1)
         self.assertEqual(summaries[0]["bytes_scanned"], len(body))
 
+    def test_prosopo_procaptcha_sdk_and_dom_mount_identify_widget(self):
+        body = (
+            b'<script src="https://js.prosopo.io/js/procaptcha.bundle.js" async defer></script>'
+            b'<div class="procaptcha" data-sitekey="public-test-sitekey"></div>'
+        )
+        result = monitor._classify(response(status=200, body=body))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 45)
+        self.assertIn("sdk:prosopo.procaptcha", monitor._LOCAL.challenge_signals)
+        self.assertIn("widget:prosopo.procaptcha", monitor._LOCAL.challenge_signals)
+        self.assertEqual(monitor._LOCAL.challenge_classification, "widget_present")
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("prosopo",))
+
+    def test_prosopo_sdk_without_mount_is_attribution_only(self):
+        body = b'<script src="https://js.prosopo.io/js/procaptcha.bundle.js"></script>'
+        self.assertIsNone(monitor._classify(response(status=200, body=body)))
+        self.assertEqual(monitor._LOCAL.challenge_classification, "vendor_attribution")
+        self.assertIn("sdk:prosopo.procaptcha", monitor._LOCAL.challenge_signals)
+        self.assertNotIn("widget:prosopo.procaptcha", monitor._LOCAL.challenge_signals)
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+
+    def test_prosopo_comment_or_prose_does_not_create_widget_presence(self):
+        cases = (
+            b'<script src="https://js.prosopo.io/js/procaptcha.bundle.js"></script>'
+            b'<!-- <div class="procaptcha"></div> -->',
+            b'<p>Use the procaptcha class with the Prosopo integration.</p>',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                self.assertIsNone(monitor._classify(response(status=200, body=body)))
+                self.assertNotIn("widget:prosopo.procaptcha", monitor._LOCAL.challenge_signals)
+                self.assertNotEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
+
+    def test_akamai_product_description_is_not_a_block_challenge(self):
+        body = (
+            b'<meta name="description" content="Learn more about Akamai Bot Manager, '
+            b'which is designed to take actions on bot activity at the edge server.">'
+        )
+        self.assertIsNone(monitor._classify(response(status=200, body=body)))
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertNotEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
+        self.assertIn("body:akamai.bot-manager", monitor._LOCAL.challenge_signals)
+
+    def test_human_docs_captcha_testing_header_is_not_a_block_challenge(self):
+        body = (
+            b'<p>After the challenge is rendered, add an '
+            b'x-px-captcha-testing: &lt;captcha-bypass-token&gt; header to the request.</p>'
+        )
+        self.assertIsNone(monitor._classify(response(status=200, body=body)))
+        self.assertLess(monitor._LOCAL.challenge_confidence, 80)
+        self.assertNotEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
+        self.assertIn("body:perimeterx.challenge", monitor._LOCAL.challenge_signals)
+
     def test_kasada_sdk_fingerprint_is_attribution_only(self):
         result = monitor._classify(response(
             status=200,
