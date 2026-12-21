@@ -650,7 +650,10 @@ def _assess_challenge(headers, body, host="", status=0):
     # Text inside comments, scripts, styles and inert templates is not visible
     # page evidence. Keep the original markup for provider SDK/script pairing,
     # but score textual challenge markers only against rendered document text.
-    rendered_text = _strip_non_rendered_markup(normalized)
+    # Text fingerprints must come from page text, not metadata/tag attributes.
+    # Keep the original markup separately for SDK and widget structure checks.
+    rendered_markup = _strip_non_rendered_markup(normalized)
+    rendered_text = re.sub(r"<[^>]+>", " ", rendered_markup)
     if _has_cloudflare_challenge_platform_script(normalized, host=host):
         signals.append("body:cloudflare.challenge")
         signals.append("body:explicit")
@@ -911,11 +914,17 @@ def _assess_challenge(headers, body, host="", status=0):
         ("datadome captcha", "body:datadome.captcha"),
     )
     for marker, signal in vendor_body_markers:
-        if any(
-            not _has_explanatory_challenge_context(rendered_text, match.start())
-            for match in re.finditer(re.escape(marker), rendered_text)
-        ):
-            signals.append(signal)
+        matches = re.finditer(re.escape(marker), rendered_text)
+        for match in matches:
+            # HUMAN documents mention this test-only header in prose. The
+            # embedded token "px-captcha" is not a live PerimeterX fingerprint.
+            if marker == "px-captcha" and rendered_text[
+                max(0, match.start() - 2):match.start()
+            ] == "x-":
+                continue
+            if not _has_explanatory_challenge_context(rendered_text, match.start()):
+                signals.append(signal)
+                break
 
     # Generic English verification copy remains weak regardless of status.
     # A 403/429 response does not turn quoted/help text into a challenge.

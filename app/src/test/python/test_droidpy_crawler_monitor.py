@@ -264,7 +264,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIsNone(monitor._classify(response(status=200, body=body)))
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertNotEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
-        self.assertIn("body:akamai.bot-manager", monitor._LOCAL.challenge_signals)
+        self.assertNotIn("body:akamai.bot-manager", monitor._LOCAL.challenge_signals)
 
     def test_human_docs_captcha_testing_header_is_not_a_block_challenge(self):
         body = (
@@ -274,7 +274,7 @@ class CrawlerResponseClassifierTests(unittest.TestCase):
         self.assertIsNone(monitor._classify(response(status=200, body=body)))
         self.assertLess(monitor._LOCAL.challenge_confidence, 80)
         self.assertNotEqual(monitor._LOCAL.challenge_classification, "actual_challenge")
-        self.assertIn("body:perimeterx.challenge", monitor._LOCAL.challenge_signals)
+        self.assertNotIn("body:perimeterx.challenge", monitor._LOCAL.challenge_signals)
 
     def test_kasada_sdk_fingerprint_is_attribution_only(self):
         result = monitor._classify(response(
