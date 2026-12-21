@@ -8971,3 +8971,70 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
                     self.assertIsNone(result)
 
         self.assertEqual(negative_count, 2)
+
+    def test_real_response_manifest_enforces_capture_contract_without_faking_coverage(self):
+        manifest_path = Path(__file__).parent / "crawler_real_response_samples.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        contract = manifest["sample_contract"]
+        allowed_sources = set(contract["source_type_allowed"])
+        allowed_classes = set(contract["capture_class_allowed"])
+        required_fields = set(contract["required_fields"])
+
+        self.assertEqual(
+            allowed_classes,
+            {"block", "attribution_only", "widget_present", "negative"},
+        )
+        self.assertEqual(
+            allowed_sources,
+            {"own_capture", "vendor_demo", "own_site"},
+        )
+        self.assertEqual(len(required_fields), len(contract["required_fields"]))
+        self.assertTrue({
+            "id", "source_type", "capture_class", "expected_classification",
+            "expected_handoff", "status", "headers", "body_excerpt",
+            "body_sha256", "captured_at",
+        }.issubset(required_fields))
+
+        samples = manifest["samples"]
+        self.assertIsInstance(samples, list)
+        sample_ids = [sample["id"] for sample in samples]
+        self.assertEqual(len(sample_ids), len(set(sample_ids)))
+
+        for sample in samples:
+            with self.subTest(sample=sample.get("id")):
+                self.assertTrue(required_fields.issubset(sample))
+                self.assertIn(sample["source_type"], allowed_sources)
+                self.assertIn(sample["capture_class"], allowed_classes)
+                self.assertIsInstance(sample["status"], int)
+                self.assertGreaterEqual(sample["status"], 100)
+                self.assertLessEqual(sample["status"], 599)
+                self.assertIsInstance(sample["headers"], dict)
+                self.assertIsInstance(sample["body_excerpt"], str)
+                self.assertRegex(sample["body_sha256"], r"^[0-9a-f]{64}$")
+                self.assertIsInstance(sample["expected_handoff"], bool)
+                self.assertTrue(sample["id"].strip())
+                self.assertTrue(sample["body_excerpt"].strip())
+                self.assertTrue(sample["captured_at"].strip())
+
+                if sample["capture_class"] == "block":
+                    self.assertEqual(sample["source_type"], "own_capture")
+                    self.assertTrue(sample["expected_handoff"])
+                else:
+                    self.assertFalse(sample["expected_handoff"])
+
+        observed_classes = {sample["capture_class"] for sample in samples}
+        if manifest["coverage_status"] == "complete":
+            self.assertEqual(observed_classes, allowed_classes)
+            self.assertTrue(any(
+                sample["capture_class"] == "block"
+                and sample["source_type"] == "own_capture"
+                and sample["expected_handoff"]
+                for sample in samples
+            ))
+        else:
+            self.assertEqual(manifest["coverage_status"], "pending_real_captures")
+            self.assertFalse(
+                samples,
+                "Coverage cannot remain pending after adding purported accepted captures.",
+            )
+
