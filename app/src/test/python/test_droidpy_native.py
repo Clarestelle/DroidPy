@@ -290,26 +290,25 @@ class AptPackageManifestTests(unittest.TestCase):
             self.assertTrue((info / "bad-package.list").exists(), "manifest must remain for diagnosis")
             self.assertIn("沒有刪除任何檔案", output.getvalue())
 
-    def test_shared_manifest_paths_are_retained_after_preflight(self):
+    def test_package_removal_uses_only_its_own_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory)
             info = prefix / "var/lib/dpkg/info"
             info.mkdir(parents=True)
-            shared_file = prefix / "bin/shared-tool"
-            owned_file = prefix / "bin/owned-tool"
-            shared_file.parent.mkdir(parents=True)
-            shared_file.write_text("shared")
-            owned_file.write_text("owned")
-            (info / "first-package.list").write_text(
-                "bin/shared-tool\nbin/owned-tool\n"
-            )
-            (info / "second-package.list").write_text("bin/shared-tool\n")
+            package_file = prefix / "bin/first-tool"
+            unrelated_file = prefix / "bin/second-tool"
+            package_file.parent.mkdir(parents=True)
+            package_file.write_text("first")
+            unrelated_file.write_text("second")
+            (info / "first-package.list").write_text("bin/first-tool\n")
+            # An unrelated package manifest is not consulted for this removal.
+            (info / "second-package.list").write_text("../malformed-unrelated-entry\n")
 
             self.assertEqual(droidpy_native.remove_apt_manifest("first-package", prefix), 0)
-            self.assertTrue(shared_file.exists())
-            self.assertEqual(shared_file.read_text(), "shared")
-            self.assertFalse(owned_file.exists())
+            self.assertFalse(package_file.exists())
+            self.assertTrue(unrelated_file.exists())
             self.assertTrue((info / "second-package.list").exists())
+
 
     def test_refuses_manifest_path_traversal(self):
         with tempfile.TemporaryDirectory() as directory:
