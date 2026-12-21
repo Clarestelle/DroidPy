@@ -38,7 +38,186 @@
     "weak_signal_max": 65
   },
   "coverage_status": "pending_real_captures",
-  "samples": [],
+  "samples": [
+    {
+      "id": "hcaptcha-demo-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://accounts.hcaptcha.com/demo",
+      "capture_class": "widget_present",
+      "expected_classification": "widget_present",
+      "expected_vendor": "hcaptcha",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "cache-control": "no-cache,no-store,max-age=0",
+        "content-type": "text/html; charset=utf-8",
+        "server": "cloudflare"
+      },
+      "body_excerpt": "X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width, user-scalable=yes\">\n    \n    <script src=\"https://js.hcaptcha.com/1/api.js\" type=\"text/javascript\" async defer></script>\n    <style nonce=\"[REDACTED]\" type=\"text/css\">\n    html,body,div,span,applet,object,iframe,h1,h2,h3,h4,h5,h6,p,blockq",
+      "body_sha256": "a55a4f970c2b56abeb253fdf0dd81726c15674a8ee6cabb5045d78a6ac196ed5",
+      "captured_at": "2026-12-21T06:45:58.610357+00:00"
+    },
+    {
+      "id": "recaptcha-v3-demo-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php",
+      "capture_class": "attribution_only",
+      "expected_classification": "attribution_only",
+      "expected_vendor": "google_recaptcha",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "content-length": "3669",
+        "content-type": "text/html; charset=UTF-8",
+        "server": "Google Frontend"
+      },
+      "body_excerpt": "i>\n    </ol>\n    <p><a href=\"/recaptcha-v3-request-scores.php\"><span aria-hidden=\"true\">⤴️</span> Try again</a></p>\n    <script src=\"https://www.google.com/recaptcha/api.js\"></script>\n    <script>\n        const steps = document.getElementById('recaptcha-steps');\n        const [REDACTED];\n   ",
+      "body_sha256": "24eaf6b7c53be19e3e98d9681b7cf1a7aa72cd91ebbefd0817c951e38b6f6887",
+      "captured_at": "2026-12-21T06:45:58.670781+00:00"
+    },
+    {
+      "id": "turnstile-workers-demo-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://demo.turnstile.workers.dev/",
+      "capture_class": "widget_present",
+      "expected_classification": "widget_present",
+      "expected_vendor": "cloudflare_turnstile",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "server": "cloudflare"
+      },
+      "body_excerpt": "d8b6oWYfoqV+vtizRB6KhF1F9kYzWzQmsO6T3z3QG2Xdhrx7FQ+5R1LiQdUA==\" crossorigin=\"anonymous\" referrerpolicy=\"no-referrer\" />\n<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\" async defer></script>\n<style>\nhtml,\nbody {\n  height: 100%;\n}\n\nbody {\n  display: flex;\n  align-items: center;\n  padding-top: 40px;\n  padding-bottom: 40px;\n  background-color",
+      "body_sha256": "b64bf2b96edbe6d377a5f90a3a1569f6509d402948f74f324aa4dd47de26c00d",
+      "captured_at": "2026-12-21T06:45:58.754947+00:00"
+    },
+    {
+      "id": "cloudflare-home-negative-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://www.cloudflare.com/",
+      "capture_class": "negative",
+      "expected_classification": "negative",
+      "expected_vendor": "none",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=10",
+        "content-type": "text/html; charset=utf-8",
+        "server": "cloudflare"
+      },
+      "body_excerpt": ";:[0,&quot;/products/ssl/&quot;],&quot;icon&quot;:[0,&quot;shieldPlus&quot;],&quot;category&quot;:[0,&quot;security&quot;],&quot;order&quot;:[0,2]}],[0,{&quot;title&quot;:[0,&quot;Turnstile&quot;],&quot;description&quot;:[0,&quot;A CAPTCHA Replacement Solution&quot;],&quot;href&quot;:[0,&quot;/products/turnstile/&quot;],&quot;icon&quot;:[0,&quot;productTurnstile&quot;],&quot;category&quot;:[0,&quot;security&quot;],&quot;order&quot;:[0,3",
+      "body_sha256": "536b121c7181f4ae56d94fc09e740d994c792248147766d8c0fff334e29314cd",
+      "captured_at": "2026-12-21T06:45:58.857982+00:00"
+    },
+    {
+      "id": "google-recaptcha-api2-demo-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://www.google.com/recaptcha/api2/demo",
+      "capture_class": "widget_present",
+      "expected_classification": "widget_present",
+      "expected_vendor": "google_recaptcha",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "cache-control": "private, max-age=0",
+        "content-type": "text/html; charset=utf-8",
+        "server": "ESF"
+      },
+      "body_excerpt": "on2\" disabled aria-disabled=\"true\">Green</label></li><li><div class=\"\"><!-- BEGIN: ReCAPTCHA implementation example. --><div id=\"recaptcha-demo\" class=\"g-recaptcha\" data-[REDACTED] data-callback=\"onSuccess\" data-action=\"action\"></div><script nonce=\"[REDACTED]\">\n                      var onSuccess = function(response) {\n                        var errorDivs = document.getEle",
+      "body_sha256": "0f75c04366735b7ff40372961d46d5f246d3741ee22f23ce537de2260e257dad",
+      "captured_at": "2026-12-21T06:45:58.900435+00:00"
+    },
+    {
+      "id": "recaptcha-v2-checkbox-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://recaptcha-demo.appspot.com/recaptcha-v2-checkbox.php",
+      "capture_class": "widget_present",
+      "expected_classification": "widget_present",
+      "expected_vendor": "google_recaptcha",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "content-length": "2269",
+        "content-type": "text/html; charset=UTF-8",
+        "server": "Google Frontend"
+      },
+      "body_excerpt": " class=\"form-field\" type=\"submit\">Submit <span aria-hidden=\"true\">↦</span></button>\n        </fieldset>\n    </form>\n    <script type=\"text/javascript\" src=\"https://www.google.com/recaptcha/api.js\"></script>\n    </main>",
+      "body_sha256": "bb04d7e9c3f8976e2569bc91350a8d4554560455c1443903aa6e229445dc2b17",
+      "captured_at": "2026-12-21T06:45:58.951702+00:00"
+    },
+    {
+      "id": "recaptcha-v2-checkbox-explicit-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://recaptcha-demo.appspot.com/recaptcha-v2-checkbox-explicit.php",
+      "capture_class": "widget_present",
+      "expected_classification": "widget_present",
+      "expected_vendor": "google_recaptcha",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "content-length": "2696",
+        "content-type": "text/html; charset=UTF-8",
+        "server": "Google Frontend"
+      },
+      "body_excerpt": "o9g947u9\"        });\n        document.querySelector('button[type=\"submit\"]').disabled = false;\n    };\n    </script>\n    <script type=\"text/javascript\" src=\"https://www.google.com/recaptcha/api.js\" async defer></script>\n    </main>",
+      "body_sha256": "8c2f02cefe8a2614dd7834aac0a7493aeca092827ba76b3fab1b1e4531aa6869",
+      "captured_at": "2026-12-21T06:45:59.010874+00:00"
+    },
+    {
+      "id": "recaptcha-v3-immutable-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://recaptcha-demo.appspot.com/recaptcha-v3-immutable.php",
+      "capture_class": "attribution_only",
+      "expected_classification": "attribution_only",
+      "expected_vendor": "google_recaptcha",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "content-length": "4497",
+        "content-type": "text/html; charset=UTF-8",
+        "server": "Google Frontend"
+      },
+      "body_excerpt": "e></li>\n    </ol>\n    <p><a href=\"/recaptcha-v3-immutable.php\"><span aria-hidden=\"true\">⤴️</span> Try again</a></p>\n    <script src=\"https://www.google.com/recaptcha/api.js\"></script>\n    <script>\n        grecaptcha.ready(function() {\n            const [REDACTED];\n            const strictAct",
+      "body_sha256": "5280898e5b6ca6fa8bbd8bf7cc204039805ba9ebf35b934cd7a7afd7437daf5a",
+      "captured_at": "2026-12-21T06:45:59.065410+00:00"
+    },
+    {
+      "id": "example-negative-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://example.com/",
+      "capture_class": "negative",
+      "expected_classification": "negative",
+      "expected_vendor": "none",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "server": "cloudflare"
+      },
+      "body_excerpt": "<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href=data:,><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Example Domain</title><style>html{color-scheme:light dark;background:light-dark(#eee,#222)}body{font:16px/1.6 system-ui,sans-serif;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>This domain is for use in documentation examp",
+      "body_sha256": "25ddf2c883e0d1958ea971d279a7e4f0fd446724ee3db7db19dadabd4a62e484",
+      "captured_at": "2026-12-21T06:45:59.089188+00:00"
+    },
+    {
+      "id": "iana-negative-01",
+      "source_type": "vendor_demo",
+      "source_url": "https://www.iana.org/domains/reserved",
+      "capture_class": "negative",
+      "expected_classification": "negative",
+      "expected_vendor": "none",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "cache-control": "public, max-age=21603",
+        "content-type": "text/html; charset=UTF-8",
+        "server": "cloudflare"
+      },
+      "body_excerpt": "<!doctype html><html><head><title>IANA-managed Reserved Domains</title><meta charset=\"utf-8\"><meta content=\"text/html; charset=utf-8\" http-equiv=\"Content-type\"><meta content=\"width=device-width,initial-scale=1\" name=\"viewport\"><link href=\"/static/css/iana_website.68dd615b61e5.css\" rel=\"stylesheet\"><link rel=\"shortcut icon\" href=\"/static/img/bookmark_icon.e14a2530b3e9.ico\" type=\"image/ico\"><script src=\"/static/js/jque",
+      "body_sha256": "02bff385f8b7b9cce836a384761247007b3687a451caaaf3fac822c518306e29",
+      "captured_at": "2026-12-21T06:45:59.152190+00:00"
+    }
+  ],
   "sample_contract": {
     "source_type_allowed": [
       "own_capture",
