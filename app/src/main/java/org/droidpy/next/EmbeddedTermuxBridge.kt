@@ -971,10 +971,7 @@ class EmbeddedTermuxBridge(
             "        rm -f \"${d}BLK_ST\"",
             "        mv -f \"${d}TMP_ST\" \"${d}ST\"",
             "      fi",
-            "      case \"${d}rpkg\" in",
-            "        apt|dpkg|bash|dash|sh|coreutils|busybox|python|python3|python-pip|termux-tools) ;;",
-            "        *) rm -f \"${d}PREFIX/bin/${d}rpkg\" 2>/dev/null || true ;;",
-            "      esac",
+            // Shared-file ownership is enforced by apt-remove-files; do not delete a package-name path separately.
             "    done",
             "    if [ \"${d}REMOVE_FAILURE\" -ne 0 ]; then",
             "      echo \"DroidPy pkg 部分套件未能安全移除；請確認安裝來源。\" >&2",
