@@ -273,6 +273,22 @@
       "body_excerpt": "\"geolocationHost\":\"https://www.npr.org\",\"legacyWebHost\":\"https://legacy.npr.org\",\"stripeServiceHost\":\"https://stripe.npr.org\",\"plusDonationPageHost\":\"https://plus.npr.org/\",\"recaptchaV3[REDACTED]\",\"places[REDACTED]\"",
       "body_sha256": "677515d97782bd466c8d469bad1c676610b7ca5bd1c093ff3a84ea5e73c4484b",
       "captured_at": "2026-12-21T14:14:38.308548+00:00"
+    },
+    {
+      "id": "hagen-herrmann-hcaptcha-widget-01",
+      "source_type": "public_site",
+      "source_url": "https://www.hagen-herrmann.de/",
+      "capture_class": "widget_present",
+      "expected_classification": "widget_present",
+      "expected_vendor": "hcaptcha",
+      "expected_handoff": false,
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=UTF-8"
+      },
+      "body_excerpt": " die Datenschutzerklärung zur Kenntnis genommen und stimme der Datenverarbeitung zu. *</a></label> </div> </div> </div> <div class=\"h-captcha\" data-[REDACTED] data-callback=\"onHcaptchaSuccess\" data-invisible=\"true\"></div> <div id=\"errors_m4959\"> </div> <input type=\"hidden\" name=\"form_m4959\" value=\"1\"> <input type=\"submit\" class=\"button \" value=\"Senden\"> <div class=\"hcaptch",
+      "body_sha256": "271d34c07add24c5d5e05ed49bce67612fa74c7fb011c4f15f4b7ab6d58a7c7e",
+      "captured_at": "2026-12-21T15:02:57.893559+00:00"
     }
   ],
   "sample_contract": {
