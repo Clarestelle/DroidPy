@@ -8825,6 +8825,63 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
                 self.assertEqual(monitor._LOCAL.challenge_vendors, ("hcaptcha",))
 
 
+    def test_widget_markup_inside_script_style_or_template_is_not_rendered(self):
+        inert_examples = (
+            (
+                "recaptcha_html_string_in_script",
+                b"""<script>const sample = '<div class="g-recaptcha" data-sitekey="fake"></div>';</script>""",
+            ),
+            (
+                "turnstile_html_string_in_script",
+                b"""<script>const sample = '<div class="cf-turnstile" data-sitekey="fake"></div>';</script>""",
+            ),
+            (
+                "hcaptcha_html_string_in_script",
+                b"""<script>const sample = '<div class="h-captcha" data-sitekey="fake"></div>';</script>""",
+            ),
+            (
+                "geetest_field_in_script",
+                b"""<script>const sample = '<input name="geetest_challenge">';</script>""",
+            ),
+            (
+                "tencent_mount_container_in_script",
+                b"""<script>const sample = '<div id="tcaptcha"></div>';</script>""",
+            ),
+            (
+                "aliyun_mount_container_in_script",
+                b"""<script>const sample = '<div id="captcha-element"></div>';</script>""",
+            ),
+            (
+                "turnstile_markup_in_style",
+                b"""<style>.sample::after { content: '<div class="cf-turnstile">'; }</style>""",
+            ),
+            (
+                "hcaptcha_markup_in_inert_template",
+                b"""<template><div class="h-captcha" data-sitekey="fake"></div></template>""",
+            ),
+        )
+        for name, body in inert_examples:
+            with self.subTest(name=name):
+                result = monitor._classify(response(status=200, body=body))
+                self.assertIsNone(result)
+                self.assertEqual(monitor._LOCAL.challenge_confidence, 0)
+                self.assertEqual(monitor._LOCAL.challenge_classification, "no_signal")
+                self.assertEqual(monitor._LOCAL.challenge_signals, ())
+                self.assertEqual(monitor._LOCAL.challenge_vendors, ())
+
+    def test_real_provider_sdk_script_remains_attribution_only_after_markup_filter(self):
+        body = (
+            b'<script src="https://js.hcaptcha.com/1/api.js"></script>'
+            b"""<script>const sample = '<div class="h-captcha"></div>';</script>"""
+        )
+        result = monitor._classify(response(status=200, body=body))
+        self.assertIsNone(result)
+        self.assertEqual(monitor._LOCAL.challenge_confidence, 35)
+        self.assertEqual(monitor._LOCAL.challenge_classification, "vendor_attribution")
+        self.assertEqual(monitor._LOCAL.challenge_signals, ("sdk:hcaptcha.api",))
+        self.assertEqual(monitor._LOCAL.challenge_vendors, ("hcaptcha",))
+
+
     def test_first_capture_batch_has_all_four_evidence_classes_and_zero_false_positives(self):
         fixture_path = (
             Path(__file__).parent

@@ -101,6 +101,23 @@ def _has_unsuppressed_markup_match(body, patterns):
     return False
 
 
+def _strip_non_rendered_markup(body):
+    """Remove comments and inert element contents before detecting DOM widgets.
+
+    SDK fingerprints are collected separately from the original markup. HTML
+    strings embedded in script/style blocks or inert templates are examples,
+    not evidence that a provider widget exists in the rendered document.
+    """
+    normalized = str(body or "").lower()
+    normalized = re.sub(r"<!--[\s\S]*?-->", "", normalized)
+    return re.sub(
+        r"<(script|style|template)\b[^>]*>[\s\S]*?(?:</\1\s*>|$)",
+        "",
+        normalized,
+        flags=re.I,
+    )
+
+
 _LOGIN_MARKERS = (
     'type="password"', "type='password'", "name=\"password\"",
     "name='password'", "sign in to continue", "log in to continue",
@@ -607,7 +624,7 @@ def _assess_challenge(headers, body, host="", status=0):
     ) is not None
     if turnstile_sdk:
         signals.append("sdk:cloudflare.turnstile")
-    turnstile_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
+    turnstile_markup = _strip_non_rendered_markup(normalized)
     turnstile_widget = _has_unsuppressed_markup_match(
         turnstile_markup,
         (
@@ -647,8 +664,9 @@ def _assess_challenge(headers, body, host="", status=0):
     )
     if recaptcha_sdk:
         signals.append("sdk:google.recaptcha")
+    recaptcha_widget_markup = _strip_non_rendered_markup(recaptcha_markup)
     recaptcha_widget = _has_unsuppressed_markup_match(
-        recaptcha_markup,
+        recaptcha_widget_markup,
         (
             r"""<div\b[^>]*\s(?:class|id)\s*=\s*(?:(['"])[^'"]*\bg-recaptcha\b[^'"]*\1|g-recaptcha(?=[\s/>]))[^>]*>""",
             r"""<(?:input|textarea)\b[^>]*\s(?:name|id)\s*=\s*(?:(['"])g-recaptcha-response\1|g-recaptcha-response(?=[\s/>]))[^>]*>""",
@@ -691,15 +709,16 @@ def _assess_challenge(headers, body, host="", status=0):
         signals.append("sdk:aliyun.captcha")
     # Official integration guides reserve these DOM nodes as mount targets.
     # Their presence does not prove that the provider rendered a widget.
+    provider_dom_markup = _strip_non_rendered_markup(provider_markup)
     tencent_container = re.search(
         r"""<div\b[^>]*\sid\s*=\s*(?:(['"])tcaptcha\1|tcaptcha(?=[\s/>]))[^>]*>""",
-        provider_markup,
+        provider_dom_markup,
     )
     if tencent_container:
         signals.append("container:tencent.captcha")
     aliyun_container = re.search(
         r"""<div\b[^>]*\sid\s*=\s*(?:(['"])captcha-element\1|captcha-element(?=[\s/>]))[^>]*>""",
-        provider_markup,
+        provider_dom_markup,
     )
     if aliyun_container:
         signals.append("container:aliyun.captcha")
@@ -779,7 +798,7 @@ def _assess_challenge(headers, body, host="", status=0):
     ) is not None
     if hcaptcha_sdk:
         signals.append("sdk:hcaptcha.api")
-    hcaptcha_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
+    hcaptcha_markup = _strip_non_rendered_markup(normalized)
     hcaptcha_widget = _has_unsuppressed_markup_match(
         hcaptcha_markup,
         (
@@ -802,7 +821,7 @@ def _assess_challenge(headers, body, host="", status=0):
         # SDK downloads and initialization code identify the vendor, but do
         # not establish that a CAPTCHA widget was rendered on this page.
         signals.append("sdk:geetest.api")
-    geetest_markup = re.sub(r"<!--[\s\S]*?-->", "", normalized)
+    geetest_markup = _strip_non_rendered_markup(normalized)
     geetest_widget = _has_unsuppressed_markup_match(
         geetest_markup,
         (
