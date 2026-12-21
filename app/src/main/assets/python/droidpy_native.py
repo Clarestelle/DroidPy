@@ -228,8 +228,31 @@ def record_apt_manifest(deb_path: str | os.PathLike[str], payload_path: str | os
     return 0
 
 
+def _normalize_apt_manifest_entry(entry: str) -> str:
+    """Validate and canonicalize one package-relative manifest path."""
+    if not entry or "\\x00" in entry or "\\\\" in entry or entry.startswith("/"):
+        raise ValueError("空白、NUL、反斜線或絕對路徑不允許")
+    parts = entry.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError("路徑含空白區段、'.' 或 '..'")
+    normalized = PurePosixPath(entry).as_posix()
+    if normalized != entry:
+        raise ValueError("路徑不是標準化的相對路徑")
+    return normalized
+
+
+def _read_apt_manifest_entries(manifest: Path) -> set[str]:
+    """Read and validate every entry before any package file is changed."""
+    entries: set[str] = set()
+    for raw_entry in manifest.read_text(encoding="utf-8").splitlines():
+        if not raw_entry:
+            continue
+        entries.add(_normalize_apt_manifest_entry(raw_entry))
+    return entries
+
+
 def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None = None) -> int:
-    """Remove only package-owned files; retain paths listed by another package."""
+    """Remove package-only files after every ownership manifest passes preflight."""
     if not _valid_package_name(package):
         print("套件名稱格式不合法；拒絕移除。", file=sys.stderr)
         return 2
@@ -239,42 +262,42 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
     if not manifest.is_file():
         print(f"{package} 沒有 DroidPy 檔案清單（舊版安裝）；為避免誤刪共用檔案，暫不移除。", file=sys.stderr)
         return 2
+
     try:
-        owned = manifest.read_text(encoding="utf-8").splitlines()
-    except OSError as error:
-        print(f"無法讀取套件檔案清單：{error}", file=sys.stderr)
+        owned = _read_apt_manifest_entries(manifest)
+        shared: set[str] = set()
+        for other in info_dir.glob("*.list"):
+            if other == manifest:
+                continue
+            if not other.is_file():
+                continue
+            try:
+                shared.update(_read_apt_manifest_entries(other))
+            except (OSError, UnicodeError, ValueError) as error:
+                raise ValueError(f"無法安全檢查共用檔案清單 {other.name}：{error}") from error
+    except (OSError, UnicodeError, ValueError) as error:
+        print(f"APT 檔案清單預檢失敗；沒有刪除任何檔案：{error}", file=sys.stderr)
         return 2
-    shared: set[str] = set()
-    for other in info_dir.glob("*.list"):
-        if other == manifest or not other.is_file():
-            continue
-        try:
-            shared.update(other.read_text(encoding="utf-8").splitlines())
-        except OSError:
-            print(f"無法檢查共用檔案清單 {other.name}；停止移除以保護相依套件。", file=sys.stderr)
-            return 2
-    removed_bytes = 0
-    removed_files = 0
-    for relative in owned:
-        if not relative or relative in shared:
-            continue
-        rel_path = PurePosixPath(relative)
-        if rel_path.is_absolute() or ".." in rel_path.parts or "." in rel_path.parts:
-            print(f"檔案清單含不安全路徑：{relative}；停止移除。", file=sys.stderr)
-            return 2
-        target = prefix.joinpath(*rel_path.parts)
+
+    # Build and validate the complete deletion plan before the first unlink.
+    deletion_plan: list[tuple[Path, os.stat_result, str]] = []
+    for relative in sorted(owned - shared):
+        target = prefix.joinpath(*PurePosixPath(relative).parts)
         try:
             if not target.parent.resolve().is_relative_to(prefix):
-                print(f"檔案路徑超出套件環境：{relative}；停止移除。", file=sys.stderr)
-                return 2
+                raise ValueError(f"檔案路徑超出套件環境：{relative}")
             metadata = target.lstat()
         except FileNotFoundError:
             continue
-        except OSError as error:
-            print(f"無法檢查 {relative}：{error}", file=sys.stderr)
+        except (OSError, ValueError) as error:
+            print(f"APT 檔案清單預檢失敗；沒有刪除任何檔案：{relative}：{error}", file=sys.stderr)
             return 2
-        if not (stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode)):
-            continue
+        if stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode):
+            deletion_plan.append((target, metadata, relative))
+
+    removed_bytes = 0
+    removed_files = 0
+    for target, metadata, relative in deletion_plan:
         try:
             target.unlink()
             removed_bytes += metadata.st_size
