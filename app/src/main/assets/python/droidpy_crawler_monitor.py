@@ -121,13 +121,13 @@ def _has_live_challenge_platform_container(body):
     """Recognize the live Cloudflare challenge DOM node, not code samples."""
     markup = _strip_non_rendered_markup(body)
     markup = re.sub(
-        r"<(pre|code)\\b[^>]*>[\\s\\S]*?</\\1\\s*>",
+        r"<(pre|code)\b[^>]*>[\s\S]*?</\1\s*>",
         "",
         markup,
         flags=re.I,
     )
     return re.search(
-        r"""<div\\b[^>]*\\s(?:id|class)\\s*=\\s*(?:(['"])[^'"]*\\bchallenge-platform\\b[^'"]*\\1|challenge-platform(?=[\\s/>]))[^>]*>""",
+        r"""<div\b[^>]*\s(?:id|class)\s*=\s*(?:(['"])[^'"]*\bchallenge-platform\b[^'"]*\1|challenge-platform(?=[\s/>]))[^>]*>""",
         markup,
         flags=re.I,
     ) is not None
