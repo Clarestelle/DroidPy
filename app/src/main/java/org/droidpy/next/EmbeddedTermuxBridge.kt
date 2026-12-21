@@ -4,6 +4,7 @@ import org.droidpy.next.data.session.CrawlerSessionStore
 import org.droidpy.next.ui.browser.CrawlerBrowserProfile
 import org.droidpy.next.runtime.BridgeEndpoint
 import org.droidpy.next.runtime.PreparedNativeTerminalSession
+import org.droidpy.next.runtime.PythonRuntimeProbe
 import org.droidpy.next.runtime.RuntimeIdentity
 
 import android.Manifest
@@ -1963,7 +1964,7 @@ def clipboard_set(text):
 
             tags = []
             tags_status = "not_requested"
-            if ${str(includeTags)}:
+            if $includeTags:
                 try:
                     try:
                         from packaging.tags import sys_tags
