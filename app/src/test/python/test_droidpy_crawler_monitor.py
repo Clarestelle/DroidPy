@@ -8904,7 +8904,7 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
     def test_visible_challenge_text_still_triggers_when_hidden_examples_are_present(self):
         body = (
             b"<script>const sample = 'Please complete verification';</script>"
-            "<main><h1>請完成驗證</h1></main>".encode("utf-8")
+            + "<main><h1>請完成驗證</h1></main>".encode("utf-8")
         )
         result = monitor._classify(response(status=403, body=body))
         self.assertEqual(result, "網站出現人機驗證或安全挑戰")
