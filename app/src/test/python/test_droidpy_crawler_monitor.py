@@ -8301,6 +8301,11 @@ class RealResponseSampleManifestTests(unittest.TestCase):
                     self.assertFalse(sample["expected_handoff"])
 
     def test_manifest_samples_and_confusion_matrix(self):
+        if not self.samples:
+            self.skipTest(
+                "Real-response corpus is pending approved captures; "
+                "an empty corpus cannot establish a confusion matrix."
+            )
         matrix = {"tp": 0, "fn": 0, "fp": 0, "tn": 0}
         for sample in self.samples:
             with self.subTest(sample=sample["id"]):
@@ -8334,11 +8339,6 @@ class RealResponseSampleManifestTests(unittest.TestCase):
             f"FP={matrix['fp']} TN={matrix['tn']}; "
             f"samples={len(self.samples)}"
         )
-        if not self.samples:
-            print(
-                "Real-response sample corpus is pending approved captures; "
-                "synthetic fixtures are not counted as real samples."
-            )
         self.assertEqual(
             matrix["fp"],
             0,
