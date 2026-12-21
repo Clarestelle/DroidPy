@@ -4676,7 +4676,7 @@ def clipboard_set(text):
                         sys.stdout.flush()
 
                     def emit_terminal_output(data, final=False):
-                        nonlocal pending_terminal_text
+                        global pending_terminal_text
                         pending_terminal_text += data
                         while "\n" in pending_terminal_text:
                             line, pending_terminal_text = pending_terminal_text.split("\n", 1)
