@@ -8884,10 +8884,10 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
 
     def test_challenge_text_inside_non_rendered_markup_does_not_trigger_handoff(self):
         hidden_markers = (
-            ("strong_marker_in_script", b"<script>const sample = '請完成驗證';</script>"),
-            ("strong_marker_in_style", b"<style>.sample::after { content: '請完成驗證'; }</style>"),
-            ("strong_marker_in_template", b"<template><p>請完成驗證</p></template>"),
-            ("strong_marker_in_comment", b"<!-- 請完成驗證 -->"),
+            ("strong_marker_in_script", "<script>const sample = '請完成驗證';</script>".encode("utf-8")),
+            ("strong_marker_in_style", "<style>.sample::after { content: '請完成驗證'; }</style>".encode("utf-8")),
+            ("strong_marker_in_template", "<template><p>請完成驗證</p></template>".encode("utf-8")),
+            ("strong_marker_in_comment", "<!-- 請完成驗證 -->".encode("utf-8")),
             ("weak_marker_in_script", b"<script>const sample = 'checking your browser';</script>"),
             ("vendor_marker_in_script", b"<script>const sample = 'px-captcha';</script>"),
             ("incapsula_marker_in_template", b"<template>Incapsula Incident ID</template>"),
@@ -8904,7 +8904,7 @@ class ChallengeClassificationPriorityRegressionTests(unittest.TestCase):
     def test_visible_challenge_text_still_triggers_when_hidden_examples_are_present(self):
         body = (
             b"<script>const sample = 'Please complete verification';</script>"
-            b"<main><h1>請完成驗證</h1></main>"
+            "<main><h1>請完成驗證</h1></main>".encode("utf-8")
         )
         result = monitor._classify(response(status=403, body=body))
         self.assertEqual(result, "網站出現人機驗證或安全挑戰")
