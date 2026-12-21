@@ -1927,7 +1927,7 @@ def clipboard_set(text):
      * A launcher file can survive an incomplete bootstrap or point to a broken runtime.
      * Only report Python as installed after the embedded interpreter actually starts.
      */
-    private fun probePythonVersion(): String? {
+    private fun probePythonRuntime(includeTags: Boolean): PythonRuntimeProbe? {
         val binDir = File(usrDir, "bin")
         val pyBin = listOf(
             File(binDir, "python"),
@@ -1941,17 +1941,68 @@ def clipboard_set(text):
             }
             ?: return null
 
+        val probeScript = """
+            import json
+            import platform
+            import sys
+            import sysconfig
+
+            def safe_value(callback):
+                try:
+                    value = callback()
+                    return str(value) if value is not None else None
+                except Exception:
+                    return None
+
+            pip_version = None
+            try:
+                import pip
+                pip_version = getattr(pip, "__version__", None)
+            except Exception:
+                pass
+
+            tags = []
+            tags_status = "not_requested"
+            if ${str(includeTags)}:
+                try:
+                    try:
+                        from packaging.tags import sys_tags
+                    except Exception:
+                        from pip._vendor.packaging.tags import sys_tags
+                    tags = [str(tag) for tag in sys_tags()]
+                    tags_status = "available" if tags else "unavailable"
+                except Exception:
+                    tags_status = "unavailable"
+
+            soabi = safe_value(lambda: sysconfig.get_config_var("SOABI"))
+            ext_suffix = safe_value(lambda: sysconfig.get_config_var("EXT_SUFFIX"))
+            result = {
+                "status": "complete" if sys.version_info and sys.executable else "partial",
+                "implementation": platform.python_implementation(),
+                "version": ".".join(str(part) for part in sys.version_info[:3]),
+                "platform": safe_value(sysconfig.get_platform),
+                "executable": sys.executable,
+                "prefix": sys.prefix,
+                "basePrefix": getattr(sys, "base_prefix", None),
+                "soabi": soabi,
+                "extSuffix": ext_suffix,
+                "multiarch": safe_value(lambda: sysconfig.get_config_var("MULTIARCH")),
+                "pipVersion": pip_version,
+                "pipStatus": "available" if pip_version else "missing",
+                "tagsStatus": tags_status,
+                "supportedTags": tags,
+                "supportedTagCount": len(tags) if tags_status == "available" else None,
+            }
+            print("DROIDPY_RUNTIME_PROBE:" + json.dumps(result, separators=(",", ":")))
+        """.trimIndent()
+
         var process: Process? = null
         var outputFile: File? = null
         return try {
             val tmpDir = File(workspaceDir.parentFile!!, "tmp").apply { mkdirs() }
-            val probeOutput = File.createTempFile("droidpy-python-health-", ".txt", tmpDir)
+            val probeOutput = File.createTempFile("droidpy-python-health-", ".json", tmpDir)
             outputFile = probeOutput
-            val pb = ProcessBuilder(
-                pyBin.absolutePath,
-                "-c",
-                "import sys; print('.'.join(str(part) for part in sys.version_info[:3]))"
-            )
+            val pb = ProcessBuilder(pyBin.absolutePath, "-c", probeScript)
             pb.directory(workspaceDir)
             pb.redirectErrorStream(true)
             pb.redirectOutput(probeOutput)
@@ -1959,7 +2010,7 @@ def clipboard_set(text):
             val runningProcess = pb.start()
             process = runningProcess
             val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                runningProcess.waitFor(6, TimeUnit.SECONDS)
+                runningProcess.waitFor(8, TimeUnit.SECONDS)
             } else {
                 runningProcess.waitFor()
                 true
@@ -1971,14 +2022,28 @@ def clipboard_set(text):
                 ) {
                     runningProcess.destroyForcibly()
                 }
+                appendNativeLog("Health", "Python runtime probe timed out includeTags=$includeTags")
                 null
             } else if (runningProcess.exitValue() != 0 || !probeOutput.isFile) {
+                appendNativeLog("Health", "Python runtime probe process failed exitCode=${runningProcess.exitValue()}")
                 null
             } else {
-                probeOutput.readText(Charsets.UTF_8)
-                    .lineSequence()
-                    .map { it.trim() }
-                    .firstOrNull { it.matches(Regex("\\d+\\.\\d+\\.\\d+")) }
+                val marker = "DROIDPY_RUNTIME_PROBE:"
+                val output = probeOutput.readText(Charsets.UTF_8)
+                val markerIndex = output.lastIndexOf(marker)
+                if (markerIndex < 0) {
+                    appendNativeLog("Health", "Python runtime probe returned no structured marker")
+                    null
+                } else {
+                    val jsonText = output.substring(markerIndex + marker.length).lineSequence()
+                        .firstOrNull()?.trim().orEmpty()
+                    try {
+                        PythonRuntimeProbe.fromJson(JSONObject(jsonText))
+                    } catch (error: Exception) {
+                        appendNativeLog("Health", "Python runtime probe response invalid: ${error.javaClass.simpleName}")
+                        null
+                    }
+                }
             }
         } catch (error: Exception) {
             appendNativeLog("Health", "Python runtime probe failed: ${error.javaClass.simpleName}: ${error.message}")
@@ -3027,14 +3092,15 @@ def clipboard_set(text):
                     val pythonInitialized = isPythonEnvironmentInitialized()
                     val pythonPackageInstalled = pythonInitialized && isPythonPackageInstalled()
                     val pythonProbeStartedAtMs = SystemClock.elapsedRealtime()
-                    val pythonVersion = if (pythonPackageInstalled) probePythonVersion() else null
+                    val pythonProbe = if (pythonPackageInstalled) probePythonRuntime(includeTags = !quickHealth) else null
+                    val pythonVersion = pythonProbe?.version
                     appendNativeLog(
                         "TerminalPerf",
-                        "pythonRuntimeProbeMs=${SystemClock.elapsedRealtime() - pythonProbeStartedAtMs} mode=${if (quickHealth) "quick" else "full"}"
+                        "pythonRuntimeProbeMs=${SystemClock.elapsedRealtime() - pythonProbeStartedAtMs} mode=${if (quickHealth) "quick" else "full"} tagsStatus=${pythonProbe?.tagsStatus ?: "not_probed"} tagCount=${pythonProbe?.supportedTagCount ?: 0}"
                     )
                     if (pythonVersion != null && lastLoggedPythonVersion != pythonVersion) {
                         lastLoggedPythonVersion = pythonVersion
-                        appendNativeLog("Python", "Embedded Python runtime ready version=$pythonVersion")
+                        appendNativeLog("Python", "Python runtime ready version=$pythonVersion")
                     }
                     val hasPython = pythonInitialized && pythonPackageInstalled && pythonVersion != null
 
@@ -3046,7 +3112,7 @@ def clipboard_set(text):
                         .put("hasStoragePermission", storageAccessGranted)
                         .put("pythonVersion", pythonVersion?.let { "Python $it" } ?: "Python not initialized")
                         .put("arch", RuntimeIdentity.currentProcessArch() ?: JSONObject.NULL)
-                        .put("runtimeIdentity", RuntimeIdentity.capture(pythonVersion).toJson())
+                        .put("runtimeIdentity", RuntimeIdentity.capture(pythonProbe).toJson())
                         .put("hasClang", File(usrDir, "bin/clang").exists())
                         .put("hasFfmpeg", File(usrDir, "bin/ffmpeg").exists())
                         .put("workspaceDir", workspaceDir.absolutePath)
