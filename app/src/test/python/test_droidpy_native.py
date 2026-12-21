@@ -264,6 +264,53 @@ class AptPackageManifestTests(unittest.TestCase):
             self.assertEqual(droidpy_native.remove_apt_manifest("legacy-package", prefix), 2)
             self.assertTrue(protected.exists())
 
+    def test_preflights_all_owned_paths_before_deleting_any_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory)
+            info = prefix / "var/lib/dpkg/info"
+            info.mkdir(parents=True)
+            safe_file = prefix / "bin/keep-until-preflight-passes"
+            safe_file.parent.mkdir(parents=True)
+            safe_file.write_text("must remain")
+            outside_file = prefix.parent / (prefix.name + "-outside")
+            outside_file.write_text("outside")
+            self.addCleanup(outside_file.unlink, missing_ok=True)
+            (info / "bad-package.list").write_text(
+                "bin/keep-until-preflight-passes\\n../" + outside_file.name + "\\n"
+            )
+
+            output = io.StringIO()
+            with redirect_stderr(output):
+                status = droidpy_native.remove_apt_manifest("bad-package", prefix)
+
+            self.assertEqual(status, 2)
+            self.assertTrue(safe_file.exists(), "valid earlier entry must not be deleted")
+            self.assertEqual(safe_file.read_text(), "must remain")
+            self.assertTrue(outside_file.exists(), "path traversal target must remain untouched")
+            self.assertTrue((info / "bad-package.list").exists(), "manifest must remain for diagnosis")
+            self.assertIn("沒有刪除任何檔案", output.getvalue())
+
+    def test_shared_manifest_paths_are_retained_after_preflight(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory)
+            info = prefix / "var/lib/dpkg/info"
+            info.mkdir(parents=True)
+            shared_file = prefix / "bin/shared-tool"
+            owned_file = prefix / "bin/owned-tool"
+            shared_file.parent.mkdir(parents=True)
+            shared_file.write_text("shared")
+            owned_file.write_text("owned")
+            (info / "first-package.list").write_text(
+                "bin/shared-tool\\nbin/owned-tool\\n"
+            )
+            (info / "second-package.list").write_text("bin/shared-tool\\n")
+
+            self.assertEqual(droidpy_native.remove_apt_manifest("first-package", prefix), 0)
+            self.assertTrue(shared_file.exists())
+            self.assertEqual(shared_file.read_text(), "shared")
+            self.assertFalse(owned_file.exists())
+            self.assertTrue((info / "second-package.list").exists())
+
     def test_refuses_manifest_path_traversal(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory)
