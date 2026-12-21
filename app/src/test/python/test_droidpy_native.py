@@ -290,25 +290,27 @@ class AptPackageManifestTests(unittest.TestCase):
             self.assertTrue((info / "bad-package.list").exists(), "manifest must remain for diagnosis")
             self.assertIn("沒有刪除任何檔案", output.getvalue())
 
-    def test_package_removal_uses_only_its_own_manifest(self):
+    def test_preflights_other_apt_manifests_before_deleting_target_files(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory)
             info = prefix / "var/lib/dpkg/info"
             info.mkdir(parents=True)
             package_file = prefix / "bin/first-tool"
-            unrelated_file = prefix / "bin/second-tool"
             package_file.parent.mkdir(parents=True)
             package_file.write_text("first")
-            unrelated_file.write_text("second")
-            (info / "first-package.list").write_text("bin/first-tool\n")
-            # An unrelated package manifest is not consulted for this removal.
-            (info / "second-package.list").write_text("../malformed-unrelated-entry\n")
+            (info / "first-package.list").write_text("bin/first-tool\\n")
+            # A malformed APT package manifest makes file ownership uncertain.
+            (info / "second-package.list").write_text("../malformed-entry\\n")
 
-            self.assertEqual(droidpy_native.remove_apt_manifest("first-package", prefix), 0)
-            self.assertFalse(package_file.exists())
-            self.assertTrue(unrelated_file.exists())
+            output = io.StringIO()
+            with redirect_stderr(output):
+                status = droidpy_native.remove_apt_manifest("first-package", prefix)
+
+            self.assertEqual(status, 2)
+            self.assertTrue(package_file.exists(), "target files must remain if APT ownership preflight fails")
+            self.assertTrue((info / "first-package.list").exists())
             self.assertTrue((info / "second-package.list").exists())
-
+            self.assertIn("沒有刪除任何檔案", output.getvalue())
 
     def test_refuses_manifest_path_traversal(self):
         with tempfile.TemporaryDirectory() as directory:

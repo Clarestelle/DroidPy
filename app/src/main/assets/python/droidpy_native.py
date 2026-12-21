@@ -252,7 +252,7 @@ def _read_apt_manifest_entries(manifest: Path) -> set[str]:
 
 
 def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None = None) -> int:
-    """Remove only this package's files after its complete manifest passes preflight."""
+    """Remove this package's files while preserving paths owned by other APT packages."""
     if not _valid_package_name(package):
         print("套件名稱格式不合法；拒絕移除。", file=sys.stderr)
         return 2
@@ -264,15 +264,24 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
         return 2
 
     try:
-        # Packages are independently owned; no cross-package shared-file retention.
         owned = _read_apt_manifest_entries(manifest)
+        other_package_paths: set[str] = set()
+        for other_manifest in info_dir.glob("*.list"):
+            if other_manifest == manifest or not other_manifest.is_file():
+                continue
+            try:
+                other_package_paths.update(_read_apt_manifest_entries(other_manifest))
+            except (OSError, UnicodeError, ValueError) as error:
+                raise ValueError(
+                    f"無法安全檢查其他 APT 套件清單 {other_manifest.name}：{error}"
+                ) from error
     except (OSError, UnicodeError, ValueError) as error:
         print(f"APT 檔案清單預檢失敗；沒有刪除任何檔案：{error}", file=sys.stderr)
         return 2
 
-    # Build and validate the complete deletion plan before the first unlink.
+    # Validate the complete target deletion plan before the first unlink.
     deletion_plan: list[tuple[Path, os.stat_result, str]] = []
-    for relative in sorted(owned):
+    for relative in sorted(owned - other_package_paths):
         target = prefix.joinpath(*PurePosixPath(relative).parts)
         try:
             if not target.parent.resolve().is_relative_to(prefix):
@@ -301,9 +310,8 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
     except OSError as error:
         print(f"檔案已清理，但無法移除套件清單：{error}", file=sys.stderr)
         return 1
-    print(f"已移除 {package}：{removed_files} 個檔案／連結，約 {removed_bytes} bytes。")
+    print(f"已移除 {package}：{removed_files} 個檔案／連結，約 {removed_bytes} bytes；其他 APT 套件列管的路徑已保留。")
     return 0
-
 
 
 
