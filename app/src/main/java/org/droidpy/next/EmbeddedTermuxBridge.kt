@@ -647,6 +647,7 @@ class EmbeddedTermuxBridge(
             } finally {
                 try { process?.destroy() } catch (_: Exception) {}
                 try { output.delete() } catch (_: Exception) {}
+            }
                     }
                 } finally {
                     migrationLock.release()
