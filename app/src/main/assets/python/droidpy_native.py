@@ -339,7 +339,7 @@ _MISSING_NATIVE_TOOL = re.compile(
 _MISSING_NATIVE_HEADER = re.compile(
     r"(?:fatal error|error):\s*['\"]?([A-Za-z0-9_./+-]+\.(?:h|hpp))['\"]?:?\s*"
     r"(?:file not found|no such file or directory)|"
-    r"cannot find -l(?:ssl|crypto|ffi|z|sqlite3|lzma|bz2|png|jpeg|xml2|xslt|sndfile|yaml|pq|curl|openblas|zstd|lz4|brotlidec)\b",
+    r"(?:cannot find|unable to find library)\s+-l(?:ssl|crypto|ffi|z|sqlite3|lzma|bz2|png|jpeg|xml2|xslt|sndfile|yaml|pq|curl|openblas|zstd|lz4|brotlidec)\b",
     re.IGNORECASE,
 )
 
@@ -373,25 +373,25 @@ def _native_build_packages_for_output(output: str) -> list[str]:
 
     missing_headers = " ".join(match.group(0).lower() for match in _MISSING_NATIVE_HEADER.finditer(output))
     for pattern, package in (
-        (r"openssl/|cannot find -lssl|cannot find -lcrypto", "openssl"),
-        (r"\bffi\.h\b|cannot find -lffi", "libffi"),
-        (r"\bzlib\.h\b|cannot find -lz\b", "zlib"),
-        (r"\bsqlite3\.h\b|cannot find -lsqlite3", "libsqlite"),
-        (r"\blzma\.h\b|cannot find -llzma", "liblzma"),
-        (r"\bbzlib\.h\b|cannot find -lbz2", "libbz2"),
-        (r"\bpng\.h\b|cannot find -lpng", "libpng"),
-        (r"\bjpeglib\.h\b|cannot find -ljpeg", "libjpeg-turbo"),
+        (r"openssl/|(?:cannot find|unable to find library)\s+-l(?:ssl|crypto)\b", "openssl"),
+        (r"\bffi\.h\b|(?:cannot find|unable to find library)\s+-lffi\b", "libffi"),
+        (r"\bzlib\.h\b|(?:cannot find|unable to find library)\s+-lz\b", "zlib"),
+        (r"\bsqlite3\.h\b|(?:cannot find|unable to find library)\s+-lsqlite3\b", "libsqlite"),
+        (r"\blzma\.h\b|(?:cannot find|unable to find library)\s+-llzma\b", "liblzma"),
+        (r"\bbzlib\.h\b|(?:cannot find|unable to find library)\s+-lbz2\b", "libbz2"),
+        (r"\bpng\.h\b|(?:cannot find|unable to find library)\s+-lpng\b", "libpng"),
+        (r"\bjpeglib\.h\b|(?:cannot find|unable to find library)\s+-ljpeg\b", "libjpeg-turbo"),
         (r"\bft2build\.h\b|freetype2/", "freetype"),
-        (r"\blibxml/|cannot find -lxml2", "libxml2"),
-        (r"\blibxslt/|cannot find -lxslt", "libxslt"),
-        (r"\bsndfile\.h\b|cannot find -lsndfile", "libsndfile"),
-        (r"\byaml\.h\b|cannot find -lyaml", "libyaml"),
-        (r"\blibpq-fe\.h\b|cannot find -lpq", "libpq"),
-        (r"\bcurl/curl\.h\b|cannot find -lcurl", "libcurl"),
-        (r"\b(?:cblas|openblas_config)\.h\b|cannot find -lopenblas", "libopenblas"),
-        (r"\bzstd\.h\b|cannot find -lzstd", "zstd"),
-        (r"\blz4\.h\b|cannot find -llz4", "liblz4"),
-        (r"\bbrotli/decode\.h\b|cannot find -lbrotlidec", "brotli"),
+        (r"\blibxml/|(?:cannot find|unable to find library)\s+-lxml2\b", "libxml2"),
+        (r"\blibxslt/|(?:cannot find|unable to find library)\s+-lxslt\b", "libxslt"),
+        (r"\bsndfile\.h\b|(?:cannot find|unable to find library)\s+-lsndfile\b", "libsndfile"),
+        (r"\byaml\.h\b|(?:cannot find|unable to find library)\s+-lyaml\b", "libyaml"),
+        (r"\blibpq-fe\.h\b|(?:cannot find|unable to find library)\s+-lpq\b", "libpq"),
+        (r"\bcurl/curl\.h\b|(?:cannot find|unable to find library)\s+-lcurl\b", "libcurl"),
+        (r"\b(?:cblas|openblas_config)\.h\b|(?:cannot find|unable to find library)\s+-lopenblas\b", "libopenblas"),
+        (r"\bzstd\.h\b|(?:cannot find|unable to find library)\s+-lzstd\b", "zstd"),
+        (r"\blz4\.h\b|(?:cannot find|unable to find library)\s+-llz4\b", "liblz4"),
+        (r"\bbrotli/decode\.h\b|(?:cannot find|unable to find library)\s+-lbrotlidec\b", "brotli"),
     ):
         if re.search(pattern, missing_headers, re.IGNORECASE):
             packages.add(package)

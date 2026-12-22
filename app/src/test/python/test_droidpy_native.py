@@ -231,6 +231,16 @@ class PipInstallWithManagedToolchainTests(unittest.TestCase):
             ["clang", "rust", "openssl", "libffi"],
         )
 
+    def test_maps_lld_missing_native_libraries(self):
+        output = (
+            "ld.lld: error: unable to find library -lssl\n"
+            "ld.lld: error: unable to find library -lffi\n"
+        )
+        self.assertEqual(
+            droidpy_native._native_build_packages_for_output(output),
+            ["openssl", "libffi"],
+        )
+
     def test_network_failure_does_not_install_native_tools(self):
         calls = []
 
