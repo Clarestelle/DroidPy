@@ -1130,26 +1130,26 @@ class EmbeddedTermuxBridge(
         }
         migrateLegacyPythonSitePackages(homeDir, droidLibDir)
 
-        // Seed the local Frostwork provider ahead of site-packages so w3lib 2.6+
-        // resolves its Python API without downloading or compiling the upstream Rust extension.
-        // A genuinely installed native extension may still be used when one is available.
+        // Keep every importable distribution inside the one runtime site-packages
+        // directory. .droidpy_lib is reserved for DroidPy support modules only.
         try {
-            val pythonLibRoots = listOf(File(usrDir, "lib"))
-            val hasNativeFrostwork = pythonLibRoots.any { root ->
-                root.listFiles()?.filter { it.isDirectory && it.name.startsWith("python3.") }
-                    ?.any { pyLib ->
-                        val packageDir = File(pyLib, "site-packages/frostwork")
-                        packageDir.listFiles()?.any { native ->
-                            native.isFile && native.extension.equals("so", ignoreCase = true)
-                        } == true
-                    } == true
+            val pythonLibDirs = File(usrDir, "lib").listFiles()
+                ?.filter { it.isDirectory && it.name.matches(Regex("python3\\.\\d+")) }
+                .orEmpty()
+            if (pythonLibDirs.size != 1) {
+                throw IllegalStateException("Expected exactly one Python runtime library directory")
             }
-            val fallbackDir = File(droidLibDir, "frostwork")
+            val sitePackagesDir = PythonPackageLayout.sitePackages(pythonLibDirs.single()).apply {
+                if (!exists() && !mkdirs()) {
+                    throw IllegalStateException("Unable to create the runtime site-packages directory")
+                }
+            }
+            val fallbackDir = PythonPackageLayout.frostworkPackage(sitePackagesDir)
             val fallbackInit = File(fallbackDir, "__init__.py")
+            val metadataMarker = "DroidPy pure-Python Android compatibility implementation"
             val isOurFallback = fallbackInit.isFile &&
                 fallbackInit.readText(Charsets.UTF_8).contains("DroidPy's pure-Python Frostwork compatibility layer")
-            val fallbackMetadata = File(droidLibDir, "frostwork-0.3.1+android.dist-info")
-            val metadataMarker = "DroidPy pure-Python Android compatibility implementation"
+            val fallbackMetadata = PythonPackageLayout.frostworkMetadata(sitePackagesDir)
             val isOurFallbackMetadata = File(fallbackMetadata, "METADATA").let { metadataFile ->
                 metadataFile.isFile && runCatching {
                     val content = metadataFile.readText(Charsets.UTF_8)
@@ -1157,15 +1157,18 @@ class EmbeddedTermuxBridge(
                         content.contains(metadataMarker)
                 }.getOrDefault(false)
             }
+            val hasNativeFrostwork = fallbackDir.listFiles()?.any { native ->
+                native.isFile && native.extension.equals("so", ignoreCase = true)
+            } == true
 
-            // Remove only obsolete DroidPy-owned Frostwork metadata from our private
-            // library directory. Never inspect or delete distributions in Termux/user site-packages.
-            droidLibDir.listFiles()
+            // Remove only DroidPy-owned stale metadata. Never delete another
+            // distribution's metadata or an extension installed by pip.
+            sitePackagesDir.listFiles()
                 ?.filter { candidate ->
                     candidate.isDirectory &&
                         candidate.name.startsWith("frostwork-") &&
                         candidate.name.endsWith(".dist-info") &&
-                        candidate.name != fallbackMetadata.name
+                        candidate != fallbackMetadata
                 }
                 .orEmpty()
                 .forEach { candidate ->
@@ -1176,37 +1179,67 @@ class EmbeddedTermuxBridge(
                             content.contains(metadataMarker)
                     }.getOrDefault(false)
                     if (isOurStaleMetadata && candidate.deleteRecursively()) {
-                        appendNativeLog("Frostwork", "Removed stale DroidPy fallback metadata: ${candidate.name}")
+                        appendNativeLog("Frostwork", "Removed stale DroidPy fallback metadata: \${candidate.name}")
                     }
                 }
 
-            if (hasNativeFrostwork) {
-                if (isOurFallback) fallbackDir.deleteRecursively()
+            if (hasNativeFrostwork && isOurFallback) {
+                // The fallback and native extension now share a package directory.
+                // Remove only our three seeded Python files; preserve .so and unknown files.
+                listOf("__init__.py", "encoding.py", "engine.py").forEach { name ->
+                    File(fallbackDir, name).delete()
+                }
+                if (fallbackDir.listFiles().isNullOrEmpty()) fallbackDir.delete()
                 if (isOurFallbackMetadata) fallbackMetadata.deleteRecursively()
-            } else if (!fallbackInit.exists() || isOurFallback) {
+            } else if (!fallbackDir.exists() || isOurFallback) {
                 fallbackDir.mkdirs()
                 listOf("__init__.py", "encoding.py", "engine.py").forEach { moduleName ->
                     appContext.assets.open("python/frostwork/$moduleName").use { input ->
                         File(fallbackDir, moduleName).outputStream().use { output -> input.copyTo(output) }
                     }
                 }
-                fallbackMetadata.mkdirs()
-                appContext.assets.open("python/frostwork-0.3.1+android.dist-info/METADATA").use { input ->
-                    File(fallbackMetadata, "METADATA").outputStream().use { output -> input.copyTo(output) }
+                if (!fallbackMetadata.exists() || isOurFallbackMetadata) {
+                    fallbackMetadata.mkdirs()
+                    appContext.assets.open("python/frostwork-0.3.1+android.dist-info/METADATA").use { input ->
+                        File(fallbackMetadata, "METADATA").outputStream().use { output -> input.copyTo(output) }
+                    }
+                    File(fallbackMetadata, "top_level.txt").writeText("frostwork\n", Charsets.UTF_8)
+                    File(fallbackMetadata, "INSTALLER").writeText("DroidPy\n", Charsets.UTF_8)
+                    File(fallbackMetadata, "WHEEL").writeText(
+                        "Wheel-Version: 1.0\nGenerator: DroidPy\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+                        Charsets.UTF_8
+                    )
+                    File(fallbackMetadata, "RECORD").writeText(
+                        "METADATA,,\nWHEEL,,\ntop_level.txt,,\nINSTALLER,,\nRECORD,,\n",
+                        Charsets.UTF_8
+                    )
                 }
-                File(fallbackMetadata, "top_level.txt").writeText("frostwork\n", Charsets.UTF_8)
-                File(fallbackMetadata, "INSTALLER").writeText("DroidPy\n", Charsets.UTF_8)
-                File(fallbackMetadata, "WHEEL").writeText(
-                    "Wheel-Version: 1.0\nGenerator: DroidPy\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-                    Charsets.UTF_8
-                )
-                File(fallbackMetadata, "RECORD").writeText(
-                    "METADATA,,\nWHEEL,,\ntop_level.txt,,\nINSTALLER,,\nRECORD,,\n",
-                    Charsets.UTF_8
-                )
+            } else {
+                appendNativeLog("Frostwork", "Existing site-packages/frostwork package preserved; DroidPy fallback was not allowed to overwrite it")
             }
+
+            // Remove the pre-upgrade duplicate only after the runtime site-packages
+            // contains a package selected by the rules above.
+            val legacyFallbackDir = File(droidLibDir, "frostwork")
+            val legacyFallbackInit = File(legacyFallbackDir, "__init__.py")
+            val isLegacyDroidPyFallback = legacyFallbackInit.isFile &&
+                runCatching {
+                    legacyFallbackInit.readText(Charsets.UTF_8)
+                        .contains("DroidPy's pure-Python Frostwork compatibility layer")
+                }.getOrDefault(false)
+            if (isLegacyDroidPyFallback) legacyFallbackDir.deleteRecursively()
+
+            val legacyMetadata = File(droidLibDir, "frostwork-0.3.1+android.dist-info")
+            val legacyMetadataFile = File(legacyMetadata, "METADATA")
+            val isLegacyDroidPyMetadata = legacyMetadataFile.isFile && runCatching {
+                val content = legacyMetadataFile.readText(Charsets.UTF_8)
+                content.lineSequence().any { it.equals("Name: frostwork", ignoreCase = true) } &&
+                    content.contains(metadataMarker)
+            }.getOrDefault(false)
+            if (isLegacyDroidPyMetadata) legacyMetadata.deleteRecursively()
         } catch (error: Exception) {
-            android.util.Log.w("DroidPy", "Pure-Python Frostwork fallback seed warning: " + error.message, error)
+            appendNativeLog("Frostwork", "Unable to seed the single-site-packages compatibility provider: \${error.javaClass.simpleName}")
+            throw IllegalStateException("Frostwork runtime package setup failed", error)
         }
         val pipConfDir = File(homeDir, ".config/pip").apply { mkdirs() }
         val sysPipConf = File(usrDir, "etc/pip.conf")
