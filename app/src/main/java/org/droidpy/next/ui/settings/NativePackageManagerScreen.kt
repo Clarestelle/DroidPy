@@ -366,8 +366,8 @@ fun NativePackageManagerScreen(
                     aptPackages.none { normalizePackageName(it.substringBefore("==")) == normalized }
             }.distinct()
         val hostFlags = if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else ""
-        val command = if (targets.isEmpty()) "python -m pip install --upgrade --index-url https://pypi.org/simple$hostFlags pip"
-            else "python -m pip install --upgrade --index-url https://pypi.org/simple$hostFlags " + targets.joinToString(" ") { quotePackage(it) }
+        val command = if (targets.isEmpty()) "pip install --upgrade --index-url https://pypi.org/simple$hostFlags pip"
+            else "pip install --upgrade --index-url https://pypi.org/simple$hostFlags " + targets.joinToString(" ") { quotePackage(it) }
         scope.launch {
             runOperation(
                 "/shell-stream", JSONObject().put("command", command),
@@ -604,7 +604,7 @@ fun NativePackageManagerScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         TextButton(enabled = !busy, onClick = {
-                                            val command = "python -m pip install --upgrade" +
+                                            val command = "pip install --upgrade" +
                                                 (if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else "") +
                                                 " " + quotePackage(item.name)
                                             scope.launch {
