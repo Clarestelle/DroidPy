@@ -4530,6 +4530,23 @@ def clipboard_set(text):
         if (packageMatch != null) {
             resolvePackageCompatibilityCommand(packageMatch.groupValues[1])?.let { return it }
         }
+
+        // 絕對路徑 Python 不會命中 shell 的 python() 包裝函式，統一導向受管理 pip。
+        val absolutePythonInstall = Regex(
+            """^\s*((?:[^\s;&|]*/)?python(?:3(?:\.\d+)?)?)\s+-m\s+pip3?\s+install(?=\s|$)([\s\S]*)$""",
+            RegexOption.IGNORE_CASE
+        )
+        val absolutePythonMatch = absolutePythonInstall.find(command)
+        if (absolutePythonMatch != null && absolutePythonMatch.groupValues[1].contains('/')) {
+            val installArguments = absolutePythonMatch.groupValues[2]
+            // 有 shell 控制符或換行時不改寫，避免改變複合命令語意。
+            val hasShellControl = Regex("""[\r\n;&|`<>]""").containsMatchIn(installArguments) ||
+                installArguments.contains("\$(")
+            if (!hasShellControl) {
+                val managedPipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
+                return "$managedPipLauncher install$installArguments"
+            }
+        }
         val installPrefix = Regex("""^\s*pkg\s+install\b""", RegexOption.IGNORE_CASE)
         val match = installPrefix.find(command) ?: return command
         val tailStart = match.range.last + 1
