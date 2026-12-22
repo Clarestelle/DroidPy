@@ -1179,7 +1179,7 @@ class EmbeddedTermuxBridge(
                             content.contains(metadataMarker)
                     }.getOrDefault(false)
                     if (isOurStaleMetadata && candidate.deleteRecursively()) {
-                        appendNativeLog("Frostwork", "Removed stale DroidPy fallback metadata: \${candidate.name}")
+                        appendNativeLog("Frostwork", "Removed stale DroidPy fallback metadata: ${candidate.name}")
                     }
                 }
 
@@ -1191,7 +1191,13 @@ class EmbeddedTermuxBridge(
                 }
                 if (fallbackDir.listFiles().isNullOrEmpty()) fallbackDir.delete()
                 if (isOurFallbackMetadata) fallbackMetadata.deleteRecursively()
-            } else if (!fallbackDir.exists() || isOurFallback) {
+            } else if (PythonPackageLayout.shouldSeedFrostworkFallback(
+                    fallbackDir.exists(),
+                    isOurFallback,
+                    fallbackMetadata.exists(),
+                    isOurFallbackMetadata
+                )
+            ) {
                 fallbackDir.mkdirs()
                 listOf("__init__.py", "encoding.py", "engine.py").forEach { moduleName ->
                     appContext.assets.open("python/frostwork/$moduleName").use { input ->
@@ -1238,7 +1244,7 @@ class EmbeddedTermuxBridge(
             }.getOrDefault(false)
             if (isLegacyDroidPyMetadata) legacyMetadata.deleteRecursively()
         } catch (error: Exception) {
-            appendNativeLog("Frostwork", "Unable to seed the single-site-packages compatibility provider: \${error.javaClass.simpleName}")
+            appendNativeLog("Frostwork", "Unable to seed the single-site-packages compatibility provider: ${error.javaClass.simpleName}")
             throw IllegalStateException("Frostwork runtime package setup failed", error)
         }
         val pipConfDir = File(homeDir, ".config/pip").apply { mkdirs() }

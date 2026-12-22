@@ -15,4 +15,12 @@ internal object PythonPackageLayout {
 
     fun frostworkMetadata(sitePackagesDirectory: File): File =
         File(sitePackagesDirectory, "frostwork-0.3.1+android.dist-info")
+    fun shouldSeedFrostworkFallback(
+        packageDirectoryExists: Boolean,
+        packageIsDroidPyOwned: Boolean,
+        metadataDirectoryExists: Boolean,
+        metadataIsDroidPyOwned: Boolean
+    ): Boolean =
+        (!packageDirectoryExists || packageIsDroidPyOwned) &&
+            (!metadataDirectoryExists || metadataIsDroidPyOwned)
 }

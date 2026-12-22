@@ -18,4 +18,24 @@ class PythonPackageLayoutTest {
             PythonPackageLayout.frostworkMetadata(sitePackages)
         )
     }
+
+    @Test
+    fun fallbackSeedOnlyCreatesOrUpdatesDroidPyOwnedPackageAndMetadata() {
+        assertEquals(
+            true,
+            PythonPackageLayout.shouldSeedFrostworkFallback(false, false, false, false)
+        )
+        assertEquals(
+            true,
+            PythonPackageLayout.shouldSeedFrostworkFallback(true, true, true, true)
+        )
+        assertEquals(
+            false,
+            PythonPackageLayout.shouldSeedFrostworkFallback(true, false, false, false)
+        )
+        assertEquals(
+            false,
+            PythonPackageLayout.shouldSeedFrostworkFallback(false, false, true, false)
+        )
+    }
 }
