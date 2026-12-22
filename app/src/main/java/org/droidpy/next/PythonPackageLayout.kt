@@ -23,4 +23,8 @@ internal object PythonPackageLayout {
     ): Boolean =
         (!packageDirectoryExists || packageIsDroidPyOwned) &&
             (!metadataDirectoryExists || metadataIsDroidPyOwned)
+    fun shouldRemoveFallbackMetadata(
+        hasNativeFrostwork: Boolean,
+        metadataIsDroidPyOwned: Boolean
+    ): Boolean = hasNativeFrostwork && metadataIsDroidPyOwned
 }

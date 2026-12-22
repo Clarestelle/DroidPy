@@ -38,4 +38,11 @@ class PythonPackageLayoutTest {
             PythonPackageLayout.shouldSeedFrostworkFallback(false, false, true, false)
         )
     }
+
+    @Test
+    fun onlyRemovesDroidPyFallbackMetadataAfterNativeFrostworkAppears() {
+        assertEquals(true, PythonPackageLayout.shouldRemoveFallbackMetadata(true, true))
+        assertEquals(false, PythonPackageLayout.shouldRemoveFallbackMetadata(true, false))
+        assertEquals(false, PythonPackageLayout.shouldRemoveFallbackMetadata(false, true))
+    }
 }

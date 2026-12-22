@@ -1183,14 +1183,20 @@ class EmbeddedTermuxBridge(
                     }
                 }
 
-            if (hasNativeFrostwork && isOurFallback) {
-                // The fallback and native extension now share a package directory.
-                // Remove only our three seeded Python files; preserve .so and unknown files.
-                listOf("__init__.py", "encoding.py", "engine.py").forEach { name ->
-                    File(fallbackDir, name).delete()
+            if (hasNativeFrostwork) {
+                if (isOurFallback) {
+                    // The fallback and native extension now share a package directory.
+                    // Remove only our seeded Python files; preserve .so and unknown files.
+                    listOf("__init__.py", "encoding.py", "engine.py").forEach { name ->
+                        File(fallbackDir, name).delete()
+                    }
+                    if (fallbackDir.listFiles().isNullOrEmpty()) fallbackDir.delete()
                 }
-                if (fallbackDir.listFiles().isNullOrEmpty()) fallbackDir.delete()
-                if (isOurFallbackMetadata) fallbackMetadata.deleteRecursively()
+                if (PythonPackageLayout.shouldRemoveFallbackMetadata(
+                        hasNativeFrostwork,
+                        isOurFallbackMetadata
+                    )
+                ) fallbackMetadata.deleteRecursively()
             } else if (PythonPackageLayout.shouldSeedFrostworkFallback(
                     fallbackDir.exists(),
                     isOurFallback,
@@ -2207,19 +2213,9 @@ def clipboard_set(text):
                 setExecutable(true, false)
             }.absolutePath
         }
-        // Termux's pkg-installed Python modules live under PREFIX/lib, separately
-        // from DroidPy's isolated pip user base. Expose those prebuilt packages to
-        // the same interpreter so approved native fallbacks (for example pandas)
-        // can actually be imported by scripts and by post-install verification.
-        val termuxSystemSitePackages = pythonLibDirs
-            .map { File(it, "site-packages") }
-            .filter { it.isDirectory }
-            .map { it.absolutePath }
-        val pythonPath = (
-            listOf(droidLib, workspaceDir.absolutePath) +
-                pythonUserSitePackages +
-                termuxSystemSitePackages
-            )
+        // PYTHONUSERBASE is PREFIX, so pip and Termux packages already resolve
+        // through the same default site-packages directory. Add it only once.
+        val pythonPath = (listOf(droidLib, workspaceDir.absolutePath) + pythonUserSitePackages)
             .distinct()
             .joinToString(File.pathSeparator)
         val env = mutableMapOf(
