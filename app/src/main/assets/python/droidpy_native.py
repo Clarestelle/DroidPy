@@ -183,7 +183,7 @@ def doctor() -> int:
     print(f"Python SOABI：{sysconfig.get_config_var('SOABI') or '未知'}")
     print(f"Python 擴充後綴：{sysconfig.get_config_var('EXT_SUFFIX') or '未知'}")
     print(f"Python PREFIX：{sys.prefix}")
-    print("原生套件策略：優先使用相容的 Android 預編譯套件；不要求裝置端編譯工具。")
+    print("原生套件策略：優先使用 Android 預編譯套件；需要原始碼建置時由 DroidPy 自動配置工具。")
     return 0
 
 
@@ -322,19 +322,101 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
 # be misreported as missing toolchains or trigger a toolchain installation.
 _NATIVE_TOOL_NAME = (
     r"(?:[A-Za-z0-9_.+-]*)(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|"
-    r"rustc|cargo|cmake|ninja|make|pkg-config)(?:-[A-Za-z0-9_.+-]+)?"
+    r"rustc|cargo|cmake|ninja|make|pkg-config|ld\.lld|llvm-ar|llvm-ranlib|"
+    r"meson|autoconf|automake|libtool|swig)(?:-[A-Za-z0-9_.+-]+)?"
 )
 _NATIVE_TOOL_PATH = r"(?:[^\s'\"\x60]*[/\\\\])?" + _NATIVE_TOOL_NAME
 _MISSING_NATIVE_TOOL = re.compile(
     r"(?:command\s+['\"]?" + _NATIVE_TOOL_PATH + r"['\"]?\s+failed:.*(?:not found|no such file)|"
     r"(?<![A-Za-z0-9_.+-])" + _NATIVE_TOOL_PATH + r":?\s+(?:command\s+)?not found|"
-    r"can't find (?:a )?(?:C|C\+\+|Rust) compiler|"
+    r"(?:can't|cannot) find (?:a )?(?:C|C\+\+|Rust) compiler|"
     r"no such file or directory:\s*['\"]?" + _NATIVE_TOOL_PATH + r"|"
     r"(?:linker|executable|program)\s+['\"]?" + _NATIVE_TOOL_PATH + r"['\"]?\s+(?:not found|does not exist)|"
     r"CMAKE_(?:C|CXX)_COMPILER.{0,160}(?:not found|not set|could not be found|does not exist|not a full path)|"
     r"unable to find a build program corresponding to ['\"]?" + _NATIVE_TOOL_PATH + ")",
     re.IGNORECASE | re.DOTALL,
 )
+_MISSING_NATIVE_HEADER = re.compile(
+    r"(?:fatal error|error):\s*['\"]?([A-Za-z0-9_./+-]+\.(?:h|hpp))['\"]?:?\s*"
+    r"(?:file not found|no such file or directory)|"
+    r"cannot find -l(?:ssl|crypto|ffi|z|sqlite3|lzma|bz2|png|jpeg|xml2|xslt|sndfile|yaml|pq|mariadb|curl|openblas|zstd|lz4|brotlidec)\b",
+    re.IGNORECASE,
+)
+
+
+def _native_build_packages_for_output(output: str) -> list[str]:
+    """Map explicit missing compiler/build-tool/header errors to Termux packages."""
+    packages: set[str] = set()
+    missing_tools = " ".join(match.group(0).lower() for match in _MISSING_NATIVE_TOOL.finditer(output))
+    if missing_tools:
+        if re.search(
+            r"\b(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|ld\.lld|llvm-ar|llvm-ranlib)\b|"
+            r"\bC(?:\+\+)? compiler\b|CMAKE_(?:C|CXX)_COMPILER",
+            missing_tools,
+            re.IGNORECASE,
+        ):
+            packages.add("clang")
+        if re.search(r"\b(?:rustc|cargo)\b|Rust compiler", missing_tools, re.IGNORECASE):
+            packages.add("rust")
+        for tool, package in (
+            ("cmake", "cmake"),
+            ("ninja", "ninja"),
+            ("make", "make"),
+            ("pkg-config", "pkg-config"),
+            ("meson", "meson"),
+            ("autoconf", "autoconf"),
+            ("automake", "automake"),
+            ("libtool", "libtool"),
+            ("swig", "swig"),
+        ):
+            if re.search(r"\b" + re.escape(tool) + r"\b", missing_tools, re.IGNORECASE):
+                packages.add(package)
+
+    missing_headers = " ".join(match.group(0).lower() for match in _MISSING_NATIVE_HEADER.finditer(output))
+    for pattern, package in (
+        (r"openssl/|cannot find -lssl|cannot find -lcrypto", "openssl"),
+        (r"\bffi\.h\b|cannot find -lffi", "libffi"),
+        (r"\bzlib\.h\b|cannot find -lz\b", "zlib"),
+        (r"\bsqlite3\.h\b|cannot find -lsqlite3", "libsqlite"),
+        (r"\blzma\.h\b|cannot find -llzma", "liblzma"),
+        (r"\bbzlib\.h\b|cannot find -lbz2", "libbz2"),
+        (r"\bpng\.h\b|cannot find -lpng", "libpng"),
+        (r"\bjpeglib\.h\b|cannot find -ljpeg", "libjpeg-turbo"),
+        (r"\bft2build\.h\b|freetype2/", "freetype"),
+        (r"\blibxml/|cannot find -lxml2", "libxml2"),
+        (r"\blibxslt/|cannot find -lxslt", "libxslt"),
+        (r"\bsndfile\.h\b|cannot find -lsndfile", "libsndfile"),
+        (r"\byaml\.h\b|cannot find -lyaml", "libyaml"),
+        (r"\blibpq-fe\.h\b|cannot find -lpq", "libpq"),
+        (r"\bmysql\.h\b|cannot find -lmariadb", "mariadb"),
+        (r"\bcurl/curl\.h\b|cannot find -lcurl", "libcurl"),
+        (r"\b(?:cblas|openblas_config)\.h\b|cannot find -lopenblas", "libopenblas"),
+        (r"\bzstd\.h\b|cannot find -lzstd", "zstd"),
+        (r"\blz4\.h\b|cannot find -llz4", "liblz4"),
+        (r"\bbrotli/decode\.h\b|cannot find -lbrotlidec", "brotli"),
+    ):
+        if re.search(pattern, missing_headers, re.IGNORECASE):
+            packages.add(package)
+
+    order = (
+        "clang", "rust", "cmake", "ninja", "make", "pkg-config", "meson",
+        "autoconf", "automake", "libtool", "swig", "openssl", "libffi",
+        "zlib", "libsqlite", "liblzma", "libbz2", "libpng", "libjpeg-turbo",
+        "freetype", "libxml2", "libxslt", "libsndfile", "libyaml", "libpq",
+        "mariadb", "libcurl", "libopenblas", "zstd", "liblz4", "brotli",
+    )
+    return [package for package in order if package in packages]
+
+
+def _pkg_install_command(packages: list[str]) -> list[str]:
+    """Run DroidPy's internal pkg wrapper through Android's system shell."""
+    home = os.environ.get("HOME")
+    if not home:
+        raise FileNotFoundError("HOME is unavailable for DroidPy's internal pkg wrapper")
+    launcher = Path(home) / ".droidpy_bin" / "pkg"
+    if not launcher.is_file():
+        raise FileNotFoundError(f"DroidPy's internal pkg wrapper is missing: {launcher}")
+    return ["/system/bin/sh", str(launcher), "install", "-y", *packages]
 
 
 def _stream_command(command: list[str]) -> tuple[int, str]:
@@ -468,12 +550,12 @@ def migrate_path_tree(source_path: str | os.PathLike[str], target_path: str | os
     return copied
 
 
-def pip_install_without_toolchain(
+def pip_install_with_managed_toolchain(
     pip_arguments: list[str],
     *,
     run_command=None,
 ) -> int:
-    """Run pip once without installing C/C++/Rust build tools."""
+    """Install through pip and provision only explicitly missing native build dependencies."""
     if not pip_arguments:
         print("用法：droidpy_native.py pip-install <pip install arguments>", file=sys.stderr)
         return 2
@@ -487,14 +569,35 @@ def pip_install_without_toolchain(
         print(f"DroidPy pip 啟動失敗：{error}", file=sys.stderr)
         return 127
 
-    if status != 0 and _MISSING_NATIVE_TOOL.search(output):
+    if status == 0:
+        return 0
+
+    packages = _native_build_packages_for_output(output)
+    if not packages:
+        return status
+
+    print("DroidPy：正在自動準備原生建置依賴：" + ", ".join(packages), file=sys.stderr)
+    try:
+        install_command = _pkg_install_command(packages)
+        install_status, _install_output = runner(install_command)
+    except OSError as error:
+        print(f"DroidPy：無法啟動內部套件管理器，原生建置依賴未安裝：{error}", file=sys.stderr)
+        return 127
+
+    if install_status != 0:
         print(
-            "DroidPy：此套件目前沒有可用的相容預編譯套件或已配置的替代安裝路徑；"
-            "原始碼建置需要 C/C++／Rust 工具。DroidPy 不會自動安裝這些工具，"
-            "請改用相容的 Android wheel、套件庫預編譯版本或純 Python 替代套件。",
+            f"DroidPy：原生建置依賴安裝失敗（exit={install_status}），未重試 pip。",
             file=sys.stderr,
         )
-    return status
+        return install_status
+
+    print("DroidPy：原生建置依賴已就緒，重新執行 pip install。", file=sys.stderr)
+    try:
+        retry_status, _retry_output = runner(command)
+    except OSError as error:
+        print(f"DroidPy pip 重試啟動失敗：{error}", file=sys.stderr)
+        return 127
+    return retry_status
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -527,7 +630,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.action == "pip-install":
         pip_args = args.pip_args[1:] if args.pip_args[:1] == ["--"] else args.pip_args
-        return pip_install_without_toolchain(pip_args)
+        return pip_install_with_managed_toolchain(pip_args)
     if args.action == "apt-record-files":
         return record_apt_manifest(args.deb, args.payload)
     if args.action == "apt-remove-files":

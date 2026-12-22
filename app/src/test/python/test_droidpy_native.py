@@ -88,12 +88,18 @@ class NativeElfInspectionTests(unittest.TestCase):
         self.assertIn("Python SOABI", output.getvalue())
         self.assertIn(f"Python PREFIX：{sys.prefix}", output.getvalue())
         self.assertNotIn("Termux PREFIX", output.getvalue())
-        self.assertIn("不要求裝置端編譯工具", output.getvalue())
+        self.assertIn("由 DroidPy 自動配置工具", output.getvalue())
         self.assertNotIn("clang:", output.getvalue())
 
 
 
-class PipInstallWithoutToolchainTests(unittest.TestCase):
+class PipInstallWithManagedToolchainTests(unittest.TestCase):
+    def _create_pkg_launcher(self, home: str) -> Path:
+        launcher = Path(home) / ".droidpy_bin" / "pkg"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("#!/system/bin/sh\n", encoding="utf-8")
+        return launcher
+
     def test_successful_pip_install_runs_once(self):
         calls = []
 
@@ -102,7 +108,7 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
             return 0, "Successfully installed sample-package\n"
 
         with redirect_stdout(io.StringIO()):
-            status = droidpy_native.pip_install_without_toolchain(
+            status = droidpy_native.pip_install_with_managed_toolchain(
                 ["--prefer-binary", "sample-package"],
                 run_command=run_command,
             )
@@ -113,117 +119,201 @@ class PipInstallWithoutToolchainTests(unittest.TestCase):
             sys.executable, "-m", "pip", "install", "--prefer-binary", "sample-package"
         ])
 
-    def test_missing_clang_reports_limit_without_installing_toolchain_or_retrying(self):
+    def test_missing_clang_installs_managed_compiler_then_retries_pip(self):
         calls = []
 
         def run_command(command):
             calls.append(command)
-            return 1, "error: command 'clang' failed: No such file or directory\n"
+            if len(calls) == 1:
+                return 1, "error: command 'clang' failed: No such file or directory\n"
+            if len(calls) == 2:
+                return 0, "clang installed\n"
+            return 0, "Successfully installed sample-package\n"
 
-        output = io.StringIO()
-        with redirect_stdout(output):
-            with redirect_stderr(output):
-                status = droidpy_native.pip_install_without_toolchain(
-                    ["sample-package"],
-                    run_command=run_command,
-                )
+        with tempfile.TemporaryDirectory() as home:
+            launcher = self._create_pkg_launcher(home)
+            output = io.StringIO()
+            with mock.patch.dict(os.environ, {"HOME": home}):
+                with redirect_stdout(output), redirect_stderr(output):
+                    status = droidpy_native.pip_install_with_managed_toolchain(
+                        ["sample-package"],
+                        run_command=run_command,
+                    )
 
-        self.assertEqual(status, 1)
-        self.assertEqual(len(calls), 1)
-        self.assertIn("DroidPy 不會自動安裝", output.getvalue())
-        self.assertIn("Android wheel", output.getvalue())
+        self.assertEqual(status, 0)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[1], [
+            "/system/bin/sh", str(launcher), "install", "-y", "clang"
+        ])
+        self.assertEqual(calls[2], calls[0])
+        self.assertIn("自動準備原生建置依賴", output.getvalue())
+        self.assertIn("重新執行 pip install", output.getvalue())
 
-    def test_missing_rust_compiler_does_not_install_rust_or_retry(self):
+    def test_missing_rust_compiler_installs_rust_then_retries(self):
         calls = []
 
         def run_command(command):
             calls.append(command)
-            return 1, "error: can't find Rust compiler\n"
+            return (1, "error: can't find Rust compiler\n") if len(calls) == 1 else (0, "ok\n")
 
-        output = io.StringIO()
-        with redirect_stdout(output):
-            with redirect_stderr(output):
-                status = droidpy_native.pip_install_without_toolchain(
-                    ["sample-rust-package"],
-                    run_command=run_command,
-                )
+        with tempfile.TemporaryDirectory() as home:
+            launcher = self._create_pkg_launcher(home)
+            with mock.patch.dict(os.environ, {"HOME": home}):
+                with redirect_stderr(io.StringIO()):
+                    status = droidpy_native.pip_install_with_managed_toolchain(
+                        ["sample-rust-package"],
+                        run_command=run_command,
+                    )
 
-        self.assertEqual(status, 1)
-        self.assertEqual(len(calls), 1)
-        self.assertIn("C/C++／Rust", output.getvalue())
+        self.assertEqual(status, 0)
+        self.assertEqual(calls[1], [
+            "/system/bin/sh", str(launcher), "install", "-y", "rust"
+        ])
+        self.assertEqual(calls[2], calls[0])
 
-    def test_absolute_compiler_path_missing_does_not_retry(self):
+    def test_absolute_compiler_path_missing_installs_clang(self):
         calls = []
 
         def run_command(command):
             calls.append(command)
-            return 1, (
-                "FileNotFoundError: [Errno 2] No such file or directory: "
-                "'/data/user/0/org.droidpy/files/usr/bin/clang'\n"
-            )
+            if len(calls) == 1:
+                return 1, "FileNotFoundError: No such file or directory: '/data/usr/bin/clang'\n"
+            return 0, "ok\n"
 
-        output = io.StringIO()
-        with redirect_stdout(output):
-            with redirect_stderr(output):
-                status = droidpy_native.pip_install_without_toolchain(
-                    ["sample-package"],
-                    run_command=run_command,
-                )
+        with tempfile.TemporaryDirectory() as home:
+            launcher = self._create_pkg_launcher(home)
+            with mock.patch.dict(os.environ, {"HOME": home}):
+                with redirect_stderr(io.StringIO()):
+                    status = droidpy_native.pip_install_with_managed_toolchain(
+                        ["sample-package"],
+                        run_command=run_command,
+                    )
 
-        self.assertEqual(status, 1)
-        self.assertEqual(len(calls), 1)
-        self.assertIn("DroidPy 不會自動安裝", output.getvalue())
+        self.assertEqual(status, 0)
+        self.assertEqual(calls[1], [
+            "/system/bin/sh", str(launcher), "install", "-y", "clang"
+        ])
 
-    def test_network_failure_is_returned_without_toolchain_message(self):
+    def test_missing_known_native_header_installs_matching_termux_package(self):
+        calls = []
+
+        def run_command(command):
+            calls.append(command)
+            if len(calls) == 1:
+                return 1, "fatal error: ffi.h: No such file or directory\n"
+            return 0, "ok\n"
+
+        with tempfile.TemporaryDirectory() as home:
+            launcher = self._create_pkg_launcher(home)
+            with mock.patch.dict(os.environ, {"HOME": home}):
+                with redirect_stderr(io.StringIO()):
+                    status = droidpy_native.pip_install_with_managed_toolchain(
+                        ["cffi"],
+                        run_command=run_command,
+                    )
+
+        self.assertEqual(status, 0)
+        self.assertEqual(calls[1], [
+            "/system/bin/sh", str(launcher), "install", "-y", "libffi"
+        ])
+        self.assertEqual(calls[2], calls[0])
+
+    def test_maps_multiple_missing_build_dependencies_without_duplicates(self):
+        output = (
+            "error: command 'clang' failed: No such file or directory\n"
+            "error: can't find Rust compiler\n"
+            "fatal error: ffi.h: No such file or directory\n"
+            "cannot find -lssl\n"
+        )
+        self.assertEqual(
+            droidpy_native._native_build_packages_for_output(output),
+            ["clang", "rust", "openssl", "libffi"],
+        )
+
+    def test_network_failure_does_not_install_native_tools(self):
         calls = []
 
         def run_command(command):
             calls.append(command)
             return 1, "Temporary failure in name resolution\n"
 
-        output = io.StringIO()
-        with redirect_stdout(output):
-            with redirect_stderr(output):
-                status = droidpy_native.pip_install_without_toolchain(
-                    ["sample-package"],
-                    run_command=run_command,
-                )
+        with redirect_stderr(io.StringIO()):
+            status = droidpy_native.pip_install_with_managed_toolchain(
+                ["sample-package"],
+                run_command=run_command,
+            )
 
         self.assertEqual(status, 1)
         self.assertEqual(len(calls), 1)
-        self.assertNotIn("DroidPy 不會自動安裝", output.getvalue())
 
-    def test_missing_system_header_is_not_misreported_as_missing_compiler(self):
+    def test_unrecognized_missing_header_does_not_guess_a_package(self):
         calls = []
 
         def run_command(command):
             calls.append(command)
             return 1, "fatal error: sample_dependency.h: No such file or directory\n"
 
-        output = io.StringIO()
-        with redirect_stdout(output):
-            with redirect_stderr(output):
-                status = droidpy_native.pip_install_without_toolchain(
-                    ["sample-package"],
-                    run_command=run_command,
-                )
+        with redirect_stderr(io.StringIO()):
+            status = droidpy_native.pip_install_with_managed_toolchain(
+                ["sample-package"],
+                run_command=run_command,
+            )
 
         self.assertEqual(status, 1)
         self.assertEqual(len(calls), 1)
-        self.assertNotIn("DroidPy 不會自動安裝", output.getvalue())
+
+    def test_toolchain_install_failure_does_not_retry_pip(self):
+        calls = []
+
+        def run_command(command):
+            calls.append(command)
+            if len(calls) == 1:
+                return 1, "error: command 'clang' failed: No such file or directory\n"
+            return 100, "Unable to locate package clang\n"
+
+        with tempfile.TemporaryDirectory() as home:
+            self._create_pkg_launcher(home)
+            with mock.patch.dict(os.environ, {"HOME": home}):
+                with redirect_stderr(io.StringIO()):
+                    status = droidpy_native.pip_install_with_managed_toolchain(
+                        ["sample-package"],
+                        run_command=run_command,
+                    )
+
+        self.assertEqual(status, 100)
+        self.assertEqual(len(calls), 2)
+
+    def test_missing_internal_pkg_launcher_does_not_retry_pip(self):
+        calls = []
+
+        def run_command(command):
+            calls.append(command)
+            return 1, "error: command 'clang' failed: No such file or directory\n"
+
+        with tempfile.TemporaryDirectory() as home:
+            with mock.patch.dict(os.environ, {"HOME": home}):
+                output = io.StringIO()
+                with redirect_stderr(output):
+                    status = droidpy_native.pip_install_with_managed_toolchain(
+                        ["sample-package"],
+                        run_command=run_command,
+                    )
+
+        self.assertEqual(status, 127)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("內部套件管理器", output.getvalue())
 
     def test_pip_process_start_failure_is_reported(self):
         def run_command(_command):
             raise FileNotFoundError("python executable missing")
 
         with redirect_stderr(io.StringIO()):
-            status = droidpy_native.pip_install_without_toolchain(
+            status = droidpy_native.pip_install_with_managed_toolchain(
                 ["sample-package"],
                 run_command=run_command,
             )
 
         self.assertEqual(status, 127)
-
 
 class AptPackageManifestTests(unittest.TestCase):
     def test_records_package_files_and_removes_only_unshared_paths(self):
