@@ -323,7 +323,7 @@ def remove_apt_manifest(package: str, prefix_path: str | os.PathLike[str] | None
 _NATIVE_TOOL_NAME = (
     r"(?:[A-Za-z0-9_.+-]*)(?:clang\+\+|clang|g\+\+|gcc|c\+\+|cc|"
     r"rustc|cargo|cmake|ninja|make|pkg-config|ld\.lld|llvm-ar|llvm-ranlib|"
-    r"meson|autoconf|automake|libtool|swig)(?:-[A-Za-z0-9_.+-]+)?"
+    r"autoconf|automake|libtool|swig)(?:-[A-Za-z0-9_.+-]+)?"
 )
 _NATIVE_TOOL_PATH = r"(?:[^\s'\"\x60]*[/\\\\])?" + _NATIVE_TOOL_NAME
 _MISSING_NATIVE_TOOL = re.compile(
@@ -339,7 +339,7 @@ _MISSING_NATIVE_TOOL = re.compile(
 _MISSING_NATIVE_HEADER = re.compile(
     r"(?:fatal error|error):\s*['\"]?([A-Za-z0-9_./+-]+\.(?:h|hpp))['\"]?:?\s*"
     r"(?:file not found|no such file or directory)|"
-    r"cannot find -l(?:ssl|crypto|ffi|z|sqlite3|lzma|bz2|png|jpeg|xml2|xslt|sndfile|yaml|pq|mariadb|curl|openblas|zstd|lz4|brotlidec)\b",
+    r"cannot find -l(?:ssl|crypto|ffi|z|sqlite3|lzma|bz2|png|jpeg|xml2|xslt|sndfile|yaml|pq|curl|openblas|zstd|lz4|brotlidec)\b",
     re.IGNORECASE,
 )
 
@@ -363,7 +363,6 @@ def _native_build_packages_for_output(output: str) -> list[str]:
             ("ninja", "ninja"),
             ("make", "make"),
             ("pkg-config", "pkg-config"),
-            ("meson", "meson"),
             ("autoconf", "autoconf"),
             ("automake", "automake"),
             ("libtool", "libtool"),
@@ -388,7 +387,6 @@ def _native_build_packages_for_output(output: str) -> list[str]:
         (r"\bsndfile\.h\b|cannot find -lsndfile", "libsndfile"),
         (r"\byaml\.h\b|cannot find -lyaml", "libyaml"),
         (r"\blibpq-fe\.h\b|cannot find -lpq", "libpq"),
-        (r"\bmysql\.h\b|cannot find -lmariadb", "mariadb"),
         (r"\bcurl/curl\.h\b|cannot find -lcurl", "libcurl"),
         (r"\b(?:cblas|openblas_config)\.h\b|cannot find -lopenblas", "libopenblas"),
         (r"\bzstd\.h\b|cannot find -lzstd", "zstd"),
@@ -399,11 +397,11 @@ def _native_build_packages_for_output(output: str) -> list[str]:
             packages.add(package)
 
     order = (
-        "clang", "rust", "cmake", "ninja", "make", "pkg-config", "meson",
+        "clang", "rust", "cmake", "ninja", "make", "pkg-config",
         "autoconf", "automake", "libtool", "swig", "openssl", "libffi",
         "zlib", "libsqlite", "liblzma", "libbz2", "libpng", "libjpeg-turbo",
         "freetype", "libxml2", "libxslt", "libsndfile", "libyaml", "libpq",
-        "mariadb", "libcurl", "libopenblas", "zstd", "liblz4", "brotli",
+        "libcurl", "libopenblas", "zstd", "liblz4", "brotli",
     )
     return [package for package in order if package in packages]
 
