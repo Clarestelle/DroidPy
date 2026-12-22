@@ -448,11 +448,12 @@ def _stream_command(command: list[str]) -> tuple[int, str]:
 
 
 def migrate_path_tree(source_path: str | os.PathLike[str], target_path: str | os.PathLike[str]) -> int:
-    """Merge a legacy package tree into the single runtime tree without overwrites.
+    """Merge a legacy package tree without overwriting the active runtime.
 
-    Every source entry is inventoried and every destination conflict is checked
-    before the first copy. Symlinks are copied as links and are never traversed.
-    A failed copy leaves the source intact, so a later run can safely resume.
+    Conflicting legacy files are backed up beside the legacy source tree.
+    All conflicts and backup paths are preflighted before any destination copy.
+    The source is removed only after every conflict backup and migration copy
+    has been verified successfully. Symlinks are copied as links, never followed.
     """
     source = Path(source_path)
     target = Path(target_path)
@@ -508,6 +509,7 @@ def migrate_path_tree(source_path: str | os.PathLike[str], target_path: str | os
         return target.joinpath(*relative.parts)
 
     planned: list[tuple[Path, Path, str, str | None]] = []
+    conflicts: list[tuple[Path, Path, Path]] = []
     for relative, kind, link_target in entries:
         source_item = source.joinpath(*relative.parts)
         destination = destination_for(relative)
@@ -519,11 +521,56 @@ def migrate_path_tree(source_path: str | os.PathLike[str], target_path: str | os
                 if not destination.is_symlink() or os.readlink(destination) != link_target:
                     raise ValueError(f"destination conflicts with legacy symlink: {relative}")
         elif destination.exists() or destination.is_symlink():
-            if destination.is_symlink() or not destination.is_file() or not filecmp.cmp(
-                source_item, destination, shallow=False
-            ):
-                raise ValueError(f"destination file already exists with different content: {relative}")
+            if destination.is_symlink() or not destination.is_file():
+                raise ValueError(f"destination file has an incompatible type: {relative}")
+            if not filecmp.cmp(source_item, destination, shallow=False):
+                conflicts.append((source_item, destination, relative))
         planned.append((source_item, destination, kind, link_target))
+
+    # 舊版衝突檔備份放在來源目錄旁，避免寫入或覆蓋目前 runtime。
+    backup_root = source_resolved.parent / ".droidpy-legacy-conflicts" / source_resolved.name
+    if conflicts:
+        backup_parent = backup_root.parent
+        if backup_parent.is_symlink() or (backup_parent.exists() and not backup_parent.is_dir()):
+            raise ValueError("legacy conflict backup parent is not a safe directory")
+        if backup_root.is_symlink() or (backup_root.exists() and not backup_root.is_dir()):
+            raise ValueError("legacy conflict backup root is not a safe directory")
+
+        # 先完整預檢所有備份路徑，避免備份階段才發現既有資料衝突。
+        for _source_item, _destination, relative in conflicts:
+            backup = backup_root.joinpath(*relative.parts)
+            current = backup_root
+            for part in relative.parts[:-1]:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError(f"legacy conflict backup parent is a symbolic link: {relative}")
+                if current.exists() and not current.is_dir():
+                    raise ValueError(f"legacy conflict backup parent is not a directory: {relative}")
+            if backup.exists() or backup.is_symlink():
+                if backup.is_symlink() or not backup.is_file() or not filecmp.cmp(
+                    _source_item, backup, shallow=False
+                ):
+                    raise ValueError(f"legacy conflict backup already exists with different content: {relative}")
+
+    # 備份每個衝突檔；使用 xb 防止覆蓋已存在的備份。
+    for source_item, _destination, relative in conflicts:
+        backup = backup_root.joinpath(*relative.parts)
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        if backup.exists():
+            continue
+        try:
+            with source_item.open("rb") as source_stream, backup.open("xb") as backup_stream:
+                shutil.copyfileobj(source_stream, backup_stream)
+            shutil.copystat(source_item, backup, follow_symlinks=False)
+            if (not backup.is_file() or backup.stat().st_size != source_item.stat().st_size or
+                not filecmp.cmp(source_item, backup, shallow=False)):
+                raise OSError(f"legacy conflict backup verification failed: {relative}")
+        except Exception:
+            try:
+                backup.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     copied = 0
     for _source_item, destination, kind, _link_target in sorted(
@@ -542,11 +589,14 @@ def migrate_path_tree(source_path: str | os.PathLike[str], target_path: str | os
             os.symlink(link_target, destination)
         else:
             shutil.copy2(source_item, destination)
+            if (not destination.is_file() or destination.stat().st_size != source_item.stat().st_size or
+                not filecmp.cmp(source_item, destination, shallow=False)):
+                raise OSError(f"legacy package copy verification failed: {source_item.relative_to(source)}")
         copied += 1
 
+    # 只有所有衝突備份及新檔複製均驗證完成，才移除舊來源。
     shutil.rmtree(source)
     return copied
-
 
 def pip_install_with_managed_toolchain(
     pip_arguments: list[str],

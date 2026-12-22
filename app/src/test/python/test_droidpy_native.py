@@ -473,24 +473,47 @@ class LegacyPackageTreeMigrationTests(unittest.TestCase):
             self.assertEqual((target / "same.py").read_text(), "same\n")
             self.assertFalse(source.exists())
 
-    def test_conflict_preflight_prevents_partial_migration(self):
+    def test_conflicting_legacy_file_is_backed_up_and_other_files_migrate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "legacy"
             target = root / "prefix"
-            source.mkdir()
-            target.mkdir()
-            (source / "a-new.py").write_text("new\n")
-            (source / "z-conflict.py").write_text("legacy\n")
-            (target / "z-conflict.py").write_text("runtime\n")
+            (source / "yt_dlp").mkdir(parents=True)
+            (target / "yt_dlp").mkdir(parents=True)
+            (source / "yt_dlp/YoutubeDL.py").write_text("legacy version\n")
+            (target / "yt_dlp/YoutubeDL.py").write_text("runtime version\n")
+            (source / "new_module.py").write_text("NEW = True\n")
 
-            with self.assertRaisesRegex(ValueError, "different content"):
+            copied = droidpy_native.migrate_path_tree(source, target)
+
+            backup = root / ".droidpy-legacy-conflicts/legacy/yt_dlp/YoutubeDL.py"
+            self.assertEqual(copied, 1)
+            self.assertEqual((target / "yt_dlp/YoutubeDL.py").read_text(), "runtime version\n")
+            self.assertEqual((target / "new_module.py").read_text(), "NEW = True\n")
+            self.assertEqual(backup.read_text(), "legacy version\n")
+            self.assertFalse(source.exists())
+
+    def test_conflict_backup_collision_stops_before_migration_and_preserves_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "legacy"
+            target = root / "prefix"
+            (source / "pkg").mkdir(parents=True)
+            (target / "pkg").mkdir(parents=True)
+            backup = root / ".droidpy-legacy-conflicts/legacy/pkg/module.py"
+            backup.parent.mkdir(parents=True)
+            (source / "pkg/module.py").write_text("legacy\n")
+            (target / "pkg/module.py").write_text("runtime\n")
+            backup.write_text("unrelated backup\n")
+            (source / "new_module.py").write_text("NEW = True\n")
+
+            with self.assertRaisesRegex(ValueError, "backup already exists with different content"):
                 droidpy_native.migrate_path_tree(source, target)
 
-            self.assertFalse((target / "a-new.py").exists())
-            self.assertEqual((target / "z-conflict.py").read_text(), "runtime\n")
-            self.assertTrue((source / "a-new.py").is_file())
-            self.assertTrue((source / "z-conflict.py").is_file())
+            self.assertFalse((target / "new_module.py").exists())
+            self.assertEqual((target / "pkg/module.py").read_text(), "runtime\n")
+            self.assertEqual((source / "pkg/module.py").read_text(), "legacy\n")
+            self.assertEqual(backup.read_text(), "unrelated backup\n")
 
     def test_symlinked_directories_are_preserved_without_following_targets(self):
         with tempfile.TemporaryDirectory() as directory:
