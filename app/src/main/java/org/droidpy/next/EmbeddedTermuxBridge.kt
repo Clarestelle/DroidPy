@@ -3383,6 +3383,7 @@ def clipboard_set(text):
                         }
                         val nativeRestoreTargets = linkedSetOf<String>()
                         val remainingPips = mutableListOf<String>()
+                        val managedPipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
                         val safePipName = Regex("""^[A-Za-z0-9][A-Za-z0-9._+-]*$""")
                         if (arrP != null) {
                             for (i in 0 until arrP.length()) {
@@ -3426,7 +3427,7 @@ def clipboard_set(text):
                         if (remainingPips.isNotEmpty()) {
                             val restoreFailureFile = File(workspaceDir, ".droidpy-restore-failed").absolutePath
                             steps.add("rm -f '$restoreFailureFile'")
-                            steps.add("if python -m pip install --no-cache-dir --prefer-binary " + remainingPips.joinToString(" ") +
+                            steps.add("if $managedPipLauncher install --no-cache-dir --prefer-binary " + remainingPips.joinToString(" ") +
                                 "; then echo 'DroidPy Remaining pip packages restored.'; else echo 'DroidPy One or more pip packages failed to restore.' >&2; touch '$restoreFailureFile'; fi")
                             steps.add("test ! -f '$restoreFailureFile'")
                         }
@@ -4030,6 +4031,7 @@ def clipboard_set(text):
                                 if (target.equals("python-pandas", true)) {
                                     val trustedPipFlags = if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else ""
                                     val pythonCmd = File(usrDir, "bin/python3").absolutePath
+                                    val managedPipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
                                     "$baseInstall && $managedPipLauncher install --no-cache-dir --index-url https://pypi.org/simple$trustedPipFlags python-dateutil && $pythonCmd -c 'import pandas, dateutil; print(\"pandas=\" + pandas.__version__ + \" dateutil=\" + dateutil.__version__)'"
                                 } else {
                                     baseInstall
@@ -4483,9 +4485,9 @@ def clipboard_set(text):
         val mainOnlyUpdate = "apt-get -o Dir::Etc::sourcelist=\$PREFIX/etc/apt/sources.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update"
         val fallbackInstall = when (packageName) {
             "pandas" ->
-                "$mainOnlyUpdate && pkg reinstall -y '$fallbackTarget' && $managedPipLauncher install --no-cache-dir --index-url https://pypi.org/simple$trustedPipFlags python-dateutil && \"$pythonCmd\" -c 'import pandas, dateutil; print(\"pandas=\" + pandas.__version__ + \" dateutil=\" + dateutil.__version__)'"
+                "$mainOnlyUpdate && pkg reinstall -y '$fallbackTarget' && $pipLauncher install --no-cache-dir --index-url https://pypi.org/simple$trustedPipFlags python-dateutil && \"$pythonCmd\" -c 'import pandas, dateutil; print(\"pandas=\" + pandas.__version__ + \" dateutil=\" + dateutil.__version__)'"
             "parsel" ->
-                "$mainOnlyUpdate && pkg install -y python-lxml && $managedPipLauncher install --no-cache-dir --index-url https://pypi.org/simple$trustedPipFlags w3lib parsel"
+                "$mainOnlyUpdate && pkg install -y python-lxml && $pipLauncher install --no-cache-dir --index-url https://pypi.org/simple$trustedPipFlags w3lib parsel"
             "scipy", "polars" ->
                 "$mainOnlyUpdate && pkg install -y root-repo x11-repo && pkg install -y tur-repo && pkg update -y && pkg install -y '$fallbackTarget'"
             else ->
