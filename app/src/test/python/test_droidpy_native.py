@@ -407,8 +407,25 @@ class LegacyPackageTreeMigrationTests(unittest.TestCase):
 
             self.assertTrue((target / "external-link").is_symlink())
             self.assertEqual((target / "external-link").readlink(), outside)
-            self.assertFalse((target / "external-link/secret.txt").exists())
+            self.assertFalse((target / "secret.txt").exists(), "the external target must not be copied into the destination tree")
             self.assertEqual((outside / "secret.txt").read_text(), "outside\n")
+
+
+
+    def test_rejects_overlapping_source_and_destination_trees(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "legacy"
+            source.mkdir()
+            (source / "keep.py").write_text("keep\n")
+
+            with self.assertRaisesRegex(ValueError, "must not overlap"):
+                droidpy_native.migrate_path_tree(source, source)
+
+            with self.assertRaisesRegex(ValueError, "must not overlap"):
+                droidpy_native.migrate_path_tree(source, source / "nested")
+
+            self.assertEqual((source / "keep.py").read_text(), "keep\n")
 
 
 if __name__ == "__main__":

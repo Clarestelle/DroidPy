@@ -386,6 +386,12 @@ def migrate_path_tree(source_path: str | os.PathLike[str], target_path: str | os
         raise ValueError("runtime destination root must not be a symbolic link")
     if target.exists() and not target.is_dir():
         raise ValueError("runtime destination root is not a directory")
+    source_resolved = source.resolve()
+    target_resolved = target.resolve()
+    if (source_resolved == target_resolved or
+        source_resolved.is_relative_to(target_resolved) or
+        target_resolved.is_relative_to(source_resolved)):
+        raise ValueError("legacy source and runtime destination trees must not overlap")
     target.mkdir(parents=True, exist_ok=True)
 
     entries: list[tuple[Path, str, str | None]] = []

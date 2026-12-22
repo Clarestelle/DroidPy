@@ -1124,16 +1124,17 @@ class EmbeddedTermuxBridge(
                 File(droidLibDir, "droidpy_native.py").outputStream().use { output -> input.copyTo(output) }
             }
             File(droidLibDir, "droidpy_native.py").setReadable(true, false)
-        migrateLegacyPythonSitePackages(homeDir, droidLibDir)
         } catch (error: Exception) {
-            appendNativeLog("NativeBuild", "Native toolchain helper asset unavailable: ${error.javaClass.simpleName}")
+            appendNativeLog("Package", "Package migration helper asset unavailable: ${error.javaClass.simpleName}")
+            throw IllegalStateException("DroidPy package migration helper is unavailable", error)
         }
+        migrateLegacyPythonSitePackages(homeDir, droidLibDir)
 
         // Seed the local Frostwork provider ahead of site-packages so w3lib 2.6+
         // resolves its Python API without downloading or compiling the upstream Rust extension.
         // A genuinely installed native extension may still be used when one is available.
         try {
-            val pythonLibRoots = listOf(File(usrDir, "lib"), File(homeDir, "py_user/lib"))
+            val pythonLibRoots = listOf(File(usrDir, "lib"))
             val hasNativeFrostwork = pythonLibRoots.any { root ->
                 root.listFiles()?.filter { it.isDirectory && it.name.startsWith("python3.") }
                     ?.any { pyLib ->
@@ -1885,7 +1886,7 @@ def clipboard_set(text):
             File(usrDir, "etc/ssl/certs/ca-certificates.crt"),
             File(usrDir, "share/ca-certificates/cacert.pem")
         )
-        listOf(File(usrDir, "lib"), File(usrDir, "local/lib"), File(homeDir, ".local/lib")).forEach { libRoot ->
+        listOf(File(usrDir, "lib")).forEach { libRoot ->
             libRoot.listFiles()?.filter { it.isDirectory && it.name.startsWith("python3.") }?.forEach { pyLib ->
                 listOf("site-packages", "dist-packages").forEach { sp ->
                     candidates.add(0, File(pyLib, "$sp/certifi/cacert.pem"))
@@ -2149,9 +2150,8 @@ def clipboard_set(text):
         val shAbs = listOf(File(usrDir, "bin/sh"), File(usrDir, "bin/dash"), File(usrDir, "bin/bash"))
             .firstOrNull { it.exists() && it.canExecute() }?.absolutePath ?: "/system/bin/sh"
         val pyUserDir = usrDir
-        // pip installs into this isolated user base; expose its versioned package
-        // directory directly so every PTY-launched script can import those modules.
-        // This is an explicit runtime path, not a dependency on sitecustomize.
+        // pip's user-base path is rooted at PREFIX, so pip and Termux packages
+        // resolve through the same physical site-packages directory.
         val pythonLibDirs = File(usrDir, "lib").listFiles()
             ?.filter { it.isDirectory && it.name.startsWith("python3.") }
             .orEmpty()
