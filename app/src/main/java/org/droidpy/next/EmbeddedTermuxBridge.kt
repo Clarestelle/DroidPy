@@ -4049,12 +4049,12 @@ def clipboard_set(text):
                                 if (compatibilityCommand != null) {
                                     compatibilityCommand
                                 } else {
-                                    val pythonCmd = File(usrDir, "bin/python3").absolutePath
+                                    val pipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
                                     val upgradeArg = if (mode == "pip-upgrade") "--upgrade " else ""
                                     if (trustedHost) {
-                                        "$pythonCmd -m pip install --no-cache-dir $upgradeArg--index-url https://pypi.org/simple --trusted-host pypi.org --trusted-host files.pythonhosted.org '$target'"
+                                        "$pipLauncher install --no-cache-dir $upgradeArg--index-url https://pypi.org/simple --trusted-host pypi.org --trusted-host files.pythonhosted.org '$target'"
                                     } else {
-                                        "$pythonCmd -m pip install --no-cache-dir $upgradeArg--index-url https://pypi.org/simple '$target'"
+                                        "$pipLauncher install --no-cache-dir $upgradeArg--index-url https://pypi.org/simple '$target'"
                                     }
                                 }
                             } else {
