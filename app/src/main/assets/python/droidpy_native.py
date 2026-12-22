@@ -7,6 +7,8 @@ statically so ABI and DT_NEEDED checks are safe for untrusted package files.
 from __future__ import annotations
 
 import argparse
+import filecmp
+import shutil
 import importlib.machinery
 import os
 import platform
@@ -364,6 +366,102 @@ def _stream_command(command: list[str]) -> tuple[int, str]:
         raise
 
 
+
+def migrate_path_tree(source_path: str | os.PathLike[str], target_path: str | os.PathLike[str]) -> int:
+    """Merge a legacy package tree into the single runtime tree without overwrites.
+
+    Every source entry is inventoried and every destination conflict is checked
+    before the first copy. Symlinks are copied as links and are never traversed.
+    A failed copy leaves the source intact, so a later run can safely resume.
+    """
+    source = Path(source_path)
+    target = Path(target_path)
+    if source.is_symlink():
+        raise ValueError("legacy source root must not be a symbolic link")
+    if not source.exists():
+        return 0
+    if not source.is_dir():
+        raise ValueError("legacy source root is not a directory")
+    if target.is_symlink():
+        raise ValueError("runtime destination root must not be a symbolic link")
+    if target.exists() and not target.is_dir():
+        raise ValueError("runtime destination root is not a directory")
+    target.mkdir(parents=True, exist_ok=True)
+
+    entries: list[tuple[Path, str, str | None]] = []
+    for root, directories, filenames in os.walk(source, topdown=True, followlinks=False):
+        root_path = Path(root)
+        for name in list(directories):
+            item = root_path / name
+            relative = item.relative_to(source)
+            if item.is_symlink():
+                directories.remove(name)
+                entries.append((relative, "symlink", os.readlink(item)))
+            else:
+                entries.append((relative, "directory", None))
+        for name in filenames:
+            item = root_path / name
+            relative = item.relative_to(source)
+            if item.is_symlink():
+                entries.append((relative, "symlink", os.readlink(item)))
+            elif item.is_file():
+                entries.append((relative, "file", None))
+            else:
+                raise ValueError(f"unsupported special file in legacy tree: {relative}")
+
+    def destination_for(relative: Path) -> Path:
+        if relative.is_absolute() or any(part in ("", ".", "..") for part in relative.parts):
+            raise ValueError(f"unsafe relative path in legacy tree: {relative}")
+        current = target
+        for part in relative.parts[:-1]:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError(f"destination parent is a symbolic link: {relative}")
+            if current.exists() and not current.is_dir():
+                raise ValueError(f"destination parent is not a directory: {relative}")
+        return target.joinpath(*relative.parts)
+
+    planned: list[tuple[Path, Path, str, str | None]] = []
+    for relative, kind, link_target in entries:
+        source_item = source.joinpath(*relative.parts)
+        destination = destination_for(relative)
+        if kind == "directory":
+            if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+                raise ValueError(f"destination conflicts with legacy directory: {relative}")
+        elif kind == "symlink":
+            if destination.exists() or destination.is_symlink():
+                if not destination.is_symlink() or os.readlink(destination) != link_target:
+                    raise ValueError(f"destination conflicts with legacy symlink: {relative}")
+        elif destination.exists() or destination.is_symlink():
+            if destination.is_symlink() or not destination.is_file() or not filecmp.cmp(
+                source_item, destination, shallow=False
+            ):
+                raise ValueError(f"destination file already exists with different content: {relative}")
+        planned.append((source_item, destination, kind, link_target))
+
+    copied = 0
+    for _source_item, destination, kind, _link_target in sorted(
+        planned, key=lambda entry: (len(entry[1].parts), entry[1].as_posix())
+    ):
+        if kind == "directory":
+            destination.mkdir(parents=True, exist_ok=True)
+
+    for source_item, destination, kind, link_target in planned:
+        if kind == "directory":
+            continue
+        if destination.exists() or destination.is_symlink():
+            continue
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if kind == "symlink":
+            os.symlink(link_target, destination)
+        else:
+            shutil.copy2(source_item, destination)
+        copied += 1
+
+    shutil.rmtree(source)
+    return copied
+
+
 def pip_install_without_toolchain(
     pip_arguments: list[str],
     *,
@@ -397,6 +495,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="droidpy-native")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("doctor", help="檢查 Android／Python ABI 相容性")
+    migrate = sub.add_parser("migrate-path-tree", help="安全合併舊套件目錄到唯一 Python 環境")
+    migrate.add_argument("--source", required=True)
+    migrate.add_argument("--target", required=True)
     pip_install = sub.add_parser("pip-install", help="安裝套件；不會安裝或管理原生編譯工具")
     pip_install.add_argument("pip_args", nargs=argparse.REMAINDER)
     record = sub.add_parser("apt-record-files", help="記錄 APT 套件安裝檔案")
@@ -410,6 +511,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.action == "doctor":
         return doctor()
+    if args.action == "migrate-path-tree":
+        try:
+            copied = migrate_path_tree(args.source, args.target)
+        except (OSError, ValueError) as error:
+            print(f"舊套件目錄遷移失敗；來源資料已保留：{error}", file=sys.stderr)
+            return 2
+        print(f"舊套件目錄遷移完成：複製 {copied} 個檔案／連結。")
+        return 0
     if args.action == "pip-install":
         pip_args = args.pip_args[1:] if args.pip_args[:1] == ["--"] else args.pip_args
         return pip_install_without_toolchain(pip_args)

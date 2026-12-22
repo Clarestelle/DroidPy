@@ -558,6 +558,80 @@ class EmbeddedTermuxBridge(
         try { oldExecutor?.shutdown() } catch (_: Exception) {}
     }
 
+
+    private fun migrateLegacyPythonSitePackages(homeDir: File, droidLibDir: File) {
+        val pythonLibDirs = File(usrDir, "lib").listFiles()
+            ?.filter { it.isDirectory && it.name.matches(Regex("python3\\.\\d+")) }
+            .orEmpty()
+        if (pythonLibDirs.size != 1) {
+            throw IllegalStateException(
+                "DroidPy requires exactly one active Python site-packages directory; found " + pythonLibDirs.size + "."
+            )
+        }
+        val pythonBin = listOf(File(usrDir, "bin/python3"), File(usrDir, "bin/python"))
+            .firstOrNull { it.isFile && it.canExecute() }
+            ?: throw IllegalStateException("Python is unavailable for legacy package migration")
+        val helper = File(droidLibDir, "droidpy_native.py")
+        if (!helper.isFile) throw IllegalStateException("DroidPy package migration helper is missing")
+        val pythonLib = pythonLibDirs.single()
+        val destination = File(pythonLib, "site-packages")
+        val legacySources = listOf(
+            File(homeDir, "py_user/lib/" + pythonLib.name + "/site-packages"),
+            File(homeDir, ".local/lib/" + pythonLib.name + "/site-packages")
+        )
+        val tempDir = File(homeDir, "tmp").apply { mkdirs() }
+
+        legacySources.filter { it.exists() || java.nio.file.Files.isSymbolicLink(it.toPath()) }.forEach { source ->
+            val output = File.createTempFile("droidpy-site-migration-", ".log", tempDir)
+            var process: Process? = null
+            try {
+                val command = listOf(
+                    pythonBin.absolutePath, "-S", helper.absolutePath,
+                    "migrate-path-tree", "--source", source.absolutePath,
+                    "--target", destination.absolutePath
+                )
+                val builder = ProcessBuilder(command)
+                    .directory(workspaceDir)
+                    .redirectErrorStream(true)
+                    .redirectOutput(output)
+                builder.environment().apply {
+                    put("PREFIX", usrDir.absolutePath)
+                    put("PYTHONHOME", usrDir.absolutePath)
+                    put("LD_LIBRARY_PATH", File(usrDir, "lib").absolutePath)
+                    put("PATH", File(usrDir, "bin").absolutePath + ":/system/bin")
+                    put("HOME", homeDir.absolutePath)
+                    put("TMPDIR", tempDir.absolutePath)
+                    put("PYTHONNOUSERSITE", "1")
+                }
+                process = builder.start()
+                val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)
+                } else {
+                    process.waitFor()
+                    true
+                }
+                if (!finished) {
+                    process.destroy()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        !process.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)
+                    ) process.destroyForcibly()
+                    throw IllegalStateException("Legacy Python package migration timed out")
+                }
+                val details = output.takeIf { it.isFile }?.readText(Charsets.UTF_8)
+                    ?.trim()?.take(2000).orEmpty()
+                if (process.exitValue() != 0) {
+                    throw IllegalStateException(
+                        "Legacy Python package migration was stopped safely; source data was preserved. " + details
+                    )
+                }
+                appendNativeLog("Package", details.ifBlank { "Legacy Python packages migrated into the runtime site-packages directory" })
+            } finally {
+                try { process?.destroy() } catch (_: Exception) {}
+                try { output.delete() } catch (_: Exception) {}
+            }
+        }
+    }
+
     private fun ensurePrefixWrappers(): File {
         val homeDir = workspaceDir.parentFile!!
         val wrapperDir = File(homeDir, ".droidpy_bin").apply { mkdirs() }
@@ -1050,6 +1124,7 @@ class EmbeddedTermuxBridge(
                 File(droidLibDir, "droidpy_native.py").outputStream().use { output -> input.copyTo(output) }
             }
             File(droidLibDir, "droidpy_native.py").setReadable(true, false)
+        migrateLegacyPythonSitePackages(homeDir, droidLibDir)
         } catch (error: Exception) {
             appendNativeLog("NativeBuild", "Native toolchain helper asset unavailable: ${error.javaClass.simpleName}")
         }
@@ -1135,13 +1210,7 @@ class EmbeddedTermuxBridge(
         val pipConfDir = File(homeDir, ".config/pip").apply { mkdirs() }
         val sysPipConf = File(usrDir, "etc/pip.conf")
         val userPipConf = File(pipConfDir, "pip.conf")
-        val pyUserDir = File(homeDir, "py_user").apply {
-            mkdirs()
-            File(this, "bin").mkdirs()
-            File(this, "lib").mkdirs()
-            setReadable(true, false)
-            setExecutable(true, false)
-        }
+        val pyUserDir = usrDir
         val pipConfBody = buildString {
             append("[global]\n")
             append("index-url = https://pypi.org/simple\n")
@@ -2079,11 +2148,7 @@ def clipboard_set(text):
         val certDir = File(usrDir, "etc/tls/certs")
         val shAbs = listOf(File(usrDir, "bin/sh"), File(usrDir, "bin/dash"), File(usrDir, "bin/bash"))
             .firstOrNull { it.exists() && it.canExecute() }?.absolutePath ?: "/system/bin/sh"
-        val pyUserDir = File(homeDir, "py_user").apply {
-            mkdirs()
-            File(this, "bin").mkdirs()
-            File(this, "lib").mkdirs()
-        }
+        val pyUserDir = usrDir
         // pip installs into this isolated user base; expose its versioned package
         // directory directly so every PTY-launched script can import those modules.
         // This is an explicit runtime path, not a dependency on sitecustomize.
@@ -2238,12 +2303,7 @@ def clipboard_set(text):
         val pipNames = mutableSetOf<String>()
         var metadataComplete = false
         val homeDir = workspaceDir.parentFile!!
-        val libRoots = listOf(
-            File(usrDir, "lib"),
-            File(usrDir, "local/lib"),
-            File(homeDir, "py_user/lib"),
-            File(homeDir, ".local/lib")
-        )
+        val libRoots = listOf(File(usrDir, "lib"))
         try {
             libRoots.forEach { libRoot ->
                 libRoot.listFiles()?.filter { it.isDirectory && it.name.startsWith("python3.") }?.forEach { pyLib ->

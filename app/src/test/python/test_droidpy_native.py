@@ -322,5 +322,94 @@ class AptPackageManifestTests(unittest.TestCase):
             self.assertEqual(droidpy_native.remove_apt_manifest("bad-package", prefix), 2)
 
 
+
+class LegacyPackageTreeMigrationTests(unittest.TestCase):
+    def test_merges_legacy_packages_into_one_site_packages_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "legacy/site-packages"
+            target = root / "prefix/lib/python3.14/site-packages"
+            (source / "sample_pkg").mkdir(parents=True)
+            (source / "sample_pkg/__init__.py").write_text("VALUE = 42\n")
+            (source / "sample_pkg-1.0.dist-info").mkdir()
+            (source / "sample_pkg-1.0.dist-info/METADATA").write_text("Name: sample-pkg\nVersion: 1.0\n")
+            (source / "sample_alias").symlink_to("sample_pkg")
+
+            copied = droidpy_native.migrate_path_tree(source, target)
+
+            self.assertEqual(copied, 3)
+            self.assertEqual((target / "sample_pkg/__init__.py").read_text(), "VALUE = 42\n")
+            self.assertEqual((target / "sample_pkg-1.0.dist-info/METADATA").read_text(), "Name: sample-pkg\nVersion: 1.0\n")
+            self.assertTrue((target / "sample_alias").is_symlink())
+            self.assertEqual((target / "sample_alias").readlink(), Path("sample_pkg"))
+            self.assertFalse(source.exists())
+
+    def test_merges_non_overlapping_files_in_existing_namespace_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "legacy/site-packages"
+            target = root / "prefix/site-packages"
+            (source / "google/cloud").mkdir(parents=True)
+            (target / "google/auth").mkdir(parents=True)
+            (source / "google/cloud/__init__.py").write_text("CLOUD = True\n")
+            (target / "google/auth/__init__.py").write_text("AUTH = True\n")
+
+            self.assertEqual(droidpy_native.migrate_path_tree(source, target), 1)
+            self.assertTrue((target / "google/auth/__init__.py").is_file())
+            self.assertTrue((target / "google/cloud/__init__.py").is_file())
+
+    def test_identical_existing_files_are_deduplicated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "legacy"
+            target = root / "prefix"
+            source.mkdir()
+            target.mkdir()
+            (source / "same.py").write_text("same\n")
+            (target / "same.py").write_text("same\n")
+
+            self.assertEqual(droidpy_native.migrate_path_tree(source, target), 0)
+            self.assertEqual((target / "same.py").read_text(), "same\n")
+            self.assertFalse(source.exists())
+
+    def test_conflict_preflight_prevents_partial_migration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "legacy"
+            target = root / "prefix"
+            source.mkdir()
+            target.mkdir()
+            (source / "a-new.py").write_text("new\n")
+            (source / "z-conflict.py").write_text("legacy\n")
+            (target / "z-conflict.py").write_text("runtime\n")
+
+            with self.assertRaisesRegex(ValueError, "different content"):
+                droidpy_native.migrate_path_tree(source, target)
+
+            self.assertFalse((target / "a-new.py").exists())
+            self.assertEqual((target / "z-conflict.py").read_text(), "runtime\n")
+            self.assertTrue((source / "a-new.py").is_file())
+            self.assertTrue((source / "z-conflict.py").is_file())
+
+    def test_symlinked_directories_are_preserved_without_following_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "legacy"
+            target = root / "prefix"
+            outside = root / "outside"
+            source.mkdir()
+            target.mkdir()
+            outside.mkdir()
+            (outside / "secret.txt").write_text("outside\n")
+            (source / "external-link").symlink_to(outside, target_is_directory=True)
+
+            droidpy_native.migrate_path_tree(source, target)
+
+            self.assertTrue((target / "external-link").is_symlink())
+            self.assertEqual((target / "external-link").readlink(), outside)
+            self.assertFalse((target / "external-link/secret.txt").exists())
+            self.assertEqual((outside / "secret.txt").read_text(), "outside\n")
+
+
 if __name__ == "__main__":
     unittest.main()
