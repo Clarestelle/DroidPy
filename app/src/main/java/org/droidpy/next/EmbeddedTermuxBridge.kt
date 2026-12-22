@@ -54,6 +54,9 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+// 同一程序內序列化所有 Bridge 實例的遷移；跨程序另由檔案鎖保護。
+private val droidPyLegacyMigrationMonitor = Any()
+
 class EmbeddedTermuxBridge(
     private val appContext: Context,
     private val usrDir: File,
@@ -580,8 +583,24 @@ class EmbeddedTermuxBridge(
             File(homeDir, ".local/lib/" + pythonLib.name + "/site-packages")
         )
         val tempDir = File(homeDir, "tmp").apply { mkdirs() }
+        if (java.nio.file.Files.isSymbolicLink(tempDir.toPath()) || !tempDir.isDirectory) {
+            throw IllegalStateException("Legacy migration temporary directory is unavailable or unsafe")
+        }
 
-        legacySources.filter { it.exists() || java.nio.file.Files.isSymbolicLink(it.toPath()) }.forEach { source ->
+        // 先取得程序內鎖，再取得檔案鎖；避免同程序 OverlappingFileLockException，
+        // 並阻止其他 Android 程序同時搬動相同的舊套件目錄。
+        synchronized(droidPyLegacyMigrationMonitor) {
+            val migrationLockFile = File(homeDir, ".droidpy-legacy-migration.lock")
+            if (java.nio.file.Files.isSymbolicLink(migrationLockFile.toPath())) {
+                throw IllegalStateException("Legacy migration lock path must not be a symbolic link")
+            }
+            java.io.RandomAccessFile(migrationLockFile, "rw").use { lockHandle ->
+                if (!migrationLockFile.isFile) {
+                    throw IllegalStateException("Legacy migration lock file is unavailable")
+                }
+                val migrationLock = lockHandle.channel.lock()
+                try {
+                    legacySources.filter { it.exists() || java.nio.file.Files.isSymbolicLink(it.toPath()) }.forEach { source ->
             val output = File.createTempFile("droidpy-site-migration-", ".log", tempDir)
             var process: Process? = null
             try {
@@ -628,6 +647,10 @@ class EmbeddedTermuxBridge(
             } finally {
                 try { process?.destroy() } catch (_: Exception) {}
                 try { output.delete() } catch (_: Exception) {}
+                    }
+                } finally {
+                    migrationLock.release()
+                }
             }
         }
     }
