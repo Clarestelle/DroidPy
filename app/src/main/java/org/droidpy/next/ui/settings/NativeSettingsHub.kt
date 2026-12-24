@@ -63,7 +63,7 @@ fun NativeSettingsHub(
         mutableStateOf(initialCategory?.takeIf { it in settingsCategoryTitles })
     }
     // Phones and portrait tablets enter the category index first.
-    var detailVisible by remember { mutableStateOf(false) }
+    var detailVisible by remember { mutableStateOf(initialCategory != null && initialCategory !in directCategories) }
     val configuration = LocalConfiguration.current
     val isTablet = configuration.smallestScreenWidthDp >= 600
     // Only a landscape tablet gets the persistent two-pane settings layout.
