@@ -657,7 +657,7 @@ class EmbeddedTermuxBridge(
     }
 
     private fun ensurePrefixWrappers(): File {
-        val homeDir = workspaceDir.parentFile!!
+        val homeDir = (workspaceDir.parentFile ?: workspaceDir)
         val wrapperDir = File(homeDir, ".droidpy_bin").apply { mkdirs() }
         val prefix = usrDir.absolutePath
         val legacyPrefix = "/data/data/com.termux/files/usr"
@@ -1142,6 +1142,10 @@ class EmbeddedTermuxBridge(
                 File(droidLibDir, "droidpy_crawler_monitor.py").outputStream().use { output -> input.copyTo(output) }
             }
             File(droidLibDir, "droidpy_crawler_monitor.py").setReadable(true, false)
+            appContext.assets.open("python/droidpy_hotel.py").use { input ->
+                File(droidLibDir, "droidpy_hotel.py").outputStream().use { output -> input.copyTo(output) }
+            }
+            File(droidLibDir, "droidpy_hotel.py").setReadable(true, false)
         } catch (error: Exception) {
             appendNativeLog("Crawler", "Crawler monitor asset unavailable: ${error.javaClass.simpleName}")
         }
@@ -1579,6 +1583,11 @@ class _DroidPySslImportHook(importlib.abc.MetaPathFinder):
             self._in_progress.discard(fullname)
         return None
 
+try:
+    import droidpy_hotel
+except Exception:
+    pass
+
 if os.environ.get("DROIDPY_CRAWLER_MONITOR") == "1":
     try:
         import droidpy_crawler_monitor
@@ -1951,7 +1960,7 @@ def clipboard_set(text):
     }
 
     private fun resolveCaBundleFile(): File? {
-        val homeDir = workspaceDir.parentFile!!
+        val homeDir = (workspaceDir.parentFile ?: workspaceDir)
         val candidates = mutableListOf(
             File(usrDir, "etc/tls/cert.pem"),
             File(usrDir, "etc/ssl/cert.pem"),
@@ -2141,7 +2150,7 @@ def clipboard_set(text):
         var process: Process? = null
         var outputFile: File? = null
         return try {
-            val tmpDir = File(workspaceDir.parentFile!!, "tmp").apply { mkdirs() }
+            val tmpDir = File((workspaceDir.parentFile ?: workspaceDir), "tmp").apply { mkdirs() }
             val probeOutput = File.createTempFile("droidpy-python-health-", ".json", tmpDir)
             outputFile = probeOutput
             val pb = ProcessBuilder(pyBin.absolutePath, "-c", probeScript)
@@ -2208,7 +2217,7 @@ def clipboard_set(text):
     }
 
     private fun buildEnv(): Map<String, String> {
-        val homeDir = workspaceDir.parentFile!!
+        val homeDir = (workspaceDir.parentFile ?: workspaceDir)
         val wrapperBin = ensurePrefixWrappers().absolutePath
         val droidLib = File(homeDir, ".droidpy_lib").absolutePath
         val bin = File(usrDir, "bin").absolutePath
@@ -2364,7 +2373,7 @@ def clipboard_set(text):
     private fun collectInstalledPipInventory(): PipInventory {
         val pipNames = mutableSetOf<String>()
         var metadataComplete = false
-        val homeDir = workspaceDir.parentFile!!
+        val homeDir = (workspaceDir.parentFile ?: workspaceDir)
         val libRoots = listOf(File(usrDir, "lib"))
         try {
             libRoots.forEach { libRoot ->
@@ -2418,7 +2427,7 @@ def clipboard_set(text):
                                     }
                                 }
                                 if (!parsedName.isNullOrBlank()) {
-                                    pipNames.add(normalizePipPkgName(parsedName!!))
+                                    pipNames.add(normalizePipPkgName(parsedName ?: ""))
                                 }
                             }
                         }
@@ -2497,7 +2506,7 @@ def clipboard_set(text):
     private fun calcDirSize(target: File): Long = StorageSizeCalculator.directorySize(target)
 
     private fun collectAppStorageUsage(): JSONObject {
-        val homeDir = workspaceDir.parentFile!!
+        val homeDir = (workspaceDir.parentFile ?: workspaceDir)
         val usrBytes = calcDirSize(usrDir)
         // Only completed pip-owned work directories have an automatic cleanup operation.
         var tmpBytes = 0L
@@ -2562,7 +2571,7 @@ def clipboard_set(text):
         cleanupCategory: String = "app"
     ): Long {
         val startedAt = android.os.SystemClock.elapsedRealtime()
-        val homeDir = workspaceDir.parentFile!!
+        val homeDir = (workspaceDir.parentFile ?: workspaceDir)
         val homeTmp = File(homeDir, "tmp")
         val homeCache = File(homeDir, ".cache")
         var freedBytes = 0L
@@ -2658,7 +2667,7 @@ def clipboard_set(text):
                 }
                 if (!packageName.isNullOrBlank() && !packageStatus.isNullOrBlank()) {
                     parsedStanzas++
-                    if (packageStatus == "install ok installed") pkgSet.add(packageName!!)
+                    if (packageStatus == "install ok installed") packageName?.let { pkgSet.add(it) }
                 } else {
                     malformedStanzas++
                 }
@@ -3410,7 +3419,7 @@ def clipboard_set(text):
                         }
                         val nativeRestoreTargets = linkedSetOf<String>()
                         val remainingPips = mutableListOf<String>()
-                        val managedPipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
+                        val managedPipLauncher = "\"${(workspaceDir.parentFile ?: workspaceDir).absolutePath}/.droidpy_bin/pip\""
                         val safePipName = Regex("""^[A-Za-z0-9][A-Za-z0-9._+-]*$""")
                         if (arrP != null) {
                             for (i in 0 until arrP.length()) {
@@ -3520,7 +3529,7 @@ def clipboard_set(text):
                     if (proc == null && activeProcessStarting) {
                         val startDeadline = System.currentTimeMillis() + 2000L
                         while (proc == null && activeProcessStarting && System.currentTimeMillis() < startDeadline) {
-                            try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                            try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
                             proc = activeProcess
                         }
                     }
@@ -3551,7 +3560,7 @@ def clipboard_set(text):
                         val processDeadline = System.currentTimeMillis() + 1200L
                         var process = activeProcess
                         while (process == null && activeProcessStarting && System.currentTimeMillis() < processDeadline) {
-                            try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                            try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
                             process = activeProcess
                         }
                         if (activeProcessUsesPty && process != null) {
@@ -3567,7 +3576,7 @@ def clipboard_set(text):
                             val pidDeadline = System.currentTimeMillis() + 1200L
                             while (!activeProcessPidFile.isFile && activeProcess?.isAlive == true &&
                                 System.currentTimeMillis() < pidDeadline) {
-                                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
                             }
                             signalProcessTree(activeProcessPidFile, 2)
                         }
@@ -3635,7 +3644,7 @@ def clipboard_set(text):
                             while (snapshot.first == null && snapshot.third &&
                                 System.currentTimeMillis() < startDeadline) {
                                 synchronized(activeProcessLock) { activeProcessStopRequested = true }
-                                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
                                 snapshot = synchronized(activeProcessLock) {
                                     Triple(activeProcess, activeTerminalSession, activeProcessStarting)
                                 }
@@ -3661,7 +3670,7 @@ def clipboard_set(text):
                                         activeProcess === proc || activeProcessStarting
                                     }
                                     if (!stillActive) break
-                                    try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                                    try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
                                 }
                                 stopped = synchronized(activeProcessLock) {
                                     !proc.isAlive && activeProcess !== proc && !activeProcessStarting
@@ -3682,7 +3691,7 @@ def clipboard_set(text):
                             val ptyPidDeadline = System.currentTimeMillis() + 3500L
                             while (terminalSession.getPid() <= 0 && terminalSession.isRunning() &&
                                 System.currentTimeMillis() < ptyPidDeadline) {
-                                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
                             }
                             if (terminalSession.getPid() > 0) {
                                 appendNativeLog("Terminal", "Stopping native PTY session")
@@ -3694,7 +3703,7 @@ def clipboard_set(text):
                                     activeTerminalSession === terminalSession
                                 }
                                 if (!stillActive) break
-                                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
                             }
                             stopped = synchronized(activeProcessLock) {
                                 activeTerminalSession !== terminalSession
@@ -4058,7 +4067,7 @@ def clipboard_set(text):
                                 if (target.equals("python-pandas", true)) {
                                     val trustedPipFlags = if (trustedHost) " --trusted-host pypi.org --trusted-host files.pythonhosted.org" else ""
                                     val pythonCmd = File(usrDir, "bin/python3").absolutePath
-                                    val managedPipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
+                                    val managedPipLauncher = "\"${(workspaceDir.parentFile ?: workspaceDir).absolutePath}/.droidpy_bin/pip\""
                                     "$baseInstall && $managedPipLauncher install --no-cache-dir --index-url https://pypi.org/simple$trustedPipFlags python-dateutil && $pythonCmd -c 'import pandas, dateutil; print(\"pandas=\" + pandas.__version__ + \" dateutil=\" + dateutil.__version__)'"
                                 } else {
                                     baseInstall
@@ -4076,7 +4085,7 @@ def clipboard_set(text):
                                 if (compatibilityCommand != null) {
                                     compatibilityCommand
                                 } else {
-                                    val pipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
+                                    val pipLauncher = "\"${(workspaceDir.parentFile ?: workspaceDir).absolutePath}/.droidpy_bin/pip\""
                                     val upgradeArg = if (mode == "pip-upgrade") "--upgrade " else ""
                                     if (trustedHost) {
                                         "$pipLauncher install --no-cache-dir $upgradeArg--index-url https://pypi.org/simple --trusted-host pypi.org --trusted-host files.pythonhosted.org '$target'"
@@ -4490,7 +4499,7 @@ def clipboard_set(text):
         val fallbackTarget = nativeTermuxPackageForPip(packageName)
             ?: if (packageName == "parsel") "python-lxml" else null
         val wheelOnly = packageName in nativeWheelOnlyPipPackages
-        val pipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
+        val pipLauncher = "\"${(workspaceDir.parentFile ?: workspaceDir).absolutePath}/.droidpy_bin/pip\""
         val pythonCmd = File(usrDir, "bin/python3").absolutePath
         val installTarget = when (packageName) {
             "sklearn" -> "scikit-learn"
@@ -4567,7 +4576,7 @@ def clipboard_set(text):
             val hasShellControl = Regex("""[\r\n;&|`<>]""").containsMatchIn(installArguments) ||
                 installArguments.contains("\$(")
             if (!hasShellControl) {
-                val managedPipLauncher = "\"${workspaceDir.parentFile!!.absolutePath}/.droidpy_bin/pip\""
+                val managedPipLauncher = "\"${(workspaceDir.parentFile ?: workspaceDir).absolutePath}/.droidpy_bin/pip\""
                 return "$managedPipLauncher install$installArguments"
             }
         }
@@ -4602,7 +4611,7 @@ def clipboard_set(text):
             val deadline = System.currentTimeMillis() + 1200L
             while (!pidFile.isFile && (activeProcess?.isAlive == true || activeProcessStarting) &&
                 System.currentTimeMillis() < deadline) {
-                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
             }
         }
         val operation = if (executionIsActive) "python-execution-control" else "terminal-process-control"
@@ -4669,7 +4678,7 @@ def clipboard_set(text):
                 // Non-interactive Bash/dash do not load the ENV file. Source the
                 // shared wrapper definitions explicitly so pkg/pip always dispatch
                 // through /system/bin/sh instead of relying on direct execve of app-private scripts.
-                val shellRc = File(workspaceDir.parentFile!!, ".droidpy_shellrc").absolutePath
+                val shellRc = File((workspaceDir.parentFile ?: workspaceDir), ".droidpy_shellrc").absolutePath
                 val quotedRc = "'${shellRc.replace("'", "'\\''")}'"
                 val commandInWorkspace = if (directory == workspaceDir) command else
                     "cd '${workspaceDir.absolutePath.replace("'", "'\\''")}' || exit $?; $command"

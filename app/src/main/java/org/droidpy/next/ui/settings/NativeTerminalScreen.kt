@@ -1455,7 +1455,7 @@ fun NativeTerminalScreen(
                         )
                         errorText = "原生終端仍在啟動，請稍後再試"
                     } else {
-                        val attachedSession = created!!
+                        val attachedSession = created
                         session = attachedSession
                         terminalHost.logDiagnostic(
                             "TerminalLifecycle",

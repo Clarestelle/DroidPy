@@ -276,7 +276,7 @@ fun NativeStorageManagerScreen(
     }
 
     if (deleteTarget != null) {
-        val target = deleteTarget!!
+        val target = deleteTarget ?: return
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = settingsContainerColor(),
