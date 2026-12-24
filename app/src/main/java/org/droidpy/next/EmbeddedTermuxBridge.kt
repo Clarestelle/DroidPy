@@ -3529,7 +3529,7 @@ def clipboard_set(text):
                     if (proc == null && activeProcessStarting) {
                         val startDeadline = System.currentTimeMillis() + 2000L
                         while (proc == null && activeProcessStarting && System.currentTimeMillis() < startDeadline) {
-                            try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
+                            try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
                             proc = activeProcess
                         }
                     }
@@ -3560,7 +3560,7 @@ def clipboard_set(text):
                         val processDeadline = System.currentTimeMillis() + 1200L
                         var process = activeProcess
                         while (process == null && activeProcessStarting && System.currentTimeMillis() < processDeadline) {
-                            try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
+                            try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
                             process = activeProcess
                         }
                         if (activeProcessUsesPty && process != null) {
@@ -3576,7 +3576,7 @@ def clipboard_set(text):
                             val pidDeadline = System.currentTimeMillis() + 1200L
                             while (!activeProcessPidFile.isFile && activeProcess?.isAlive == true &&
                                 System.currentTimeMillis() < pidDeadline) {
-                                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
+                                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
                             }
                             signalProcessTree(activeProcessPidFile, 2)
                         }
@@ -3644,7 +3644,7 @@ def clipboard_set(text):
                             while (snapshot.first == null && snapshot.third &&
                                 System.currentTimeMillis() < startDeadline) {
                                 synchronized(activeProcessLock) { activeProcessStopRequested = true }
-                                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
+                                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
                                 snapshot = synchronized(activeProcessLock) {
                                     Triple(activeProcess, activeTerminalSession, activeProcessStarting)
                                 }
@@ -3670,7 +3670,7 @@ def clipboard_set(text):
                                         activeProcess === proc || activeProcessStarting
                                     }
                                     if (!stillActive) break
-                                    try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
+                                    try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
                                 }
                                 stopped = synchronized(activeProcessLock) {
                                     !proc.isAlive && activeProcess !== proc && !activeProcessStarting
@@ -3691,7 +3691,7 @@ def clipboard_set(text):
                             val ptyPidDeadline = System.currentTimeMillis() + 3500L
                             while (terminalSession.getPid() <= 0 && terminalSession.isRunning() &&
                                 System.currentTimeMillis() < ptyPidDeadline) {
-                                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
+                                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
                             }
                             if (terminalSession.getPid() > 0) {
                                 appendNativeLog("Terminal", "Stopping native PTY session")
@@ -3703,7 +3703,7 @@ def clipboard_set(text):
                                     activeTerminalSession === terminalSession
                                 }
                                 if (!stillActive) break
-                                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
+                                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
                             }
                             stopped = synchronized(activeProcessLock) {
                                 activeTerminalSession !== terminalSession
@@ -4611,7 +4611,7 @@ def clipboard_set(text):
             val deadline = System.currentTimeMillis() + 1200L
             while (!pidFile.isFile && (activeProcess?.isAlive == true || activeProcessStarting) &&
                 System.currentTimeMillis() < deadline) {
-                try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
+                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
             }
         }
         val operation = if (executionIsActive) "python-execution-control" else "terminal-process-control"

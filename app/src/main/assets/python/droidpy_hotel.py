@@ -31,7 +31,7 @@ _tried = set()
 
 
 def _enabled():
-    return os.environ.get("DROIDPY_HOTEL", "1") != "0"
+    return os.environ.get("DROIDPY_HOTEL", "0") == "1"
 
 
 def _install(package):
@@ -55,9 +55,7 @@ class _HotelFinder(importlib.abc.MetaPathFinder):
     """客人找不到東西時，前台去倉庫拿。"""
 
     def find_spec(self, fullname, path=None, target=None):
-        # pip 自己執行時不介入，避免遞迴安裝卡死
-        if any("pip" in (getattr(m, "__name__", "") or "")
-               for m in list(sys.modules.values())[-50:]):
+        if "pip" in sys.modules or "_distutils_hack" in sys.modules:
             return None
         if not _enabled() or "." in fullname or fullname in _tried:
             return None
