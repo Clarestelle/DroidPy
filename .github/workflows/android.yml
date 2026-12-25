@@ -225,6 +225,20 @@ jobs:
           set -o pipefail
           "$SDKMANAGER" --install "emulator" "platforms;android-30" "system-images;android-30;google_apis;x86_64"
           test -x "$EMULATOR"
+          # GitHub-hosted runners may expose KVM without granting the runner user access.
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::KVM device /dev/kvm is unavailable on this runner"
+            exit 1
+          fi
+          id | tee emulator-evidence/runner-identity.txt
+          ls -l /dev/kvm | tee emulator-evidence/kvm-permissions-before.txt
+          sudo chmod 666 /dev/kvm
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::error::Runner still cannot read and write /dev/kvm after permission setup"
+            ls -l /dev/kvm
+            exit 1
+          fi
+          ls -l /dev/kvm | tee emulator-evidence/kvm-permissions-after.txt
           printf 'no\\n' | "$AVDMANAGER" create avd --force -n "$AVD_NAME" -k "system-images;android-30;google_apis;x86_64" -d pixel_2 2>&1 | tee emulator-evidence/avdmanager.log
           test -s "$ANDROID_AVD_HOME/$AVD_NAME.ini"
           test -d "$ANDROID_AVD_HOME/$AVD_NAME.avd"
