@@ -215,15 +215,23 @@ jobs:
           EMULATOR="$SDK_ROOT/emulator/emulator"
           APK="release-apk/DroidPy-beta-arm64-2.0.0.apk"
           LOG="$RUNNER_TEMP/droidpy-emulator.log"
-          mkdir -p emulator-evidence
+          AVD_NAME="droidpy_api30"
+          export ANDROID_SDK_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_SDK_HOME/avd"
+          mkdir -p emulator-evidence "$ANDROID_AVD_HOME"
           test -s "$APK"
           set +o pipefail
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
           "$SDKMANAGER" --install "emulator" "platforms;android-30" "system-images;android-30;google_apis;x86_64"
           test -x "$EMULATOR"
-          echo "no" | "$AVDMANAGER" create avd --force -n DroidPy_API30 -k "system-images;android-30;google_apis;x86_64" -d pixel_2
-          "$EMULATOR" -avd DroidPy_API30 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -accel on >"$LOG" 2>&1 &
+          printf 'no\\n' | "$AVDMANAGER" create avd --force -n "$AVD_NAME" -k "system-images;android-30;google_apis;x86_64" -d pixel_2 2>&1 | tee emulator-evidence/avdmanager.log
+          test -s "$ANDROID_AVD_HOME/$AVD_NAME.ini"
+          test -d "$ANDROID_AVD_HOME/$AVD_NAME.avd"
+          "$AVDMANAGER" list avd | tee emulator-evidence/avd-list.txt
+          "$EMULATOR" -list-avds | tee emulator-evidence/emulator-avd-list.txt
+          grep -Fx "$AVD_NAME" emulator-evidence/emulator-avd-list.txt
+          "$EMULATOR" -avd "$AVD_NAME" -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -accel on >"$LOG" 2>&1 &
           EMULATOR_PID=$!
           cleanup_emulator() {
             if [ -f "$LOG" ]; then cp "$LOG" emulator-evidence/emulator.log; fi
@@ -231,7 +239,11 @@ jobs:
             if kill -0 "$EMULATOR_PID" 2>/dev/null; then kill "$EMULATOR_PID" 2>/dev/null || true; fi
           }
           trap cleanup_emulator EXIT
-          timeout 180 adb wait-for-device
+          if ! timeout 180 adb wait-for-device; then
+            cat "$LOG"
+            echo "::error::ADB did not detect the Android 11 emulator within 180 seconds"
+            exit 1
+          fi
           BOOTED=0
           for attempt in $(seq 1 60); do
             if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
