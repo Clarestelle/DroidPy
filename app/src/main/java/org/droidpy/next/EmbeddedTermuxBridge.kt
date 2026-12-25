@@ -80,6 +80,9 @@ class EmbeddedTermuxBridge(
     @Volatile private var activeTerminalStarting: Boolean = false
     @Volatile private var activeProcessStarting: Boolean = false
     private val activeProcessLock = Any()
+    // Serialize package mutations while allowing a Python guest to wait on a background install.
+    private val packageInstallLock = Any()
+    private val packageInstallToken = UUID.randomUUID().toString()
     // Share shell preparation across overlapping Compose effects in this bridge session.
     private val terminalPreparationLock = Any()
     @Volatile private var cachedPreparedNativeTerminalSession: PreparedNativeTerminalSession? = null
@@ -1665,6 +1668,7 @@ if not any(isinstance(f, _DroidPySitePackagesCacheRefreshFinder) for f in sys.me
 
         val pipScript = listOf(
             "#!/system/bin/sh",
+            "unset DROIDPY_HOTEL DROIDPY_BRIDGE_URL DROIDPY_PACKAGE_INSTALL_TOKEN",
             "PY_BIN=\"$prefix/bin/python\"",
             "[ -x \"${d}PY_BIN\" ] || PY_BIN=\"$prefix/bin/python3\"",
             "if [ ! -x \"${d}PY_BIN\" ]; then",
@@ -2256,6 +2260,8 @@ def clipboard_set(text):
             .joinToString(File.pathSeparator)
         val env = mutableMapOf(
             "PREFIX" to usrDir.absolutePath,
+            "DROIDPY_BRIDGE_URL" to (bridgeEndpoint?.url ?: ""),
+            "DROIDPY_PACKAGE_INSTALL_TOKEN" to packageInstallToken,
             "SHELL" to shAbs,
             "CONFIG_SHELL" to shAbs,
             "CMAKE_SH" to shAbs,
@@ -2898,6 +2904,7 @@ def clipboard_set(text):
                 "/network/egress/config",
                 "/initialize-python",
                 "/install-stream",
+                "/install-background",
                 "/shell-stream",
                 "/files",
                 "/probe-url",
@@ -2919,10 +2926,12 @@ def clipboard_set(text):
                 return
             }
 
-            val suppliedToken = headers["x-droidpy-token"]
+            val suppliedToken = if (path == "/install-background") headers["x-droidpy-package-token"] else headers["x-droidpy-token"]
             val crawlerMonitorAuthorized = path in setOf("/crawler/intervention", "/crawler/diagnostic", "/crawler/session/load", "/crawler/session/revision", "/crawler/session/cookies", "/network/egress/config") &&
                 suppliedToken != null && constantTimeTokenEquals(suppliedToken, activeCrawlerInterventionToken)
-            if (!constantTimeTokenEquals(suppliedToken, token) && !crawlerMonitorAuthorized) {
+            val packageInstallAuthorized = path == "/install-background" &&
+                suppliedToken != null && constantTimeTokenEquals(suppliedToken, packageInstallToken)
+            if (!constantTimeTokenEquals(suppliedToken, token) && !crawlerMonitorAuthorized && !packageInstallAuthorized) {
                 writeJson(out, 401, JSONObject().put("error", "Invalid token"))
                 return
             }
@@ -2957,6 +2966,34 @@ def clipboard_set(text):
             }
 
             when {
+                method == "POST" && path == "/install-background" -> {
+                    val mode = bodyJson.optString("mode", "pip")
+                    val target = bodyJson.optString("target", "").trim()
+                    val validTarget = Regex("[A-Za-z0-9][A-Za-z0-9_.+:-]{0,127}").matches(target)
+                    if (mode != "pip" || !validTarget) {
+                        writeJson(out, 400, JSONObject()
+                            .put("ok", false)
+                            .put("error", if (mode != "pip") "Unsupported background install mode" else "Invalid package name"))
+                    } else {
+                        appendNativeLog("Package", "Background hotel install requested package=$target")
+                        val command = resolvePackageCompatibilityCommand(
+                            target,
+                            trustedHost = bodyJson.optBoolean("trustedHost", false)
+                        ) ?: error("Package compatibility resolver returned no command")
+                        val result = synchronized(packageInstallLock) {
+                            runBufferedShellCommand(command, timeoutMs = 600_000L, packageOperation = true)
+                        }
+                        val exitCode = result.optInt("exitCode", 1)
+                        val commandCompleted = result.optBoolean("commandCompleted", false)
+                        val succeeded = exitCode == 0 && commandCompleted
+                        appendNativeLog("Package", "Background hotel install finished package=$target exitCode=$exitCode")
+                        writeJson(out, 200, result
+                            .put("ok", succeeded)
+                            .put("operationCompleted", commandCompleted)
+                            .put("target", target))
+                    }
+                }
+
                 method == "POST" && path == "/network/egress/config" -> {
                     // This token-protected loopback endpoint is the only bridge path that
                     // may return decrypted proxy credentials. Never log or persist its response.
@@ -4006,7 +4043,15 @@ def clipboard_set(text):
                     if (cmd.isEmpty()) {
                         writeJson(out, 400, JSONObject().put("error", "Missing command"))
                     } else {
-                        val res = runBufferedShellCommand(cmd)
+                        val isPackageCommand = Regex("""(^|[;&|]\s*)(?:pkg|apt|apt-get|pip|python(?:3)?\s+-m\s+pip)\b""")
+                            .containsMatchIn(cmd)
+                        val res = if (isPackageCommand) {
+                            synchronized(packageInstallLock) {
+                                runBufferedShellCommand(cmd, packageOperation = true)
+                            }
+                        } else {
+                            runBufferedShellCommand(cmd)
+                        }
                         writeJson(out, 200, res)
                     }
                 }
@@ -4120,7 +4165,11 @@ def clipboard_set(text):
                         appendNativeLog("Exec", "Python PTY size columns=$columns rows=$rows")
                         streamPythonPtyCommand(out, entry, runFiles ?: JSONArray(), columns, rows)
                     } else {
-                        streamShellCommand(out, shellCmd, stageWorkspaceFiles)
+                        if (path == "/install-stream") {
+                            synchronized(packageInstallLock) { streamShellCommand(out, shellCmd, stageWorkspaceFiles) }
+                        } else {
+                            streamShellCommand(out, shellCmd, stageWorkspaceFiles)
+                        }
                     }
                 }
 
@@ -4699,14 +4748,30 @@ def clipboard_set(text):
         throw lastError ?: java.io.IOException("$operation could not start a shell process")
     }
 
-    private fun runBufferedShellCommand(command: String): JSONObject {
+    private fun runBufferedShellCommand(
+        command: String,
+        timeoutMs: Long = 120_000L,
+        packageOperation: Boolean = false
+    ): JSONObject {
         val normalizedCommand = normalizeShellCommand(command)
+        val isPackageOperation = packageOperation || Regex("""(^|[;&|]\s*)(?:pkg|apt|apt-get|pip|python(?:3)?\s+-m\s+pip)\b""")
+            .containsMatchIn(normalizedCommand)
+        return if (isPackageOperation) {
+            synchronized(packageInstallLock) { runBufferedShellCommandInternal(normalizedCommand, timeoutMs, packageOperation) }
+        } else {
+            runBufferedShellCommandInternal(normalizedCommand, timeoutMs, packageOperation)
+        }
+    }
+
+    private fun runBufferedShellCommandInternal(normalizedCommand: String, timeoutMs: Long, packageOperation: Boolean): JSONObject {
         val t0 = System.currentTimeMillis()
         val shFile = File(usrDir, "bin/sh")
         var code = 1
+        var commandStarted = false
+        var commandCompleted = false
         var stdoutText = ""
         var stderrText = ""
-        val isPkgOrPip = Regex("""(^|[;&|]\s*)(?:pkg|apt|apt-get|pip|python(?:3)?\s+-m\s+pip)\b""")
+        val isPkgOrPip = packageOperation || Regex("""(^|[;&|]\s*)(?:pkg|apt|apt-get|pip|python(?:3)?\s+-m\s+pip)\b""")
             .containsMatchIn(normalizedCommand)
         val logDir = File(usrDir, "tmp").apply { mkdirs() }
         var logFile: File? = null
@@ -4722,20 +4787,30 @@ def clipboard_set(text):
                     builder.redirectErrorStream(true)
                     builder.redirectOutput(outputLog)
                 }
+                commandStarted = true
                 val done = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    proc.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)
+                    proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                 } else {
-                    proc.waitFor()
-                    true
+                    val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
+                    while (proc.isAlive && android.os.SystemClock.elapsedRealtime() < deadline) {
+                        try {
+                            Thread.sleep(100L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            break
+                        }
+                    }
+                    !proc.isAlive
                 }
                 if (!done) {
                     proc.destroy()
                     val stopped = proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
                     if (!stopped) proc.destroyForcibly()
                     code = 124
-                    stderrText = "命令執行逾時（120 秒），已終止程序"
+                    stderrText = "命令執行逾時（${timeoutMs / 1000} 秒），已終止程序"
                 } else {
                     code = proc.exitValue()
+                    commandCompleted = true
                 }
                 val output = logFile.takeIf { it.isFile }?.let { file ->
                     java.io.RandomAccessFile(file, "r").use { input ->
@@ -4770,6 +4845,8 @@ def clipboard_set(text):
         }
         return JSONObject()
             .put("exitCode", code)
+            .put("commandStarted", commandStarted)
+            .put("commandCompleted", commandCompleted)
             .put("stdout", stripAnsiForLog(stdoutText))
             .put("stderr", stripAnsiForLog(stderrText))
             .put("durationMs", System.currentTimeMillis() - t0)
@@ -5128,10 +5205,26 @@ def clipboard_set(text):
     }
 
     private fun streamShellCommand(out: OutputStream, command: String, beforeStart: (() -> Unit)? = null) {
+        val normalizedCommand = normalizeShellCommand(command)
+        val isPackageOperation = Regex("""(^|[;&|]\s*)(?:pkg|apt|apt-get|pip|python(?:3)?\s+-m\s+pip)\b""")
+            .containsMatchIn(normalizedCommand)
+        if (isPackageOperation) {
+            synchronized(packageInstallLock) {
+                streamShellCommandInternal(out, normalizedCommand, beforeStart)
+            }
+        } else {
+            streamShellCommandInternal(out, normalizedCommand, beforeStart)
+        }
+    }
+
+    private fun streamShellCommandInternal(
+        out: OutputStream,
+        normalizedCommand: String,
+        beforeStart: (() -> Unit)?
+    ) {
         val t0 = System.currentTimeMillis()
         val appPssBeforeKb = android.os.Debug.getPss()
         val appCpuBeforeMs = android.os.Process.getElapsedCpuTime()
-        val normalizedCommand = normalizeShellCommand(command)
         val shFile = File(usrDir, "bin/sh")
         val isPkgOrPip = Regex("""(^|[;&|]\s*)(?:pkg|apt|apt-get|pip|python(?:3)?\s+-m\s+pip)\b""")
             .containsMatchIn(normalizedCommand)
