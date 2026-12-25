@@ -5418,7 +5418,7 @@ def clipboard_set(text):
         appendNativeLog("Exec", "Stream shell finished: exitCode=$code, durationMs=$elapsed")
         if (code == 0 && isPkgOrPip) {
             val isUninstall = Regex("""(^|[;&|]\s*|\s)(uninstall|remove|purge)(\s|$)""", RegexOption.IGNORE_CASE)
-                .containsMatchIn(command)
+                .containsMatchIn(normalizedCommand)
             val snapshotStartedAt = android.os.SystemClock.elapsedRealtime()
             val saved = savePackageBackupSnapshot(forceShrink = isUninstall)
             appendNativeLog("PackagePerf", "backupSnapshotMs=${android.os.SystemClock.elapsedRealtime() - snapshotStartedAt} saved=$saved")
