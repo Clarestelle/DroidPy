@@ -79,6 +79,9 @@ class EmbeddedTermuxBridge(
     @Volatile private var activeTerminalSession: TerminalSession? = null
     @Volatile private var activeTerminalStarting: Boolean = false
     @Volatile private var activeProcessStarting: Boolean = false
+    @Volatile private var activeBackgroundPackageProcess: Process? = null
+    @Volatile private var activeBackgroundPackageStarting: Boolean = false
+    @Volatile private var activeBackgroundPackageStopRequested: Boolean = false
     private val activeProcessLock = Any()
     // Serialize package mutations while allowing a Python guest to wait on a background install.
     private val packageInstallLock = Any()
@@ -3748,6 +3751,8 @@ def clipboard_set(text):
                         }
                     }
 
+                    val backgroundStopped = stopBackgroundPackageInstall()
+                    stopped = stopped && backgroundStopped
                     if (stopped) activeProcessPaused = false
                     writeJson(
                         out,
@@ -4748,6 +4753,57 @@ def clipboard_set(text):
         throw lastError ?: java.io.IOException("$operation could not start a shell process")
     }
 
+    private fun stopBackgroundPackageInstall(): Boolean {
+        var snapshot = synchronized(activeProcessLock) {
+            Triple(activeBackgroundPackageProcess, activeBackgroundPackageStarting, activeBackgroundPackageStopRequested)
+        }
+        if (snapshot.first == null && !snapshot.second) return true
+
+        synchronized(activeProcessLock) {
+            activeBackgroundPackageStopRequested = true
+        }
+        if (snapshot.first == null && snapshot.second) {
+            val startDeadline = System.currentTimeMillis() + 3500L
+            while (snapshot.first == null && snapshot.second && System.currentTimeMillis() < startDeadline) {
+                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                snapshot = synchronized(activeProcessLock) {
+                    Triple(activeBackgroundPackageProcess, activeBackgroundPackageStarting, activeBackgroundPackageStopRequested)
+                }
+            }
+        }
+
+        val proc = snapshot.first
+        if (proc != null) {
+            val ownsProcess = synchronized(activeProcessLock) {
+                if (activeBackgroundPackageProcess === proc) {
+                    activeBackgroundPackageStopRequested = true
+                    true
+                } else {
+                    false
+                }
+            }
+            if (ownsProcess && proc.isAlive) {
+                appendNativeLog("Package", "Stop request: force stopping background package process tree")
+                killProcessTree(proc)
+                try { if (proc.isAlive) proc.waitFor(2, TimeUnit.SECONDS) } catch (_: Exception) {}
+            }
+            val cleanupDeadline = System.currentTimeMillis() + 2500L
+            while (System.currentTimeMillis() < cleanupDeadline) {
+                val stillActive = synchronized(activeProcessLock) {
+                    activeBackgroundPackageProcess === proc || activeBackgroundPackageStarting
+                }
+                if (!stillActive) break
+                try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+            }
+        }
+
+        val stopped = synchronized(activeProcessLock) {
+            activeBackgroundPackageProcess == null && !activeBackgroundPackageStarting
+        }
+        if (!stopped) appendNativeLog("Package", "Background package process cleanup timed out")
+        return stopped
+    }
+
     private fun runBufferedShellCommand(
         command: String,
         timeoutMs: Long = 120_000L,
@@ -4776,18 +4832,44 @@ def clipboard_set(text):
         val logDir = File(usrDir, "tmp").apply { mkdirs() }
         var logFile: File? = null
         var proc: Process? = null
+        if (packageOperation) {
+            synchronized(activeProcessLock) {
+                activeBackgroundPackageStarting = true
+                activeBackgroundPackageStopRequested = false
+            }
+        }
         try {
             val executionEnv = buildEnv()
-            if (availableCommandShells().isEmpty()) {
+            val canceledBeforeStart = packageOperation && synchronized(activeProcessLock) {
+                activeBackgroundPackageStopRequested
+            }
+            if (canceledBeforeStart) {
+                code = 130
+                stderrText = "背景套件安裝在程序啟動前已取消"
+            } else if (availableCommandShells().isEmpty()) {
                 stderrText = "DroidPy Bootstrap shell 尚未就緒：${shFile.absolutePath}"
             } else {
                 val outputLog = File.createTempFile("droidpy-shell-", ".log", logDir)
                 logFile = outputLog
-                proc = startShellProcess(normalizedCommand, executionEnv, "Buffered") { builder ->
+                val startedProcess = startShellProcess(normalizedCommand, executionEnv, "Buffered") { builder ->
                     builder.redirectErrorStream(true)
                     builder.redirectOutput(outputLog)
                 }
+                proc = startedProcess
+                val stopImmediately = if (packageOperation) {
+                    synchronized(activeProcessLock) {
+                        activeBackgroundPackageProcess = startedProcess
+                        activeBackgroundPackageStarting = false
+                        activeBackgroundPackageStopRequested
+                    }
+                } else {
+                    false
+                }
                 commandStarted = true
+                if (stopImmediately) {
+                    appendNativeLog("Package", "Stop arrived during background package process launch")
+                    killProcessTree(startedProcess)
+                }
                 val done = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                 } else {
@@ -4834,6 +4916,13 @@ def clipboard_set(text):
             try { proc?.outputStream?.close() } catch (_: Exception) {}
             try { proc?.destroyForcibly() } catch (_: Exception) {}
             try { logFile?.delete() } catch (_: Exception) {}
+            if (packageOperation) {
+                synchronized(activeProcessLock) {
+                    if (activeBackgroundPackageProcess === proc) activeBackgroundPackageProcess = null
+                    activeBackgroundPackageStarting = false
+                    activeBackgroundPackageStopRequested = false
+                }
+            }
             if (isPkgOrPip) {
                 pruneStaleCacheAndTemp(manualSafeCleanup = false)
             }
