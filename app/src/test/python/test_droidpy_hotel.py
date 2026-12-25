@@ -1,6 +1,7 @@
 import importlib
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -76,12 +77,16 @@ class HotelManagedInstallerTests(unittest.TestCase):
 
     def test_failed_import_retries_after_cooldown_not_on_every_import(self):
         finder = droidpy_hotel._HotelFinder()
+        # 測試 finder 行為時隔離測試執行器可能預先載入的 pip 模組。
         with mock.patch.dict(os.environ, {"DROIDPY_HOTEL": "1"}):
-            with mock.patch.object(droidpy_hotel, "_install", side_effect=[False, True]) as install:
-                with mock.patch.object(droidpy_hotel.time, "monotonic", side_effect=[100.0, 100.0, 110.0, 131.0]):
-                    self.assertIsNone(finder.find_spec("hotel_retry_probe"))
-                    self.assertIsNone(finder.find_spec("hotel_retry_probe"))
-                    self.assertIsNone(finder.find_spec("hotel_retry_probe"))
+            with mock.patch.dict(sys.modules):
+                sys.modules.pop("pip", None)
+                sys.modules.pop("_distutils_hack", None)
+                with mock.patch.object(droidpy_hotel, "_install", side_effect=[False, True]) as install:
+                    with mock.patch.object(droidpy_hotel.time, "monotonic", side_effect=[100.0, 100.0, 110.0, 131.0]):
+                        self.assertIsNone(finder.find_spec("hotel_retry_probe"))
+                        self.assertIsNone(finder.find_spec("hotel_retry_probe"))
+                        self.assertIsNone(finder.find_spec("hotel_retry_probe"))
 
             self.assertEqual(install.call_count, 2)
             self.assertIn("hotel_retry_probe", droidpy_hotel._tried)
